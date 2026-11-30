@@ -282,8 +282,8 @@ fi
 # do, so a poll can only ever succeed when exactly one registered login
 # matches this host; refuse now rather than watch something that can never
 # resolve. This duplicates bin/fm-pr-poll.sh's own login match deliberately:
-# that script is a static, standalone watcher body with no sourced
-# dependency, so it re-derives the same match at every poll instead of
+# that script is a static, standalone watcher body that does not source
+# bin/fm-pr-lib.sh, so it re-derives the same match at every poll instead of
 # trusting a name recorded here.
 if [ "$PROVIDER" = forgejo ]; then
   if ! command -v tea >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then

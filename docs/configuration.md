@@ -2529,12 +2529,13 @@ The host is part of each recorded PR identity, so removing a host while a task's
 
 ## Per-project GitHub token (config/project-gh-token)
 
-Optional per-project GitHub token file mapping for projects whose check rollups or pull requests require a credential other than the global `gh` login.
-Each non-empty, non-comment line uses `<project-id> <absolute-token-file-path>`, with `#` starting comments and whitespace separating fields.
-Each named token file must be a readable, non-empty regular file containing a single-line token with optional leading or trailing whitespace.
+Optional per-project GitHub token file mapping, read from the active home's `config/` directory (`FM_CONFIG_OVERRIDE` when set, otherwise `$FM_HOME/config`), for projects whose check rollups or pull requests require a credential other than the global `gh` login.
+Each non-empty, non-comment line uses `<project-id> <absolute-token-file-path>`, with `#` starting comments and whitespace separating fields; `<project-id>` is the project's registered name, the basename of its clone directory such as `firstmate`, not a full path.
+For example, `firstmate /home/captain/tokens/firstmate.pat` maps that project to that token file.
+Each named token file must be a readable, non-empty regular file containing a single-line token with optional leading or trailing whitespace and no internal whitespace or control characters.
 When a project matches, Firstmate reads and trims that token file and supplies `GH_TOKEN` only to the individual `gh` or `gh-axi` command for that project, never exporting it into the parent shell or passing it in process arguments.
 Unconfigured projects keep the ambient global `gh` login unchanged.
-A configured line with a malformed entry, relative path, duplicate project, missing file, unreadable file, empty file, multi-line value, or control characters fails closed with an error rather than falling back to the global token.
+A configured line with a malformed entry, relative path, duplicate project, missing file, unreadable file, empty file, multi-line value, or control characters fails closed with an error rather than falling back to the global token, as does an unreadable or symlinked `config/project-gh-token`.
 Lookup, validation, trimming, and scoped execution semantics live in [`bin/fm-gh-token-lib.sh`](../bin/fm-gh-token-lib.sh).
 Wired GitHub read and merge paths are [`bin/fm-pr-check.sh`](../bin/fm-pr-check.sh), [`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh), [`bin/fm-pr-poll.sh`](../bin/fm-pr-poll.sh), [`bin/fm-watch.sh`](../bin/fm-watch.sh), and [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) (including generated `contributions.check.sh` watchers).
 Note that `no-mistakes` (`v1.106.1`) executes its `ci` step inside a shared background daemon whose IPC protocol carries no per-run token environment and whose forge profiles are host-global rather than per-project, so [`bin/fm-deliver.sh`](../bin/fm-deliver.sh) does not inject a project token into the daemon's `ci` step.
