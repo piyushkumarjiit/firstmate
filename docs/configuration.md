@@ -13,6 +13,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
+| Per-project GitHub tokens | [Per-project GitHub token](#per-project-github-token-configproject-gh-token) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
 | Per-run overrides and tuning | [Environment variables](#environment-variables) |
@@ -2525,6 +2526,19 @@ A host named here still needs its own `gh` authentication (`gh auth login --host
 
 The file is local to each home and not part of secondmate inherited configuration, so a secondmate home that serves such a project names the host in its own copy.
 The host is part of each recorded PR identity, so removing a host while a task's pull request is still open stops that task's merge monitoring rather than pointing it at another host.
+
+## Per-project GitHub token (config/project-gh-token)
+
+Optional per-project GitHub token file mapping for projects whose check rollups or pull requests require a credential other than the global `gh` login.
+Each non-empty, non-comment line uses `<project-id> <absolute-token-file-path>`, with `#` starting comments and whitespace separating fields.
+Each named token file must be a readable, non-empty regular file containing a single-line token with optional leading or trailing whitespace.
+When a project matches, Firstmate reads and trims that token file and supplies `GH_TOKEN` only to the individual `gh` or `gh-axi` command for that project, never exporting it into the parent shell or passing it in process arguments.
+Unconfigured projects keep the ambient global `gh` login unchanged.
+A configured line with a malformed entry, relative path, duplicate project, missing file, unreadable file, empty file, multi-line value, or control characters fails closed with an error rather than falling back to the global token.
+Lookup, validation, trimming, and scoped execution semantics live in [`bin/fm-gh-token-lib.sh`](../bin/fm-gh-token-lib.sh).
+Wired GitHub read and merge paths are [`bin/fm-pr-check.sh`](../bin/fm-pr-check.sh), [`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh), [`bin/fm-pr-poll.sh`](../bin/fm-pr-poll.sh), [`bin/fm-watch.sh`](../bin/fm-watch.sh), and [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) (including generated `contributions.check.sh` watchers).
+Note that `no-mistakes` (`v1.106.1`) executes its `ci` step inside a shared background daemon whose IPC protocol carries no per-run token environment and whose forge profiles are host-global rather than per-project, so [`bin/fm-deliver.sh`](../bin/fm-deliver.sh) does not inject a project token into the daemon's `ci` step.
+The file is local to each home and not part of secondmate inherited configuration, so a secondmate home that needs per-project tokens configures its own copy.
 
 ## External review tool (config/external-review.md, config/external-review-url, config/external-review-backup)
 
