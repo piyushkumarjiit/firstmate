@@ -92,4 +92,190 @@ test_helper_resolution_returns_absolute_paths() {
   pass "helpers (including the test builtin) resolve to absolute executables"
 }
 
-fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders
+setup_git_identity_sandbox() {
+  local case_dir="$1"
+  mkdir -p "$case_dir/bin" "$case_dir/homes/op" "$case_dir/homes/gpro1" "$case_dir/homes/gpro2" "$case_dir/config"
+  cat > "$case_dir/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+target_user=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -H) shift ;;
+    -u) target_user="$2"; shift 2 ;;
+    --) shift; break ;;
+    -*) echo "fake sudo: unsupported flag $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+if [[ -z "$target_user" ]]; then
+  echo "fake sudo: missing -u <user>" >&2
+  exit 2
+fi
+export HOME="${FM_TEST_HOMES_DIR}/${target_user}"
+unset GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
+exec "$@"
+EOF
+  chmod +x "$case_dir/bin/sudo"
+}
+
+run_as_sandbox_user() {
+  local homes_dir="$1" user="$2"
+  shift 2
+  env -u GIT_CONFIG_GLOBAL -u XDG_CONFIG_HOME HOME="$homes_dir/$user" "$@"
+}
+
+test_operator_git_identity_copied() {
+  local case_dir="$TMP_ROOT/op-copy"
+  setup_git_identity_sandbox "$case_dir"
+  run_as_sandbox_user "$case_dir/homes" op git config --global user.name "Jane Operator"
+  run_as_sandbox_user "$case_dir/homes" op git config --global user.email "jane@example.com"
+  run_as_sandbox_user "$case_dir/homes" gpro1 git config --global user.name "Firstmate Worker (gpro1)"
+  run_as_sandbox_user "$case_dir/homes" gpro1 git config --global user.email "gpro1@localhost"
+
+  local out rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+    fm_agy_pool_set_user_git_identity gpro1 "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
+    fm_agy_pool_set_user_git_identity gpro2 "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
+    # Re-run to verify idempotency.
+    fm_agy_pool_set_user_git_identity gpro1 "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -eq 0 ]] || { fail "operator copy failed (rc=$rc): $out"; return; }
+
+  local u name email
+  for u in gpro1 gpro2; do
+    name=$(run_as_sandbox_user "$case_dir/homes" "$u" git config --global --get user.name)
+    email=$(run_as_sandbox_user "$case_dir/homes" "$u" git config --global --get user.email)
+    [[ "$name" == "Jane Operator" ]] || { fail "$u user.name=$name, expected Jane Operator"; return; }
+    [[ "$email" == "jane@example.com" ]] || { fail "$u user.email=$email, expected jane@example.com"; return; }
+  done
+  pass "operator global git identity is copied to pool accounts and replaces placeholders"
+}
+
+test_override_file_wins_over_operator_identity() {
+  local case_dir="$TMP_ROOT/override-wins"
+  setup_git_identity_sandbox "$case_dir"
+  run_as_sandbox_user "$case_dir/homes" op git config --global user.name "Jane Operator"
+  run_as_sandbox_user "$case_dir/homes" op git config --global user.email "jane@example.com"
+
+  cat > "$case_dir/config/agy-pool-git-identity" <<'EOF'
+# Custom pool commit identity
+user.name = Pool Override
+
+user.email=pool-override@example.com
+EOF
+
+  local out rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+    fm_agy_pool_set_user_git_identity gpro1 "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -eq 0 ]] || { fail "override resolution failed (rc=$rc): $out"; return; }
+
+  local name email
+  name=$(run_as_sandbox_user "$case_dir/homes" gpro1 git config --global --get user.name)
+  email=$(run_as_sandbox_user "$case_dir/homes" gpro1 git config --global --get user.email)
+  [[ "$name" == "Pool Override" ]] || { fail "override user.name=$name"; return; }
+  [[ "$email" == "pool-override@example.com" ]] || { fail "override user.email=$email"; return; }
+
+  # Partial override: override sets user.email only; user.name still comes from operator.
+  printf 'user.email=partial@example.com\n' > "$case_dir/config/agy-pool-git-identity"
+  rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+    fm_agy_pool_set_user_git_identity gpro1 "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -eq 0 ]] || { fail "partial override failed (rc=$rc): $out"; return; }
+  name=$(run_as_sandbox_user "$case_dir/homes" gpro1 git config --global --get user.name)
+  email=$(run_as_sandbox_user "$case_dir/homes" gpro1 git config --global --get user.email)
+  [[ "$name" == "Jane Operator" ]] || { fail "partial override user.name=$name"; return; }
+  [[ "$email" == "partial@example.com" ]] || { fail "partial override user.email=$email"; return; }
+
+  # Full override succeeds even when the operator has no global git config.
+  rm -f "$case_dir/homes/op/.gitconfig"
+  printf 'user.name=Standalone Override\nuser.email=standalone@example.com\n' > "$case_dir/config/agy-pool-git-identity"
+  rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+    fm_agy_pool_set_user_git_identity gpro2 "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -eq 0 ]] || { fail "standalone override failed (rc=$rc): $out"; return; }
+  name=$(run_as_sandbox_user "$case_dir/homes" gpro2 git config --global --get user.name)
+  email=$(run_as_sandbox_user "$case_dir/homes" gpro2 git config --global --get user.email)
+  [[ "$name" == "Standalone Override" && "$email" == "standalone@example.com" ]] || { fail "standalone override mismatch: $name <$email>"; return; }
+
+  # Malformed override files fail closed.
+  printf 'bogus=1\n' > "$case_dir/config/agy-pool-git-identity"
+  rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -ne 0 ]] || { fail "unknown key in override file should fail"; return; }
+  grep -q 'unknown key' <<<"$out" || { fail "expected unknown key error, got: $out"; return; }
+
+  printf 'user.name=\n' > "$case_dir/config/agy-pool-git-identity"
+  rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -ne 0 ]] || { fail "empty value in override file should fail"; return; }
+  grep -q 'empty user.name' <<<"$out" || { fail "expected empty user.name error, got: $out"; return; }
+
+  pass "config/agy-pool-git-identity overrides operator identity and rejects malformed entries"
+}
+
+test_missing_git_identity_refuses() {
+  local case_dir="$TMP_ROOT/missing-identity"
+  setup_git_identity_sandbox "$case_dir"
+
+  local out rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -ne 0 ]] || { fail "missing identity should refuse"; return; }
+  grep -q 'operator git identity is not configured' <<<"$out" || { fail "missing clear error: $out"; return; }
+  grep -q 'user.name user.email' <<<"$out" || { fail "missing field list in error: $out"; return; }
+  [[ ! -e "$case_dir/homes/gpro1/.gitconfig" ]] || { fail "refused run should not create pool gitconfig"; return; }
+
+  # Missing user.email only.
+  run_as_sandbox_user "$case_dir/homes" op git config --global user.name "Only Name"
+  rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -ne 0 ]] || { fail "missing user.email should refuse"; return; }
+  grep -q 'missing: user.email' <<<"$out" || { fail "expected missing user.email error, got: $out"; return; }
+
+  # Missing user.name only.
+  rm -f "$case_dir/homes/op/.gitconfig"
+  run_as_sandbox_user "$case_dir/homes" op git config --global user.email "only@example.com"
+  rc=0
+  out=$(PATH="$case_dir/bin:$PATH" FM_TEST_HOMES_DIR="$case_dir/homes" bash -c '
+    set -euo pipefail
+    . "$1"
+    fm_agy_pool_resolve_git_identity op "$2"
+  ' _ "$PROVISION" "$case_dir/config" 2>&1) || rc=$?
+  [[ $rc -ne 0 ]] || { fail "missing user.name should refuse"; return; }
+  grep -q 'missing: user.name' <<<"$out" || { fail "expected missing user.name error, got: $out"; return; }
+
+  pass "missing operator git identity refuses clearly without writing placeholders"
+}
+
+fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses

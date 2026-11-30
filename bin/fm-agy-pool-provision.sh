@@ -38,18 +38,27 @@
 #   REPO_PATHS      space-separated directories pool users must read and write
 #                   (default: <home>/firstmate, <home>/.treehouse, <home>/treehouse,
 #                   <home>/workspace, where <home> is PRIMARY_USER's home)
+#   FM_HOME         operational home whose config/ holds optional overrides
+#                   (default: parent directory of bin/)
+#   FM_CONFIG_OVERRIDE
+#                   override for the home's config/ directory
+#                   (default: <FM_HOME>/config)
 #
 # WHAT EACH STEP DOES
 #   0. Creates POOL_CONF with placeholder users if missing; reads the active
-#      usernames; installs the "acl" package if setfacl is absent; copies
-#      SOURCE_AGY_BIN to AGY_BIN (mode 0755, root-owned) when absent or changed.
+#      usernames; resolves git user.name and user.email from PRIMARY_USER's
+#      global git config (with optional overrides in config/agy-pool-git-identity,
+#      refusing before mutating anything if either is missing); installs the "acl"
+#      package if setfacl is absent; copies SOURCE_AGY_BIN to AGY_BIN (mode 0755,
+#      root-owned) when absent or changed.
 #   1. Ensures SHARED_GROUP exists, adds PRIMARY_USER to it, and grants the group
 #      traverse (x) on PRIMARY_USER's home directory.
 #   2. For each pool user: creates it (home, bash shell, SHARED_GROUP member) or
 #      verifies it; appends to its ~/.bashrc an "unset" of API-key and proxy
 #      variables (so agy uses the subscription login) and "umask 0002"; sets git
-#      safe.directory '*' and a worker git identity; reports whether its OAuth
-#      token exists. Also sets safe.directory '*' for PRIMARY_USER.
+#      safe.directory '*' and the resolved operator user.name and user.email;
+#      reports whether its OAuth token exists. Also sets safe.directory '*' for
+#      PRIMARY_USER.
 #   3. For each existing REPO_PATHS directory: sets group SHARED_GROUP, group rwX
 #      with setgid on directories, access and default ACLs for the group, and
 #      core.sharedRepository=group on repositories found within three levels.
@@ -114,6 +123,134 @@ fm_agy_pool_resolve_helpers() {
   done
 }
 
+# Trims leading and trailing whitespace from $1.
+fm_agy_pool_trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+# Resolves git user.name and user.email for pool accounts into
+# FM_AGY_POOL_GIT_NAME, FM_AGY_POOL_GIT_EMAIL, and FM_AGY_POOL_GIT_SOURCE.
+# Reads optional <config_dir>/agy-pool-git-identity first, then fills any unset
+# field from <primary_user>'s global git config; refuses with non-zero status
+# if the override file is invalid or either field remains unset.
+fm_agy_pool_resolve_git_identity() {
+  local primary_user="$1" config_dir="$2"
+  local override_file="${config_dir%/}/agy-pool-git-identity"
+  local override_name="" override_email=""
+  local seen_name=0 seen_email=0
+
+  FM_AGY_POOL_GIT_NAME=""
+  FM_AGY_POOL_GIT_EMAIL=""
+  FM_AGY_POOL_GIT_SOURCE=""
+
+  if [[ -e "$override_file" || -L "$override_file" ]]; then
+    if [[ -L "$override_file" || ! -f "$override_file" || ! -r "$override_file" ]]; then
+      echo "ERROR: $override_file must be a readable regular file" >&2
+      return 1
+    fi
+    local line key val lineno=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      lineno=$((lineno + 1))
+      line=$(fm_agy_pool_trim "$line")
+      [[ -n "$line" ]] || continue
+      [[ "$line" != \#* ]] || continue
+      if [[ "$line" != *=* ]]; then
+        echo "ERROR: invalid line $lineno in $override_file (expected user.name=<value> or user.email=<value>)" >&2
+        return 1
+      fi
+      key=$(fm_agy_pool_trim "${line%%=*}")
+      val=$(fm_agy_pool_trim "${line#*=}")
+      case "$key" in
+        user.name)
+          if [[ $seen_name -eq 1 ]]; then
+            echo "ERROR: duplicate user.name in $override_file (line $lineno)" >&2
+            return 1
+          fi
+          if [[ -z "$val" ]]; then
+            echo "ERROR: empty user.name in $override_file (line $lineno)" >&2
+            return 1
+          fi
+          seen_name=1
+          override_name="$val"
+          ;;
+        user.email)
+          if [[ $seen_email -eq 1 ]]; then
+            echo "ERROR: duplicate user.email in $override_file (line $lineno)" >&2
+            return 1
+          fi
+          if [[ -z "$val" ]]; then
+            echo "ERROR: empty user.email in $override_file (line $lineno)" >&2
+            return 1
+          fi
+          seen_email=1
+          override_email="$val"
+          ;;
+        *)
+          echo "ERROR: unknown key '$key' in $override_file (line $lineno; expected user.name or user.email)" >&2
+          return 1
+          ;;
+      esac
+    done < "$override_file"
+  fi
+
+  local op_name="" op_email="" rc=0
+  if [[ -z "$override_name" ]]; then
+    op_name=$(sudo -H -u "$primary_user" git config --global --get user.name 2>/dev/null) || rc=$?
+    if [[ $rc -ne 0 && $rc -ne 1 ]]; then
+      echo "ERROR: failed to read global git user.name for '$primary_user' (exit $rc)" >&2
+      return 1
+    fi
+    op_name=$(fm_agy_pool_trim "$op_name")
+  fi
+
+  rc=0
+  if [[ -z "$override_email" ]]; then
+    op_email=$(sudo -H -u "$primary_user" git config --global --get user.email 2>/dev/null) || rc=$?
+    if [[ $rc -ne 0 && $rc -ne 1 ]]; then
+      echo "ERROR: failed to read global git user.email for '$primary_user' (exit $rc)" >&2
+      return 1
+    fi
+    op_email=$(fm_agy_pool_trim "$op_email")
+  fi
+
+  FM_AGY_POOL_GIT_NAME="${override_name:-$op_name}"
+  FM_AGY_POOL_GIT_EMAIL="${override_email:-$op_email}"
+
+  local missing=()
+  [[ -n "$FM_AGY_POOL_GIT_NAME" ]] || missing+=("user.name")
+  [[ -n "$FM_AGY_POOL_GIT_EMAIL" ]] || missing+=("user.email")
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "ERROR: operator git identity is not configured (missing: ${missing[*]}). Set git config --global user.name and user.email for '$primary_user', or configure $override_file." >&2
+    FM_AGY_POOL_GIT_NAME=""
+    FM_AGY_POOL_GIT_EMAIL=""
+    return 1
+  fi
+
+  if [[ -n "$override_name" && -n "$override_email" ]]; then
+    FM_AGY_POOL_GIT_SOURCE="override ($override_file)"
+  elif [[ -n "$override_name" || -n "$override_email" ]]; then
+    FM_AGY_POOL_GIT_SOURCE="override ($override_file) + operator ($primary_user global git config)"
+  else
+    FM_AGY_POOL_GIT_SOURCE="operator ($primary_user global git config)"
+  fi
+}
+
+# Sets pool user $1's global git user.name ($2) and user.email ($3) idempotently.
+fm_agy_pool_set_user_git_identity() {
+  local user="$1" git_name="$2" git_email="$3" cur_name cur_email
+  cur_name=$(sudo -H -u "$user" git config --global --get-all user.name 2>/dev/null || true)
+  if [[ "$cur_name" != "$git_name" ]]; then
+    sudo -H -u "$user" git config --global --replace-all user.name "$git_name"
+  fi
+  cur_email=$(sudo -H -u "$user" git config --global --get-all user.email 2>/dev/null || true)
+  if [[ "$cur_email" != "$git_email" ]]; then
+    sudo -H -u "$user" git config --global --replace-all user.email "$git_email"
+  fi
+}
+
 fm_agy_pool_provision_usage() {
   sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
@@ -150,6 +287,10 @@ fm_agy_pool_provision_main() {
     return 1
   fi
   REPO_PATHS="${REPO_PATHS:-$primary_home/firstmate $primary_home/.treehouse $primary_home/treehouse $primary_home/workspace}"
+  local script_dir fm_home_dir config_dir
+  script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  fm_home_dir="${FM_HOME:-$(cd "$script_dir/.." && pwd)}"
+  config_dir="${FM_CONFIG_OVERRIDE:-$fm_home_dir/config}"
 
   # 0. Initialize POOL_CONF if missing
   mkdir -p "$(dirname "$POOL_CONF")"
@@ -171,6 +312,8 @@ EOF
     echo "ERROR: No active users found in $POOL_CONF" >&2
     return 1
   fi
+
+  fm_agy_pool_resolve_git_identity "$PRIMARY_USER" "$config_dir" || return 1
 
   # Ensure acl package is installed
   if ! command -v setfacl >/dev/null 2>&1; then
@@ -194,6 +337,7 @@ EOF
   echo "PRIMARY_USER : $PRIMARY_USER"
   echo "ACTIVE_USERS : ${GPRO_USERS[*]}"
   echo "AGY_BIN      : $AGY_BIN"
+  echo "GIT_IDENTITY : $FM_AGY_POOL_GIT_NAME <$FM_AGY_POOL_GIT_EMAIL> ($FM_AGY_POOL_GIT_SOURCE)"
   echo "================================="
 
   # 1. Ensure shared group and home traverse ACL exist
@@ -227,8 +371,7 @@ EOF
     if ! sudo -H -u "$u" git config --global --get-all safe.directory 2>/dev/null | grep -Fxq '*'; then
       sudo -H -u "$u" git config --global --add safe.directory '*'
     fi
-    sudo -H -u "$u" git config --global user.name "Firstmate Worker ($u)"
-    sudo -H -u "$u" git config --global user.email "${u}@localhost"
+    fm_agy_pool_set_user_git_identity "$u" "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
 
     # Check if OAuth token already exists so operator knows who still needs login
     TOKEN_FILE="/home/${u}/.gemini/antigravity-cli/antigravity-oauth-token"

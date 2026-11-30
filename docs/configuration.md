@@ -9,7 +9,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude worker launcher](#claude-worker-launcher-configclaude-bin), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude worker launcher](#claude-worker-launcher-configclaude-bin), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [agy pool git identity](#agy-pool-git-identity-configagy-pool-git-identity), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -1991,6 +1991,24 @@ When every place is held, `bin/fm-spawn.sh` launches nothing, creates no record,
 A malformed or unreadable file refuses every fresh ship or scout spawn until it is fixed, rather than guessing the intended limit, and so does a local home's state directory or task record that cannot be read while counting a capped project's holders.
 Firstmate cannot see which part of a worker's life uses the resource, so the number bounds whole workers from launch to handoff, and the tightest resource every worker needs should decide it.
 [`bin/fm-project-capacity-lib.sh`](../bin/fm-project-capacity-lib.sh) owns the file format, what holds a place, and why concurrent spawns cannot both take the last one.
+
+## Agy pool git identity (config/agy-pool-git-identity)
+
+`bin/fm-agy-pool-provision.sh` copies git `user.name` and `user.email` to every Linux pool account listed in `/etc/firstmate/gpro-pool.conf`, so pool workers commit under the operator's identity rather than a synthetic placeholder.
+By default it reads `user.name` and `user.email` from `PRIMARY_USER`'s global git config (`sudo -H -u <PRIMARY_USER> git config --global --get ...`), and refuses without modifying any pool account if either value is missing or empty.
+
+The optional local, gitignored `config/agy-pool-git-identity` file under the effective `FM_HOME` (or `FM_CONFIG_OVERRIDE`) overrides either or both fields when present.
+Blank lines and lines starting with `#` are ignored, and each active line must use the form `user.name=<value>` or `user.email=<value>` with unquoted values:
+
+```text
+# Override the operator global git config for agy pool accounts
+user.name=Jane Doe
+user.email=jane@example.com
+```
+
+Each key may appear at most once, and a symlinked file, unreadable file, unknown key, duplicate key, or empty value fails provisioning before any pool account is updated.
+When the override file sets only one key, provisioning reads the other key from `PRIMARY_USER`'s global git config.
+Because `sudo` strips `FM_HOME` and `FM_CONFIG_OVERRIDE` by default, pass them explicitly on the `sudo` invocation when provisioning against a home outside the repository root.
 
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
