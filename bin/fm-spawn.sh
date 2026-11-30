@@ -2658,6 +2658,9 @@ if [ "$RELAUNCH" -eq 1 ]; then
     HERDR_WORKSPACE_ID=$(fm_meta_get "$RELAUNCH_META" herdr_workspace_id)
     HERDR_TAB_ID=$(fm_meta_get "$RELAUNCH_META" herdr_tab_id)
     HERDR_PANE_ID=$(fm_meta_get "$RELAUNCH_META" herdr_pane_id)
+    RELAUNCH_RECORDED_HERDR_WORKSPACE_ID=$HERDR_WORKSPACE_ID
+    RELAUNCH_RECORDED_HERDR_TAB_ID=$HERDR_TAB_ID
+    RELAUNCH_RECORDED_HERDR_PANE_ID=$HERDR_PANE_ID
   fi
   if [ "$BACKEND" = rex ]; then
     FM_REX_TASK_SESSION_ID=$(fm_meta_get "$RELAUNCH_META" rex_session_id)
@@ -5133,6 +5136,46 @@ EOF
     # onto another herdr server - an identity change, published as a
     # self-consistent but wrong record.
     HERDR_REBIND_SES=${RELAUNCH_TARGET%%:*}
+    # Projected exception: a pool builder whose exited pane fm-deliver closed
+    # (bin/fm-pool-builder-close.sh) still owns its projected workspace, kept
+    # alive by the delivery tab. Re-creating the endpoint flat would split the
+    # task across two workspaces and strand its presentation journal, so when
+    # the v2 journal binds exactly the recorded workspace, tab and pane, and
+    # that workspace is still present in the recorded session, the new tab is
+    # created inside it under the presentation lock. The journal advances to
+    # the new tab and pane only once the replacement record is published (see
+    # HERDR_RELAUNCH_JOURNAL_ADVANCE). Any mismatch or failure takes the flat
+    # path below unchanged.
+    HERDR_RELAUNCH_JOURNAL_ADVANCE=0
+    HERDR_RELAUNCH_JOURNAL=$(fm_backend_herdr_projection_journal_path "$STATE" "$ID")
+    HERDR_TASK_IDS=
+    if [ -n "${RELAUNCH_RECORDED_HERDR_WORKSPACE_ID:-}" ] \
+      && fm_backend_herdr_projection_journal_snapshot "$HERDR_RELAUNCH_JOURNAL" "$ID" 2>/dev/null \
+      && [ "$FM_BACKEND_HERDR_JOURNAL_VERSION" = 2 ] \
+      && [ "$FM_BACKEND_HERDR_JOURNAL_SESSION" = "$HERDR_REBIND_SES" ] \
+      && [ "$FM_BACKEND_HERDR_JOURNAL_WORKSPACE_ID" = "$RELAUNCH_RECORDED_HERDR_WORKSPACE_ID" ] \
+      && [ "$FM_BACKEND_HERDR_JOURNAL_TAB_ID" = "$RELAUNCH_RECORDED_HERDR_TAB_ID" ] \
+      && [ "$FM_BACKEND_HERDR_JOURNAL_PANE_ID" = "$RELAUNCH_RECORDED_HERDR_PANE_ID" ] \
+      && [ "$(fm_backend_herdr_workspace_presence_state "$HERDR_REBIND_SES" "$RELAUNCH_RECORDED_HERDR_WORKSPACE_ID")" = present ] \
+      && HERDR_RELAUNCH_LOCK=$(fm_backend_herdr_presentation_session_lock_path "$HERDR_REBIND_SES" 2>/dev/null); then
+      herdr_relaunch_lock_held=0
+      for _ in $(seq 50); do
+        if fm_lock_try_acquire "$HERDR_RELAUNCH_LOCK"; then herdr_relaunch_lock_held=1; break; fi
+        sleep 0.1
+      done
+      if [ "$herdr_relaunch_lock_held" = 1 ]; then
+        if [ "$(fm_backend_herdr_workspace_presence_state "$HERDR_REBIND_SES" "$RELAUNCH_RECORDED_HERDR_WORKSPACE_ID")" = present ]; then
+          HERDR_TASK_IDS=$(fm_backend_herdr_create_task "$HERDR_REBIND_SES:$RELAUNCH_RECORDED_HERDR_WORKSPACE_ID" "$W" "$WT" "") || HERDR_TASK_IDS=
+        fi
+        fm_lock_release "$HERDR_RELAUNCH_LOCK" || true
+      fi
+    fi
+    if [ -n "$HERDR_TASK_IDS" ]; then
+      CONTAINER="$HERDR_REBIND_SES:$RELAUNCH_RECORDED_HERDR_WORKSPACE_ID"
+      HERDR_SES=$HERDR_REBIND_SES
+      HERDR_WORKSPACE_ID=$RELAUNCH_RECORDED_HERDR_WORKSPACE_ID
+      HERDR_RELAUNCH_JOURNAL_ADVANCE=1
+    else
     HERDR_CONTAINER_RAW=$(HERDR_PANE_ID="$RELAUNCH_LAUNCHER_PANE_ID" \
       fm_backend_herdr_container_ensure "$PROJ_ABS" launcher-home "$HERDR_REBIND_SES") || {
       # container_ensure returns 1 for several unrelated reasons - a failed
@@ -5162,6 +5205,7 @@ EOF
     HERDR_SES=${CONTAINER%%:*}
     HERDR_WORKSPACE_ID=${CONTAINER#*:}
     HERDR_TASK_IDS=$(fm_backend_herdr_create_task "$CONTAINER" "$W" "$WT" "$HERDR_SEEDED_DEFAULT_TAB_ID") || exit 1
+    fi
     read -r HERDR_TAB_ID HERDR_PANE_ID <<EOF
 $HERDR_TASK_IDS
 EOF
@@ -7594,6 +7638,15 @@ if [ "$RELAUNCH" -eq 1 ]; then
   RELAUNCH_REPLACEMENT_PENDING=0
   SPAWN_META_PUBLISH_STARTED=0
   SPAWN_META_TMP=
+  # The projected relaunch above re-created the endpoint inside the journal's
+  # workspace; only now that the replacement record is published does the
+  # journal follow it, so a failure before this point never desynchronizes the
+  # journal from the record.
+  if [ "${HERDR_RELAUNCH_JOURNAL_ADVANCE:-0}" = 1 ]; then
+    fm_backend_herdr_projection_journal_replace_endpoint "$HERDR_RELAUNCH_JOURNAL" "$ID" \
+      "$RELAUNCH_RECORDED_HERDR_TAB_ID" "$RELAUNCH_RECORDED_HERDR_PANE_ID" "$HERDR_TAB_ID" "$HERDR_PANE_ID" \
+      || echo "warning: herdr presentation journal for $ID could not follow its relaunched endpoint" >&2
+  fi
 fi
 # A dispatch or relaunch keeps the per-task meta lock through launch delivery.
 # The backlog mutation is deliberately the final fallible commit below, so

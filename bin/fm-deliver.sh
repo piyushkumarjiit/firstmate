@@ -21,6 +21,8 @@ AGY_STATE_DIR="${FM_AGY_STATE_DIR:-/tmp/fm-agy-pool}"
 . "$SCRIPT_DIR/fm-brief-heading-lib.sh"
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-herdr-task-lib.sh"
 
 usage() {
   cat <<'EOF'
@@ -29,8 +31,11 @@ Usage: bin/fm-deliver.sh <task-id> run|respond|status|sync|ready|autostart [args
 Subcommands:
   run                Start no-mistakes axi run in background for task worktree
                      (a finished builder=pool agy builder is first exited once through
-                     fm-control to free its FM_AGY_MAX_ACTIVE slot)
-  ready              Exit 0 when the worker's latest report is `done: committed
+                     fm-control to free its FM_AGY_MAX_ACTIVE slot; on Herdr
+                     its "deliver: <task>" tab then reports the delivery state
+                     and its exited pane is closed by fm-pool-builder-close.sh;
+                     FM_DELIVER_TAB=off disables both)
+  ready             Exit 0 when the worker's latest report is `done: committed
                      <sha>`, HEAD is that sha, the tree is clean, and no
                      validation run exists for that head yet; exit 1 otherwise
   autostart          Start a detached poller that runs `ready` every 30s and
@@ -234,35 +239,52 @@ release_pool_builder_slot() {
   return 0
 }
 
-# Visible progress: delivery runs as a background job, so on a herdr-backed task
-# open one "deliver: <task>" tab in the task's workspace that follows the drive
-# log live. Best effort only - it never affects delivery. Teardown closes the
-# pane recorded in this task's data directory, so a finished task does not leave
-# the tab behind, and the tab's shell also exits once the task's metadata file
-# is removed. A rerun reuses a still-open tab. FM_DELIVER_TAB=off disables it.
+# Visible progress: on a herdr-backed task open one "deliver: <task>" tab in
+# the task's workspace that follows the drive log live. Best effort only - it
+# never affects delivery. Teardown closes the pane recorded in this task's data
+# directory, and the tab's shell also exits once the task's metadata file is
+# removed. A rerun reuses a still-open tab unless Herdr reports it in another
+# workspace. Every Herdr call names the task's recorded session
+# (fm-herdr-task-lib.sh). FM_DELIVER_TAB=off disables it.
 open_progress_tab() {
   [[ "${FM_DELIVER_TAB:-on}" != off ]] || return 0
   command -v herdr >/dev/null 2>&1 || return 0
-  local backend ws tab_file pane out cmd
-  backend=$(grep -E '^backend=' "$META_FILE" | head -n 1 | cut -d= -f2- || true)
+  local backend ws session tab_file pane out cmd
+  backend=$(fm_herdr_task_meta_get "$META_FILE" backend)
   [[ "$backend" == herdr ]] || return 0
-  ws=$(grep -E '^herdr_workspace_id=' "$META_FILE" | head -n 1 | cut -d= -f2- || true)
+  ws=$(fm_herdr_task_meta_get "$META_FILE" herdr_workspace_id)
   [[ -n "$ws" ]] || return 0
+  session=$(fm_herdr_task_session "$META_FILE")
   tab_file="$FM_DATA/${TASK}/deliver-tab"
   if [[ -s "$tab_file" ]]; then
     pane=$(cat "$tab_file")
-    if herdr pane get "$pane" >/dev/null 2>&1; then
+    if fm_herdr_task_pane_usable "$session" "$pane" "$ws"; then
       return 0
     fi
   fi
-  out=$(herdr tab create --workspace "$ws" --label "deliver: $TASK" --cwd "$FM_DATA/$TASK" --no-focus 2>/dev/null) || return 0
+  out=$(fm_herdr_task_cli "$session" tab create --workspace "$ws" --label "deliver: $TASK" --cwd "$FM_DATA/$TASK" --no-focus 2>/dev/null) || return 0
   pane=$(jq -r '.result.root_pane.pane_id // empty' <<<"$out" 2>/dev/null || true)
   [[ -n "$pane" ]] || return 0
   printf '%s\n' "$pane" > "$tab_file"
   # shellcheck disable=SC2016  # $! and $tp expand in the tab shell, not here
   printf -v cmd 'clear; echo %q; tail -n 60 -F %q & tp=$!; while [ -e %q ]; do sleep 5; done; kill $tp 2>/dev/null; exit' \
     "delivery progress for $TASK (read-only view; closes at cleanup)" "$DRIVE_LOG" "$META_FILE"
-  herdr pane run "$pane" "$cmd" >/dev/null 2>&1 || true
+  fm_herdr_task_cli "$session" pane run "$pane" "$cmd" >/dev/null 2>&1 || true
+}
+
+# Close the finished pool builder's exited pane once the delivery tab owns the
+# workspace; bin/fm-pool-builder-close.sh owns every safety condition and runs
+# as its own process so a Herdr hiccup can never stop delivery. Its one-line
+# outcome goes to the drive log. Repeated at later transitions so a deferred
+# close (tab in view, lock busy) is retried.
+close_exited_pool_builder_pane() {
+  local closer out
+  closer="${FM_DELIVER_BUILDER_CLOSE:-$SCRIPT_DIR/fm-pool-builder-close.sh}"
+  [[ -x "$closer" ]] || return 0
+  out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_STATE" FM_DATA_OVERRIDE="$FM_DATA" \
+    "$closer" "$TASK" "$EXPECTED_SHA" 2>&1 </dev/null) || true
+  [[ -z "$out" ]] || printf '[fm-deliver] %s\n' "$out" >> "$DRIVE_LOG"
+  return 0
 }
 
 # Role fallback state (loaded from config/crew-dispatch.json roles.review / roles.fix)
@@ -550,30 +572,54 @@ advance_fallback_role() {
   return 1
 }
 
-report_herdr_gate_state() {
+# Herdr agent status for the delivery: the "deliver: <task>" pane is reported
+# as agent fm-deliver (source firstmate:deliver) at every lifecycle transition,
+# so the Agents panel lists it and its state icon colours the workspace:
+# working while validation runs, blocked at a gate or stop, idle when the PR
+# is ready (which Herdr shows as done until someone views the pane). The
+# display name and per-state labels are re-sent on every report, so a new
+# fm-deliver process or a Herdr restart restores them.
+# The review/fix viewer pane nm-agy recorded in nm-active-tab keeps its own
+# source. A blocked delivery is mirrored onto it only while that pane exists,
+# and it is reset to idle as soon as the delivery leaves blocked
+# (nm-mirror-blocked marks a mirror this script still owes a reset; nm-agy
+# clears it when it reports for itself). A pane that is somehow both views is
+# reported once, under nm-agy's source. Best effort; never fails delivery.
+report_herdr_deliver_state() {
   local state="$1" message="${2:-}"
   command -v herdr >/dev/null 2>&1 || return 0
-  local backend session pane="" agent_label=""
-  backend=$(grep -E '^backend=' "$META_FILE" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+  local backend session deliver_pane="" nm_pane="" nm_label="" marker
+  backend=$(fm_herdr_task_meta_get "$META_FILE" backend)
   [[ "$backend" == "herdr" ]] || return 0
-  session=$(grep -E '^herdr_session=' "$META_FILE" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
-  if [[ -n "$session" && -z "${HERDR_SESSION:-}" ]]; then
-    export HERDR_SESSION="$session"
+  session=$(fm_herdr_task_session "$META_FILE")
+  marker="$FM_DATA/${TASK}/nm-mirror-blocked"
+  if [[ -s "$FM_DATA/${TASK}/deliver-tab" ]]; then
+    deliver_pane=$(cat "$FM_DATA/${TASK}/deliver-tab" 2>/dev/null || true)
   fi
   if [[ -s "$FM_DATA/${TASK}/nm-active-tab" ]]; then
-    IFS=$'\t' read -r pane agent_label < "$FM_DATA/${TASK}/nm-active-tab" || true
-  elif [[ -s "$FM_DATA/${TASK}/deliver-tab" ]]; then
-    pane=$(cat "$FM_DATA/${TASK}/deliver-tab" 2>/dev/null || true)
-    agent_label="deliver:${TASK}"
+    IFS=$'\t' read -r nm_pane nm_label < "$FM_DATA/${TASK}/nm-active-tab" || true
   fi
-  [[ -n "$pane" ]] || return 0
-  local -a args=(pane report-agent "$pane" --source "firstmate:nm-agy" --agent "${agent_label:-deliver:$TASK}" --state "$state")
-  [[ -n "$message" ]] && args+=(--message "$message")
-  if command -v timeout >/dev/null 2>&1; then
-    timeout 3 herdr "${args[@]}" >/dev/null 2>&1 || true
-  else
-    herdr "${args[@]}" >/dev/null 2>&1 || true
+  if [[ -n "$deliver_pane" && "$deliver_pane" != "$nm_pane" ]]; then
+    fm_herdr_task_cli "$session" pane report-metadata "$deliver_pane" --source firstmate:deliver \
+      --display-agent "deliver: $TASK" --state-label "working=delivering" \
+      --state-label "blocked=needs attention" --state-label "idle=PR ready" \
+      --state-label "done=PR ready" >/dev/null 2>&1 || true
+    local -a args=(pane report-agent "$deliver_pane" --source firstmate:deliver --agent fm-deliver --state "$state")
+    [[ -n "$message" ]] && args+=(--message "$message")
+    fm_herdr_task_cli "$session" "${args[@]}" >/dev/null 2>&1 || true
   fi
+  [[ -n "$nm_pane" ]] || { rm -f "$marker"; return 0; }
+  if [[ "$state" == blocked ]]; then
+    local -a mirror=(pane report-agent "$nm_pane" --source "firstmate:nm-agy" --agent "${nm_label:-deliver:$TASK}" --state blocked)
+    [[ -n "$message" ]] && mirror+=(--message "$message")
+    fm_herdr_task_cli "$session" "${mirror[@]}" >/dev/null 2>&1 || true
+    : > "$marker"
+  elif [[ -e "$marker" ]]; then
+    fm_herdr_task_cli "$session" pane report-agent "$nm_pane" --source "firstmate:nm-agy" \
+      --agent "${nm_label:-deliver:$TASK}" --state idle >/dev/null 2>&1 || true
+    rm -f "$marker"
+  fi
+  return 0
 }
 
 build_run_intent_and_args() {
@@ -682,6 +728,8 @@ handle_gate_or_outcome() {
       (( attempts < max_reattach )); do
       attempts=$((attempts + 1))
       echo "[fm-deliver] Run still in progress; reattaching (${attempts}/${max_reattach})" >> "$dlog"
+      report_herdr_deliver_state working "validating (reattach ${attempts}/${max_reattach})" || true
+      close_exited_pool_builder_pane || true
       local run_out="" started=$SECONDS
       run_out=$(cd "$wt" && no-mistakes axi run 2>&1 || true)
       printf '%s\n' "$run_out" >> "$dlog"
@@ -715,6 +763,7 @@ handle_gate_or_outcome() {
         now=$(date +%s)
         echo "done [at=$now]: head $green_head PR $green_pr checks green" >> "$stat_file"
         echo "[fm-deliver] Outcome 'checks-passed' with PR $green_pr; reported PR-ready" >> "$dlog"
+        report_herdr_deliver_state idle "PR ready, checks green" || true
         return 0
       fi
     fi
@@ -758,7 +807,7 @@ handle_gate_or_outcome() {
       now=$(date +%s)
       echo "needs-decision [at=$now] [key=gate-${gate_step}]: ${gate_findings}" >> "$stat_file"
       echo "[fm-deliver] Parked at gate '${gate_step}', appended needs-decision to $stat_file" >> "$dlog"
-      report_herdr_gate_state blocked "waiting on firstmate approval" || true
+      report_herdr_deliver_state blocked "waiting on firstmate approval" || true
       return 0
     fi
 
@@ -775,6 +824,7 @@ handle_gate_or_outcome() {
         local now
         now=$(date +%s)
         echo "blocked [at=$now]: delivery run still in progress after ${attempts} reattaches; check bin/fm-deliver.sh $TASK status" >> "$stat_file"
+        report_herdr_deliver_state blocked "run still in progress after ${attempts} reattaches" || true
         return 0
       fi
     fi
@@ -815,6 +865,7 @@ handle_gate_or_outcome() {
             now=$(date +%s)
             echo "blocked [at=$now]: unexpected sync action $sync_cmd" >> "$stat_file"
             echo "[fm-deliver] Unexpected sync command '$sync_cmd'; blocked" >> "$dlog"
+            report_herdr_deliver_state blocked "unexpected sync action" || true
             return 0
             ;;
         esac
@@ -834,8 +885,10 @@ handle_gate_or_outcome() {
         now=$(date +%s)
         if [[ -n "$pr_url" && "$pr_url" != "null" && "$pr_url" != '""' ]]; then
           echo "done [at=$now]: head $final_head PR $pr_url" >> "$stat_file"
+          report_herdr_deliver_state idle "PR ready" || true
         else
           echo "done [at=$now]: pushed $final_head" >> "$stat_file"
+          report_herdr_deliver_state idle "pushed" || true
         fi
         return 0
         ;;
@@ -865,6 +918,7 @@ handle_gate_or_outcome() {
         export_role_env
         log_offset=$(wc -c < "$dlog" 2>/dev/null || echo 0)
         echo "[fm-deliver] Restarting axi run in $wt with ${adv_role}=$adv_new" >> "$dlog"
+        report_herdr_deliver_state working "failover to $adv_new" || true
         ( cd "$wt" && no-mistakes axi run --intent "$INTENT" "${RUN_EXTRA_ARGS[@]}" ) >> "$dlog" 2>&1 || true
         continue
       fi
@@ -877,9 +931,10 @@ handle_gate_or_outcome() {
         printf 'head=%s\nkind=%s\n' "$ACTUAL_SHA" "$BLOCKER_KIND" > "$BLOCKER_FILE"
         echo "blocked [at=$now]: $BLOCKER_TEXT; run not restarted" >> "$stat_file"
         echo "[fm-deliver] Non-code failure ($BLOCKER_KIND); not restarting the run" >> "$dlog"
-        report_herdr_gate_state blocked "$BLOCKER_KIND" || true
+        report_herdr_deliver_state blocked "$BLOCKER_KIND" || true
       elif [[ -n "$outcome" ]]; then
         echo "blocked [at=$now]: outcome $outcome" >> "$stat_file"
+        report_herdr_deliver_state blocked "outcome $outcome" || true
       fi
     fi
     return 0
@@ -1208,6 +1263,8 @@ case "$SUBCMD" in
     LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
     echo "[fm-deliver] Running respond in $WORKTREE: no-mistakes axi respond ${NORM_ARGS[*]}" >> "$DRIVE_LOG"
     respond_rc=0
+    # Responding can take a full fix round, so the tab shows working for it.
+    report_herdr_deliver_state working "responding" || true
     ( cd "$WORKTREE" && no-mistakes axi respond "${NORM_ARGS[@]}" ) >> "$DRIVE_LOG" 2>&1 || respond_rc=$?
     if [[ "$respond_rc" -ne 0 ]]; then
       # An answer no-mistakes accepted can still exit nonzero, and the run then
@@ -1217,6 +1274,7 @@ case "$SUBCMD" in
         echo "[fm-deliver] respond exited $respond_rc but the run left the answered gate; resolving it and continuing" >> "$DRIVE_LOG"
       else
         echo "[fm-deliver] respond failed (exit $respond_rc); leaving the gate open" >> "$DRIVE_LOG"
+        report_herdr_deliver_state blocked "respond failed (exit $respond_rc)" || true
         exit "$respond_rc"
       fi
     fi
@@ -1259,8 +1317,16 @@ case "$SUBCMD" in
       exit 0
     fi
 
-    release_pool_builder_slot
+    # Delivery-tab setup, identical for foreground and background runs: the
+    # intent is built first so a brief that cannot be parsed leaves no tab
+    # behind, the builder's agy is exited, the delivery tab takes over the
+    # workspace and reports working, and only then may the exited builder
+    # pane close.
     build_run_intent_and_args
+    release_pool_builder_slot
+    open_progress_tab || true
+    report_herdr_deliver_state working "running no-mistakes" || true
+    close_exited_pool_builder_pane || true
 
     if [[ "${FM_DELIVER_FOREGROUND:-0}" == "1" ]]; then
       export_role_env
@@ -1272,7 +1338,6 @@ case "$SUBCMD" in
       "$0" "$TASK" run --background-worker "$INTENT" "${RUN_EXTRA_ARGS[@]}" </dev/null >> "$DRIVE_LOG" 2>&1 &
       BG_PID=$!
       echo "[fm-deliver] Started no-mistakes axi run in background (PID $BG_PID), logging to $DRIVE_LOG"
-      open_progress_tab || true
     fi
     ;;
 esac

@@ -446,6 +446,23 @@ test_cli_helper_sets_env_and_appends_trailing_session_flag() {
   pass "fm_backend_herdr_cli: sets HERDR_SESSION AND appends a trailing --session flag on every call"
 }
 
+test_cli_helper_clears_inherited_socket_and_pane_identity() {
+  local dir fb out
+  dir="$TMP_ROOT/cli-helper-ambient"; mkdir -p "$dir/fakebin"; fb="$dir/fakebin"
+  cat > "$fb/herdr" <<'SH'
+#!/usr/bin/env bash
+printf 'sock=%s pane=%s tab=%s ws=%s session=%s args=%s\n' "${HERDR_SOCKET_PATH-unset}" "${HERDR_PANE_ID-unset}" \
+  "${HERDR_TAB_ID-unset}" "${HERDR_WORKSPACE_ID-unset}" "${HERDR_SESSION-unset}" "$*"
+SH
+  chmod +x "$fb/herdr"
+  out=$(PATH="$fb:$PATH" HERDR_SOCKET_PATH=/tmp/ambient.sock HERDR_PANE_ID=wA:p1 HERDR_TAB_ID=wA:t1 HERDR_WORKSPACE_ID=wA \
+    bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_cli fmtest pane get wX:p2' "$ROOT")
+  expect_code 0 $? "fm_backend_herdr_cli should succeed"
+  assert_contains "$out" "sock=unset pane=unset tab=unset ws=unset session=fmtest args=pane get wX:p2 --session fmtest" \
+    "fm_backend_herdr_cli let an inherited socket or pane identity reach the named-session call"
+  pass "fm_backend_herdr_cli: an inherited socket, pane, tab, or workspace identity never redirects the named-session call"
+}
+
 # --- client selection: a stale client shadowing a compatible one -------------
 #
 # Two herdr clients on PATH is a real host shape (a self-updated ~/.local/bin
@@ -6560,6 +6577,7 @@ test_workspace_label_secondmate_marker_trims_whitespace
 test_workspace_label_empty_marker_falls_back_to_primary
 test_workspace_label_different_secondmates_get_different_labels
 test_cli_helper_sets_env_and_appends_trailing_session_flag
+test_cli_helper_clears_inherited_socket_and_pane_identity
 test_agent_state_bypasses_a_stale_client_shadowing_a_compatible_one
 test_recovery_grade_read_widens_only_at_its_own_boundary
 test_stale_registration_over_a_shell_only_pane_is_agent_free

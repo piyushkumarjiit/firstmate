@@ -453,7 +453,7 @@ family_for_basename() {
     fm-classify-corr-token.test.sh|\
     fm-claude-account-quota.test.sh|\
     fm-claude-stop-autoarm.test.sh|fm-cursor-harness.test.sh|\
-    fm-deliver.test.sh|\
+    fm-deliver.test.sh|fm-pool-builder-close.test.sh|\
     fm-dispatch-resolve.test.sh|\
     fm-extension-binding.test.sh|fm-gitignore-config.test.sh|\
     fm-no-mistakes-required.test.sh|fm-peek-remote.test.sh|\
@@ -878,6 +878,7 @@ tests/fm-pi-watch-extension.test.sh 56515
 tests/fm-pi-windows-shell-invocation.test.sh 5121
 tests/fm-polytoken-harness.test.sh 21090
 tests/fm-polytoken-signals-live-e2e.test.sh 103
+tests/fm-pool-builder-close.test.sh 3000
 tests/fm-pr-check-security.test.sh 300675
 tests/fm-pr-reviewers.test.sh 157
 tests/fm-pr-state-live-e2e.test.sh 47
@@ -1695,6 +1696,10 @@ families_for_changed_path() {
     bin/fm-deliver.sh)
       printf '%s\n' "__script__:fm-deliver.test.sh"
       printf '%s\n' "__script__:fm-send-resolve-key.test.sh"
+      ;;
+    bin/fm-pool-builder-close.sh|bin/fm-herdr-task-lib.sh)
+      printf '%s\n' "__script__:fm-pool-builder-close.test.sh"
+      printf '%s\n' "__script__:fm-deliver.test.sh"
       ;;
     bin/fm-capacity.sh)
       printf '%s\n' "__script__:fm-capacity.test.sh"

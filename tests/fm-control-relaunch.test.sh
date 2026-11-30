@@ -3013,6 +3013,102 @@ test_herdr_rebind_stays_in_the_recorded_session() {
   pass "reclaim: a herdr rebind is created in the session the record names, never the ambient one"
 }
 
+# A finished pool builder whose exited pane fm-deliver closed still owns its
+# projected workspace through the delivery tab. Its relaunch must re-create the
+# endpoint inside that workspace and advance the presentation journal, never
+# split the task into a second flat workspace.
+bind_relaunch_projection_journal() {  # <case-dir> <id>
+  local dir=$1 id=$2
+  # shellcheck disable=SC2016  # expanded by the child bash
+  FM_HOME="$dir/home" bash -c '
+    . "$1/bin/backends/herdr.sh"
+    journal=$(fm_backend_herdr_projection_journal_path "$2" "$3")
+    token=$(fm_backend_herdr_projection_journal_create "$2" "$3") || exit 1
+    fm_backend_herdr_projection_journal_bind "$journal" "$3" "$4" fmlab ws1 tab1 %7 wparent parent \
+      "$(fm_backend_herdr_projection_workspace_label "$3" "$token")" "fm-$3"
+  ' _ "$ROOT" "$dir/home/state" "$id" "$dir/home" || fail "could not bind the relaunch fixture's presentation journal"
+}
+
+# Wraps the relaunch stub so the projected workspace ws1 is listed (unless
+# <dir>/fake/ws1-gone exists) and the session's socket resolves for its lock.
+wrap_herdr_stub_with_projected_workspace() {  # <case-dir>
+  local fb="$1/fakebin"
+  mv "$fb/herdr" "$fb/herdr-base"
+  cat > "$fb/herdr" <<'SH'
+#!/usr/bin/env bash
+D=$FM_FAKE_DIR
+case "${1:-} ${2:-}" in
+  'workspace list')
+    printf '%s\n' "$*" >> "$D/herdr-log"
+    if [ -f "$D/ws1-gone" ]; then
+      printf '{"result":{"workspaces":[]}}\n'
+    else
+      printf '{"result":{"workspaces":[{"workspace_id":"ws1","focused":false,"active_tab_id":"deliver-tab"}]}}\n'
+    fi
+    exit 0 ;;
+  'session list')
+    printf '%s\n' "$*" >> "$D/herdr-log"
+    printf '{"sessions":[{"name":"fmlab","running":true,"socket_path":"%s/fmlab.sock"}]}\n' "$D"
+    exit 0 ;;
+esac
+exec "$(dirname "$0")/herdr-base" "$@"
+SH
+  chmod +x "$fb/herdr"
+}
+
+presentation_journal_field() {  # <case-dir> <id> <key>
+  grep "^$3=" "$1/home/state/$2.herdr-presentation" | head -n 1 | cut -d= -f2-
+}
+
+test_herdr_relaunch_reuses_a_live_projected_workspace() {
+  local dir out rc=0 log
+  herdr_case_or_skip projected-relaunch rl90 fmlab '%none' || {
+    echo "skip - herdr relaunch needs jq (the herdr adapter parses JSON with it)"
+    return 0
+  }
+  dir=$HERDR_CASE_DIR
+  rm -f "$dir/fake/herdr-stopped"
+  wrap_herdr_stub_with_projected_workspace "$dir"
+  bind_relaunch_projection_journal "$dir" rl90
+
+  out=$(run_spawn "$dir" rl90 --relaunch --harness claude) || rc=$?
+  log=$(cat "$dir/fake/herdr-log")
+  expect_code 0 "$rc" "a relaunch into a live projected workspace should complete"$'\n'"$out"$'\n'"$log"
+  assert_not_contains "$log" "workspace create" "the relaunch must not split the task into a new workspace"
+  assert_contains "$(cat "$dir/fake/herdr-created-tabs")" "--workspace ws1" \
+    "the replacement tab must be created inside the projected workspace"
+  [ "$(meta_field "$dir" rl90 herdr_workspace_id)" = ws1 ] \
+    || fail "the relaunched record left the projected workspace, got $(meta_field "$dir" rl90 herdr_workspace_id)"
+  [ "$(meta_field "$dir" rl90 herdr_pane_id)" = '%9' ] \
+    || fail "the relaunched record should name the new pane, got $(meta_field "$dir" rl90 herdr_pane_id)"
+  [ "$(presentation_journal_field "$dir" rl90 tab_id)" = tabnew ] && [ "$(presentation_journal_field "$dir" rl90 pane_id)" = '%9' ] \
+    || fail "the presentation journal did not follow the relaunched endpoint: $(cat "$dir/home/state/rl90.herdr-presentation")"
+  [ "$(presentation_journal_field "$dir" rl90 workspace_id)" = ws1 ] || fail "the journal's workspace must stay ws1"
+  pass "relaunch: a closed pool builder is re-created inside its live projected workspace and the journal follows it"
+}
+
+test_herdr_relaunch_falls_back_flat_when_the_projected_workspace_is_gone() {
+  local dir out rc=0 log
+  herdr_case_or_skip projected-relaunch-gone rl91 fmlab '%none' || {
+    echo "skip - herdr relaunch needs jq (the herdr adapter parses JSON with it)"
+    return 0
+  }
+  dir=$HERDR_CASE_DIR
+  rm -f "$dir/fake/herdr-stopped"
+  wrap_herdr_stub_with_projected_workspace "$dir"
+  : > "$dir/fake/ws1-gone"
+  bind_relaunch_projection_journal "$dir" rl91
+
+  out=$(run_spawn "$dir" rl91 --relaunch --harness claude) || rc=$?
+  log=$(cat "$dir/fake/herdr-log")
+  expect_code 0 "$rc" "a relaunch whose projected workspace is gone should still rebind"$'\n'"$out"$'\n'"$log"
+  assert_not_contains "$(cat "$dir/fake/herdr-created-tabs")" "--workspace ws1" \
+    "a gone projected workspace must not be targeted"
+  [ "$(presentation_journal_field "$dir" rl91 tab_id)" = tab1 ] && [ "$(presentation_journal_field "$dir" rl91 pane_id)" = '%7' ] \
+    || fail "a flat rebind must leave the presentation journal untouched: $(cat "$dir/home/state/rl91.herdr-presentation")"
+  pass "relaunch: a gone projected workspace takes the unchanged flat rebind and leaves the journal untouched"
+}
+
 test_herdr_reclaim_refuses_an_agent_that_came_back() {
   local dir out rc log
   herdr_case_or_skip gone-herdr-alive rl74 || {
@@ -3342,6 +3438,8 @@ test_herdr_relaunch_resumes_only_the_registered_pi_session
 test_herdr_reclaim_adopts_a_pane_that_outlived_its_server
 test_herdr_exit_reports_already_stopped_when_the_pane_outlived_its_server
 test_herdr_rebind_stays_in_the_recorded_session
+test_herdr_relaunch_reuses_a_live_projected_workspace
+test_herdr_relaunch_falls_back_flat_when_the_projected_workspace_is_gone
 test_herdr_reclaim_refuses_an_agent_that_came_back
 test_herdr_reclaim_keeps_the_task_whole
 test_herdr_reclaim_of_a_secondmate_names_its_own_owner
