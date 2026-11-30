@@ -1994,11 +1994,11 @@ Firstmate cannot see which part of a worker's life uses the resource, so the num
 
 ## Agy pool git identity (config/agy-pool-git-identity)
 
-`bin/fm-agy-pool-provision.sh` copies git `user.name` and `user.email` to every Linux pool account listed in `/etc/firstmate/gpro-pool.conf`, so pool workers commit under the operator's identity rather than a synthetic placeholder.
+`bin/fm-agy-pool-provision.sh` copies git `user.name` and `user.email` to every Linux pool account listed in `/etc/firstmate/gpro-pool.conf`, so pool workers commit under the operator's identity rather than a synthetic placeholder, and a GitHub squash merge of their pull request therefore adds no `Co-authored-by` trailer naming the operator.
 By default it reads `user.name` and `user.email` from `PRIMARY_USER`'s global git config (`sudo -H -u <PRIMARY_USER> git config --global --get ...`), and refuses without modifying any pool account if either value is missing or empty.
 
 The optional local, gitignored `config/agy-pool-git-identity` file under the effective `FM_HOME` (or `FM_CONFIG_OVERRIDE`) overrides either or both fields when present.
-Blank lines and lines starting with `#` are ignored, and each active line must use the form `user.name=<value>` or `user.email=<value>` with unquoted values:
+Blank lines and lines whose first non-blank character is `#` are ignored, and each remaining line must be `user.name=<value>` or `user.email=<value>`, with surrounding whitespace trimmed and the value taken literally, so a space around `=` is allowed and a quoted value would keep its quotes:
 
 ```text
 # Override the operator global git config for agy pool accounts
@@ -2006,7 +2006,7 @@ user.name=Jane Doe
 user.email=jane@example.com
 ```
 
-Each key may appear at most once, and a symlinked file, unreadable file, unknown key, duplicate key, or empty value fails provisioning before any pool account is updated.
+Each key may appear at most once, and a line without `=`, an entry that is not a readable regular file (a symlink included), an unknown key, a duplicate key, or an empty value fails provisioning before any pool account is updated.
 When the override file sets only one key, provisioning reads the other key from `PRIMARY_USER`'s global git config.
 Because `sudo` strips `FM_HOME` and `FM_CONFIG_OVERRIDE` by default, pass them explicitly on the `sudo` invocation when provisioning against a home outside the repository root.
 
