@@ -1,0 +1,44 @@
+== install the worktree's provisioner at /opt/fm/bin (default FM_HOME = parent of bin/)
+worktree: a35adc2e8d0390279a0244c3183ea36d2d9af4176d0c5b68b81d5edc85e9facc  {run-worktree}/bin/fm-agy-pool-provision.sh
+chroot copy: a35adc2e8d0390279a0244c3183ea36d2d9af4176d0c5b68b81d5edc85e9facc
+== default config/agy-pool-git-identity (partial override: email only)
+    # pool override: only the email differs from the operator global config
+    user.email=pool-override@example.com
+== run with FM_HOME unset (override must resolve from the script's parent directory)
+=== Dynamic Pool Sync Summary ===
+POOL_CONF    : /etc/firstmate/gpro-pool.conf
+PRIMARY_USER : op
+ACTIVE_USERS : gpro1 gpro2
+AGY_BIN      : /opt/agy/bin/agy
+GIT_IDENTITY : Jane Q. O'Hara <pool-override@example.com> (override (/opt/fm/config/agy-pool-git-identity) + operator (op global git config))
+=================================
+[=] Verified existing user: gpro1
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro1 once)
+[=] Verified existing user: gpro2
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro2 once)
+/etc/sudoers.d/.firstmate-gpro.K6dccr: parsed OK
+[+] Updated sudoers rule for: gpro1,gpro2
+Next: bin/fm-agy-pool-setup.sh apply, then check; sign in as each pending user.
+exit_code=0
+== pool identities (name from operator global config, email from the override file)
+gpro1: Jane Q. O'Hara
+gpro1: pool-override@example.com
+gpro2: Jane Q. O'Hara
+gpro2: pool-override@example.com
+== worker commit under the override identity
+author=Jane Q. O'Hara <jane.ohara+ops@example.com>
+committer=Jane Q. O'Hara <jane.ohara+ops@example.com>
+body=[]
+
+== re-run default-FM_HOME override provisioning (partial override: email only), then commit as gpro1
+GIT_IDENTITY : Jane Q. O'Hara <pool-override@example.com> (override (/opt/fm/config/agy-pool-git-identity) + operator (op global git config))
+[+] Updated sudoers rule for: gpro1,gpro2
+-- pool global config
+Jane Q. O'Hara
+pool-override@example.com
+-- newest commit
+author=Jane Q. O'Hara <pool-override@example.com>
+body=[]
+-- remove the override file and re-run: the operator email must come back
+GIT_IDENTITY : Jane Q. O'Hara <jane.ohara+ops@example.com> (operator (op global git config))
+gpro1 global identity now: Jane Q. O'Hara <jane.ohara+ops@example.com>

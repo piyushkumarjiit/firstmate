@@ -1,0 +1,29 @@
+== pool account global git config after provisioning (read via real sudo -H -u <user> git config)
+--- gpro1
+Jane Q. O'Hara
+jane.ohara+ops@example.com
+--- gpro2
+Jane Q. O'Hara
+jane.ohara+ops@example.com
+== operator (op) identity
+Jane Q. O'Hara
+jane.ohara+ops@example.com
+== pool .gitconfig files on disk
+--- ~/.gitconfig
+[user]
+	name = Jane Q. O'Hara
+	email = jane.ohara+ops@example.com
+[safe]
+	directory = *
+--- ~/.gitconfig
+[user]
+	name = Jane Q. O'Hara
+	email = jane.ohara+ops@example.com
+[safe]
+	directory = *
+== repo state
+total 16
+drwxrwsr-x+ 3 op agents 4096 Nov 30 13:50 .
+drwxr-x---+ 3 op op     4096 Nov 30 13:51 ..
+drwxrwsr-x+ 8 op agents 4096 Nov 30 13:50 .git
+-rw-rwxr--+ 1 op agents    5 Nov 30 13:50 seed.txt

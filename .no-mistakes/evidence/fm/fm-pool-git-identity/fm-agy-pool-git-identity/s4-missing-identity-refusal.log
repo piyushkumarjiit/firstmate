@@ -1,0 +1,14 @@
+== setup: pool accounts hold a hand-fixed identity that a refuse-path run must not damage
+op global identity now: name=[] email=[]
+== run provisioner with no operator git identity configured
+ERROR: operator git identity is not configured (missing: user.name user.email). Set git config --global user.name and user.email for 'op', or configure /fixture/fmhome/config/agy-pool-git-identity.
+exit_code=1
+== pool identities after the refused run (must still be the hand-fixed sentinel)
+--- gpro1
+name: Hand Fixed Worker
+email: hand-fixed@example.com
+--- gpro2
+name: Hand Fixed Worker
+email: hand-fixed@example.com
+sudoers unchanged: yes
+agy copy unchanged: yes

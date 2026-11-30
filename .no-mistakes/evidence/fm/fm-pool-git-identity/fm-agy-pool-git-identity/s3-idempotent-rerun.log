@@ -1,0 +1,28 @@
+== pre-state: gpro2 gains a stale hand-added duplicate email (simulates a hand-edited live account)
+jane.ohara+ops@example.com
+stale@example.com
+== second provisioning run over already-correct (hand-fixed) accounts
+=== Dynamic Pool Sync Summary ===
+POOL_CONF    : /etc/firstmate/gpro-pool.conf
+PRIMARY_USER : op
+ACTIVE_USERS : gpro1 gpro2
+AGY_BIN      : /opt/agy/bin/agy
+GIT_IDENTITY : Jane Q. O'Hara <jane.ohara+ops@example.com> (operator (op global git config))
+=================================
+[=] Verified existing user: gpro1
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro1 once)
+[=] Verified existing user: gpro2
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro2 once)
+/etc/sudoers.d/.firstmate-gpro.qPOz93: parsed OK
+[+] Updated sudoers rule for: gpro1,gpro2
+Next: bin/fm-agy-pool-setup.sh apply, then check; sign in as each pending user.
+exit_code=0
+== post-state (each key must appear exactly once for both accounts)
+--- gpro1
+name: Jane Q. O'Hara
+email: jane.ohara+ops@example.com
+--- gpro2
+name: Jane Q. O'Hara
+email: jane.ohara+ops@example.com
+== worker commit after the re-run still authored by the operator identity
+author=Jane Q. O'Hara <jane.ohara+ops@example.com> | body=[]

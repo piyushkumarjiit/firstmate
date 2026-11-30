@@ -1,0 +1,26 @@
+$ sudo -H -u gpro1 git -C ~/firstmate add task-report.md && sudo -H -u gpro1 git -C ~/firstmate commit -m "ship: pool worker change"
+exit_code=0
+== git log -1 (author/committer/subject/body)
+author=Jane Q. O'Hara <jane.ohara+ops@example.com>
+committer=Jane Q. O'Hara <jane.ohara+ops@example.com>
+subject=ship: pool worker change
+body=[]
+== Co-authored-by trailers in full history (must be 0)
+0
+== shortlog
+d1cb7e6 Jane Q. O'Hara <jane.ohara+ops@example.com> | ship: pool worker change
+30726a1 Jane Q. O'Hara <jane.ohara+ops@example.com> | seed
+
+== re-drive commit proof with the shared repo's own local user.* config removed (so the commit identity can only come from the pool account's global config)
+local user.* removed
+(no local user.email)
+== provision with no override: pool global identity = operator global git config
+GIT_IDENTITY : Jane Q. O'Hara <jane.ohara+ops@example.com> (operator (op global git config))
+[+] Updated sudoers rule for: gpro1,gpro2
+== commit as pool worker gpro2 in the shared repo (no repo-local identity)
+author=Jane Q. O'Hara <jane.ohara+ops@example.com>
+committer=Jane Q. O'Hara <jane.ohara+ops@example.com>
+subject=ship: worker commit proving copied identity
+body=[]
+== Co-authored-by trailers in history (must be 0)
+0

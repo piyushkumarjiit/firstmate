@@ -1,0 +1,54 @@
+$ sudo env POOL_CONF=/etc/firstmate/gpro-pool.conf PRIMARY_USER=op bin/fm-agy-pool-provision.sh
+[+] Initialized default pool config at /etc/firstmate/gpro-pool.conf
+[+] Installing/updating ~/agy-src -> /opt/agy/bin/agy (0755)...
+=== Dynamic Pool Sync Summary ===
+POOL_CONF    : /etc/firstmate/gpro-pool.conf
+PRIMARY_USER : op
+ACTIVE_USERS : gpro1 gpro2
+AGY_BIN      : /opt/agy/bin/agy
+GIT_IDENTITY : Jane Q. O'Hara <jane.ohara+ops@example.com> (operator (op global git config))
+=================================
+[=] Verified existing user: gpro1
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro1 once)
+[=] Verified existing user: gpro2
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro2 once)
+/etc/sudoers.d/.firstmate-gpro.mP1lx4: parsed OK
+[+] Updated sudoers rule for: gpro1,gpro2
+Next: bin/fm-agy-pool-setup.sh apply, then check; sign in as each pending user.
+exit_code=0
+
+== readback: sudo -H -u <pool user> git config --global --get-all user.name|user.email
+--- gpro1
+Jane Q. O'Hara
+jane.ohara+ops@example.com
+--- gpro2
+Jane Q. O'Hara
+jane.ohara+ops@example.com
+== readback: pool ~/.gitconfig contents
+--- ~/.gitconfig
+[safe]
+	directory = *
+[user]
+	name = Jane Q. O'Hara
+	email = jane.ohara+ops@example.com
+--- ~/.gitconfig
+[safe]
+	directory = *
+[user]
+	name = Jane Q. O'Hara
+	email = jane.ohara+ops@example.com
+== leftover placeholder strings in pool git config (must be 0)
+~/.gitconfig:0
+~/.gitconfig:0
+== placeholder strings in pool git config after provisioning (count per file, must be 0)
+~/.gitconfig: 0
+~/.gitconfig: 0
+== repo core.sharedRepository after step 3
+group
+drwxrwsr-x+ 3 op agents 4096 Nov 30 13:53 ~/firstmate
+# file: ~/firstmate
+# owner: op
+# group: agents
+# flags: -s-
+user::rwx
+group::rwx

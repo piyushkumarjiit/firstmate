@@ -1,0 +1,37 @@
+== setup: restore operator identity; pool accounts keep the hand-fixed sentinel
+restored
+######## override file content:
+    user.name=
+    user.email=ok@example.com
+-- run
+ERROR: empty user.name in /fixture/fmhome/config/agy-pool-git-identity (line 1)
+exit_code=1
+-- pool identity after refusal (must be unchanged sentinel)
+gpro1: Hand Fixed Worker <hand-fixed@example.com>
+######## override file content:
+    bogus.key=1
+-- run
+ERROR: unknown key 'bogus.key' in /fixture/fmhome/config/agy-pool-git-identity (line 1; expected user.name or user.email)
+exit_code=1
+-- pool identity after refusal (must be unchanged sentinel)
+gpro1: Hand Fixed Worker <hand-fixed@example.com>
+######## override file content:
+    user.email=also@example.com
+    user.email=duplicate@example.com
+-- run
+ERROR: duplicate user.email in /fixture/fmhome/config/agy-pool-git-identity (line 2)
+exit_code=1
+-- pool identity after refusal (must be unchanged sentinel)
+gpro1: Hand Fixed Worker <hand-fixed@example.com>
+######## override file content:
+    user.name
+-- run
+ERROR: invalid line 1 in /fixture/fmhome/config/agy-pool-git-identity (expected user.name=<value> or user.email=<value>)
+exit_code=1
+-- pool identity after refusal (must be unchanged sentinel)
+gpro1: Hand Fixed Worker <hand-fixed@example.com>
+######## symlinked override file
+ERROR: /fixture/fmhome/config/agy-pool-git-identity must be a readable regular file
+exit_code=1
+-- pool identity after refusal (must be unchanged sentinel)
+gpro2: Hand Fixed Worker <hand-fixed@example.com>

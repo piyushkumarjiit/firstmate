@@ -1,0 +1,33 @@
+== operator identity with spaces and shell/git-config metacharacters, plus a newly added pool account
+POOL_CONF now:
+# /etc/firstmate/gpro-pool.conf
+# Add one isolated Linux username per line for each Google AI Pro subscription.
+# Re-run `sudo bin/fm-agy-pool-provision.sh` after adding new accounts.
+gpro1
+gpro2
+gpro3
+-- run
+=== Dynamic Pool Sync Summary ===
+POOL_CONF    : /etc/firstmate/gpro-pool.conf
+PRIMARY_USER : op
+ACTIVE_USERS : gpro1 gpro2 gpro3
+AGY_BIN      : /opt/agy/bin/agy
+GIT_IDENTITY : Vishakha #2 (ops=dev) O'Brien <vishakha+pool@example.com> (operator (op global git config))
+=================================
+[=] Verified existing user: gpro1
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro1 once)
+[=] Verified existing user: gpro2
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro2 once)
+[+] Created new isolated user: gpro3
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro3 once)
+/etc/sudoers.d/.firstmate-gpro.iuhhvK: parsed OK
+[+] Updated sudoers rule for: gpro1,gpro2,gpro3
+Next: bin/fm-agy-pool-setup.sh apply, then check; sign in as each pending user.
+exit_code=0
+-- identities for every active account
+gpro1: name=[Vishakha #2 (ops=dev) O'Brien] email=[vishakha+pool@example.com]
+gpro2: name=[Vishakha #2 (ops=dev) O'Brien] email=[vishakha+pool@example.com]
+gpro3: name=[Vishakha #2 (ops=dev) O'Brien] email=[vishakha+pool@example.com]
+-- commit as the newly created account gpro3
+author=Vishakha #2 (ops=dev) O'Brien <vishakha+pool@example.com>
+body=[]
