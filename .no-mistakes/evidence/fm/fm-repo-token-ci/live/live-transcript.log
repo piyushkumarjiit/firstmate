@@ -1,0 +1,156 @@
+worktree: {run-worktree}
+commit under test: 0d35e493e835c26f0974787015d7b609a8765a2b
+date: Mon Nov 30 08:49:00 UTC 2026
+lab: /tmp/fm-ghtok-live.lCt97S
+
+########## s1-watcher-rollup ##########
+=== scenario 1: armed merge watch reads a failing check rollup ===
+--- case A: no config/project-gh-token (ambient global token) ---
+[A-global] poll-exit=0
+[A-global] poll-output=<empty>
+[A-global] denied-rollup-reads=1
+[A-global] rollup-reads-with-project-token=0
+[A-global] rollup-reads-with-rotated-token=0
+[A-global] rollup-reads-with-global-token=1
+--- case B: config/project-gh-token names a project token file ---
+[B-project] poll-exit=0
+[B-project] poll-output=degraded head=1111111111111111111111111111111111111111 jobs=ci:FAILURE url=https://github.com/o/r/actions/runs/1
+[B-project] denied-rollup-reads=0
+[B-project] rollup-reads-with-project-token=1
+[B-project] rollup-reads-with-rotated-token=0
+[B-project] rollup-reads-with-global-token=0
+--- case C: token file rotated after arming, poll re-run unchanged ---
+[C-rotated] poll-exit=0
+[C-rotated] poll-output=degraded head=1111111111111111111111111111111111111111 jobs=ci:FAILURE url=https://github.com/o/r/actions/runs/1
+[C-rotated] denied-rollup-reads=0
+[C-rotated] rollup-reads-with-project-token=0
+[C-rotated] rollup-reads-with-rotated-token=1
+[C-rotated] rollup-reads-with-global-token=0
+
+--- assertions ---
+SCENARIO 1: PASS
+exit=0
+
+########## s2-merge ##########
+=== scenario 2: fm-pr-merge under global 403 vs project token ===
+--- case A: no config/project-gh-token (ambient global token) ---
+[A-global] merge-exit=1
+[A-global] merge-output=●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|●  WATCHER DOWN - SUPERVISION IS OFF|●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).|●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.|●  This is a supervision warning only; the guarded operation WILL still run.|●  repair a missing or failed watcher cycle with the Pi tool fm_watch_arm_pi, or restart Pi with -e {run-worktree}/.pi/extensions/fm-primary-turnend-guard.ts -e {run-worktree}/.pi/extensions/fm-primary-pi-watch.ts if the extensions are not loaded.|●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|armed: state/task-1.check.sh|error: could not read the GitHub pull request state before merging
+[A-global] denied-rollup-reads=1
+[A-global] pr-merge-calls=0
+[A-global] pr-merge-with-project-token=0
+[A-global] pr-merge-with-global-token=0
+[A-global] gh-calls-with-global-token=2
+--- case B: config/project-gh-token names a project token file ---
+[B-project] merge-exit=0
+[B-project] merge-output=●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|●  WATCHER DOWN - SUPERVISION IS OFF|●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).|●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.|●  This is a supervision warning only; the guarded operation WILL still run.|●  repair a missing or failed watcher cycle with the Pi tool fm_watch_arm_pi, or restart Pi with -e {run-worktree}/.pi/extensions/fm-primary-turnend-guard.ts -e {run-worktree}/.pi/extensions/fm-primary-pi-watch.ts if the extensions are not loaded.|●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|armed: state/task-1.check.sh|verified: https://github.com/o/r/pull/8 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 1111111111111111111111111111111111111111|verified: https://github.com/o/r/pull/8 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[B-project] denied-rollup-reads=0
+[B-project] pr-merge-calls=1
+[B-project] pr-merge-with-project-token=1
+[B-project] pr-merge-with-global-token=0
+[B-project] gh-calls-with-global-token=0
+[B-project] token-in-output=0
+
+--- assertions ---
+SCENARIO 2: PASS
+exit=0
+
+########## s3-fail-closed ##########
+=== scenario 3: invalid per-project token configuration fails closed ===
+[missing-file] exit=1
+[missing-file] error=error: GitHub token file /tmp/fm-ghtok-live.lCt97S/s3-missing-file/tokens/absent.pat for project baymap does not exist|
+[missing-file] gh-calls=0
+[missing-file] armed-check=no
+[missing-file] recorded-pr=
+[missing-file] leaked-project-token=0
+[empty-file] exit=1
+[empty-file] error=error: GitHub token file /tmp/fm-ghtok-live.lCt97S/s3-empty-file/tokens/baymap.pat for project baymap is empty|
+[empty-file] gh-calls=0
+[empty-file] armed-check=no
+[empty-file] recorded-pr=
+[empty-file] leaked-project-token=0
+[multiline] exit=1
+[multiline] error=error: GitHub token file /tmp/fm-ghtok-live.lCt97S/s3-multiline/tokens/baymap.pat for project baymap must contain a single-line token|
+[multiline] gh-calls=0
+[multiline] armed-check=no
+[multiline] recorded-pr=
+[multiline] leaked-project-token=0
+[relative-path] exit=1
+[relative-path] error=error: /tmp/fm-ghtok-live.lCt97S/s3-relative-path/config/project-gh-token line 1 token file path for baymap must be absolute|
+[relative-path] gh-calls=0
+[relative-path] armed-check=no
+[relative-path] recorded-pr=
+[relative-path] leaked-project-token=0
+[duplicate-project] exit=1
+[duplicate-project] error=error: /tmp/fm-ghtok-live.lCt97S/s3-duplicate-project/config/project-gh-token line 2 names project baymap a second time|
+[duplicate-project] gh-calls=0
+[duplicate-project] armed-check=no
+[duplicate-project] recorded-pr=
+[duplicate-project] leaked-project-token=0
+[malformed-line] exit=1
+[malformed-line] error=error: /tmp/fm-ghtok-live.lCt97S/s3-malformed-line/config/project-gh-token line 1 must be "<project-id> <absolute-token-file-path>"|
+[malformed-line] gh-calls=0
+[malformed-line] armed-check=no
+[malformed-line] recorded-pr=
+[malformed-line] leaked-project-token=0
+[symlinked-config] exit=1
+[symlinked-config] error=error: /tmp/fm-ghtok-live.lCt97S/s3-symlinked-config/config/project-gh-token is not a readable regular file|
+[symlinked-config] gh-calls=0
+[symlinked-config] armed-check=no
+[symlinked-config] recorded-pr=
+[symlinked-config] leaked-project-token=0
+
+SCENARIO 3: PASS (7 invalid configurations refused without a forge call or global fallback)
+exit=0
+
+########## s4-sweep-isolation ##########
+=== scenario 4: one sweep, configured and unconfigured projects in one home ===
+sweep-completed=yes
+rollup-reads-with-project-token=1
+rollup-reads-with-global-token=1
+rollup-reads-with-any-token=12
+ambiguous-credential-lines=0
+denied-global-reads=0
+contribution-pr8-with-project-token=1
+contribution-pr9-with-global-token=1
+token-in-state-files=0
+token-on-process-cmdline=0
+--- rollup reads (token + first 120 chars of argv) ---
+token=ghp_baymap_classic_9999 argv=pr view https://github.com/o/r/pull/8 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?
+cmdline=bash /tmp/fm-ghtok-live.lCt97S/fakebin/gh pr view https://github.com/o/r/pull/8 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?
+token=ghp_ambient_global_0000 argv=pr view https://github.com/o/r/pull/9 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?
+cmdline=bash /tmp/fm-ghtok-live.lCt97S/fakebin/gh pr view https://github.com/o/r/pull/9 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?
+
+--- assertions ---
+SCENARIO 4: PASS
+exit=0
+
+########## s5-contributions ##########
+=== scenario 5: contributions observer resolves per-project tokens ===
+armed-check-present=yes
+token-in-armed-check=no
+token-in-observation-record=no
+
+--- assertions ---
+SCENARIO 5: PASS
+exit=0
+
+########## s6-ambiguous-project ##########
+=== scenario 6: ambiguous project attribution refuses instead of guessing a token ===
+poll-exit=0
+poll-output=contributions: observation unavailable for https://github.com/o/r/pull/8 - error: conflicting project GitHub token configurations for https://github.com/o/r/pull/8 
+forge-calls-total=0
+recorded-conflict=yes
+token-in-record=no
+
+--- assertions ---
+SCENARIO 6: PASS
+exit=0

@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Disposable stand-in for the GitHub CLI used by the per-project-token live lab.
+#
+# It emulates the two things the reported failure and the fix depend on:
+#   1. the ambient/global credential is denied on check-rollup reads with a
+#      GitHub-style 403 ("Resource not accessible by personal access token"),
+#      exactly what the global fine-grained gh token returns today; and
+#   2. a project-scoped token (GH_TOKEN injected by bin/fm-gh-token-lib.sh) is
+#      accepted on every read.
+# Like the real CLI it applies --jq/-q to the JSON it returns. Every invocation
+# is logged with the GH_TOKEN it observed, the full argv, and its /proc
+# cmdline, so evidence can prove which credential each command received and
+# that the token never travelled in argv. FM_LIVE_403_GLOBAL=1 arms the denial;
+# otherwise the boundary answers every read for every token.
+set -eu
+
+log=${FM_TEST_GH_LOG:?FM_TEST_GH_LOG must name the invocation log}
+printf 'token=%s argv=%s cwd=%s\n' "${GH_TOKEN:-<unset>}" "$*" "$PWD" >> "$log"
+printf 'cmdline=%s\n' "$(tr '\0' ' ' < /proc/$$/cmdline)" >> "$log"
+
+global=${FM_LIVE_GLOBAL_TOKEN:?FM_LIVE_GLOBAL_TOKEN must name the ambient token}
+head_sha=${FM_TEST_HEAD_SHA:-1111111111111111111111111111111111111111}
+
+deny() {
+  printf 'gh: Resource not accessible by personal access token (HTTP 403)\n' >&2
+  exit 1
+}
+
+if [ "${FM_LIVE_403_GLOBAL:-0}" = 1 ] && [ "${GH_TOKEN:-}" = "$global" ]; then
+  case "$*" in
+    *statusCheckRollup*|*"/check-runs"*|*"/statuses"*)
+      printf 'denied-global-token argv=%s\n' "$(printf '%s' "$*" | tr '\n' ' ')" >> "${FM_TEST_GH_DENY_LOG:-/dev/null}"
+      deny
+      ;;
+  esac
+fi
+
+apply_filter() { # <json> then args...
+  local body=$1 filter= want=0
+  shift
+  for arg in "$@"; do
+    if [ "$want" = 1 ]; then filter=$arg; want=0; continue; fi
+    case $arg in
+      --jq|-q) want=1 ;;
+      --jq=*) filter=${arg#--jq=} ;;
+      -q*) filter=${arg#-q} ;;
+    esac
+  done
+  if [ -n "$filter" ]; then
+    printf '%s' "$body" | jq -r "$filter"
+  else
+    printf '%s\n' "$body"
+  fi
+}
+
+case "${1:-} ${2:-}" in
+  "auth status")
+    printf 'Logged in to github.com account ambient-global\n'
+    ;;
+  "pr view")
+    case " $* " in
+      *statusCheckRollup*)
+        apply_filter "$(printf '{"state":"%s","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"%s","baseRefName":"main","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/o/r/actions/runs/1"}]}' \
+          "${FM_TEST_PR_STATE:-OPEN}" "$head_sha" "${FM_TEST_ROLLUP_CONCLUSION:-SUCCESS}")" "$@"
+        ;;
+      *" --json isDraft "*)
+        printf '{"isDraft":false}\n'
+        ;;
+      *" --json headRefOid "*)
+        apply_filter "$(printf '{"headRefOid":"%s"}' "$head_sha")" "$@"
+        ;;
+      *" --json headRefOid,reviewDecision "*)
+        apply_filter "$(jq -n --arg head "$head_sha" '{headRefOid:$head,reviewDecision:"APPROVED"}')" "$@"
+        ;;
+      *" --json title,body "*)
+        printf '{"title":"Fixture PR","body":"Summary"}\n'
+        ;;
+      *" --json url "*)
+        printf 'https://github.com/o/r/pull/8\n'
+        ;;
+      *)
+        apply_filter "$(printf '{"state":"%s","headRefOid":"%s"}' "${FM_TEST_PR_STATE:-OPEN}" "$head_sha")" "$@"
+        ;;
+    esac
+    ;;
+  "pr merge")
+    printf 'merged:\n  number: %s\n  status: ok\n' "${3:-}"
+    ;;
+  "api graphql"*)
+    if printf '%s' "$*" | grep -q 'reviewThreads'; then
+      printf '[{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}]\n'
+    else
+      printf 'state=%s\nmerged=%s\nqueued=false\nbase=main\n' \
+        "${FM_TEST_GQL_STATE:-MERGED}" "${FM_TEST_GQL_MERGED:-true}"
+    fi
+    ;;
+  "api "*)
+    case " $* " in
+      *"/rules/branches/"*)
+        printf '[]\n'
+        ;;
+      *"/branches/"*)
+        printf '{"name":"main","protected":false,"protection":{"enabled":false,"required_status_checks":{"enforcement_level":"off","contexts":[],"checks":[]}}}\n'
+        ;;
+      *"/pulls/8 "*)
+        jq -n --arg head "$head_sha" '{state:"open",user:{login:"author"},head:{sha:$head},draft:false,mergeable:true,merged_at:null}'
+        ;;
+      *"/issues/"*"/events"*)
+        printf '[]\n'
+        ;;
+      *"/issues/"*"/comments"*)
+        printf '[]\n'
+        ;;
+      *"/pulls/"*"/reviews"*)
+        printf '[]\n'
+        ;;
+      *"/pulls/"*"/comments"*)
+        printf '[]\n'
+        ;;
+      *"/pulls/"*)
+        jq -n --arg head "$head_sha" '{state:"open",user:{login:"author"},head:{sha:$head},draft:false,mergeable:true,merged_at:null}'
+        ;;
+      *"/commits/"*"/check-runs"*)
+        printf '[{"check_runs":[{"name":"ci","id":1,"status":"completed","conclusion":"success","started_at":"2026-09-16T08:00:00Z"}]}]\n'
+        ;;
+      *"/commits/"*"/statuses"*)
+        printf '[[]]\n'
+        ;;
+      *" repos/"*)
+        printf '{"permissions":{"push":false}}\n'
+        ;;
+      *)
+        printf '[]\n'
+        ;;
+    esac
+    ;;
+  *)
+    printf 'unexpected gh invocation: %s\n' "$*" >&2
+    exit 1
+    ;;
+esac

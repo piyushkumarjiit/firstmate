@@ -1,0 +1,18 @@
+[A-global] poll-exit=0
+[A-global] poll-output=<empty>
+[A-global] denied-rollup-reads=1
+[A-global] rollup-reads-with-project-token=0
+[A-global] rollup-reads-with-rotated-token=0
+[A-global] rollup-reads-with-global-token=1
+[B-project] poll-exit=0
+[B-project] poll-output=degraded head=1111111111111111111111111111111111111111 jobs=ci:FAILURE url=https://github.com/o/r/actions/runs/1
+[B-project] denied-rollup-reads=0
+[B-project] rollup-reads-with-project-token=1
+[B-project] rollup-reads-with-rotated-token=0
+[B-project] rollup-reads-with-global-token=0
+[C-rotated] poll-exit=0
+[C-rotated] poll-output=degraded head=1111111111111111111111111111111111111111 jobs=ci:FAILURE url=https://github.com/o/r/actions/runs/1
+[C-rotated] denied-rollup-reads=0
+[C-rotated] rollup-reads-with-project-token=0
+[C-rotated] rollup-reads-with-rotated-token=1
+[C-rotated] rollup-reads-with-global-token=0

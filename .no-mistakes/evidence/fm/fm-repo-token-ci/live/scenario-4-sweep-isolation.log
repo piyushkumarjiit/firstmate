@@ -1,0 +1,23 @@
+sweep-completed=yes
+rollup-reads-with-project-token=1
+rollup-reads-with-global-token=1
+rollup-reads-with-any-token=12
+ambiguous-credential-lines=0
+denied-global-reads=0
+contribution-pr8-with-project-token=1
+contribution-pr9-with-global-token=1
+token-in-state-files=0
+token-on-process-cmdline=0
+--- rollup reads (token + first 120 chars of argv) ---
+token=ghp_baymap_classic_9999 argv=pr view https://github.com/o/r/pull/8 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?
+cmdline=bash /tmp/fm-ghtok-live.lCt97S/fakebin/gh pr view https://github.com/o/r/pull/8 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?
+token=ghp_ambient_global_0000 argv=pr view https://github.com/o/r/pull/9 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?
+cmdline=bash /tmp/fm-ghtok-live.lCt97S/fakebin/gh pr view https://github.com/o/r/pull/9 --json state,headRefOid,statusCheckRollup --jq 
+        and ([.statusCheckRollup[]?
+        ([.statusCheckRollup[]?

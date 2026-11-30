@@ -1,0 +1,15 @@
+[A-global] merge-exit=1
+[A-global] merge-output=●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|●  WATCHER DOWN - SUPERVISION IS OFF|●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).|●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.|●  This is a supervision warning only; the guarded operation WILL still run.|●  repair a missing or failed watcher cycle with the Pi tool fm_watch_arm_pi, or restart Pi with -e {run-worktree}/.pi/extensions/fm-primary-turnend-guard.ts -e {run-worktree}/.pi/extensions/fm-primary-pi-watch.ts if the extensions are not loaded.|●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|armed: state/task-1.check.sh|error: could not read the GitHub pull request state before merging
+[A-global] denied-rollup-reads=1
+[A-global] pr-merge-calls=0
+[A-global] pr-merge-with-project-token=0
+[A-global] pr-merge-with-global-token=0
+[A-global] gh-calls-with-global-token=2
+[B-project] merge-exit=0
+[B-project] merge-output=●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|●  WATCHER DOWN - SUPERVISION IS OFF|●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).|●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.|●  This is a supervision warning only; the guarded operation WILL still run.|●  repair a missing or failed watcher cycle with the Pi tool fm_watch_arm_pi, or restart Pi with -e {run-worktree}/.pi/extensions/fm-primary-turnend-guard.ts -e {run-worktree}/.pi/extensions/fm-primary-pi-watch.ts if the extensions are not loaded.|●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━|armed: state/task-1.check.sh|verified: https://github.com/o/r/pull/8 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 1111111111111111111111111111111111111111|verified: https://github.com/o/r/pull/8 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[B-project] denied-rollup-reads=0
+[B-project] pr-merge-calls=1
+[B-project] pr-merge-with-project-token=1
+[B-project] pr-merge-with-global-token=0
+[B-project] gh-calls-with-global-token=0
+[B-project] token-in-output=0

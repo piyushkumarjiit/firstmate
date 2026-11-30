@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Disposable stand-in for the gh-axi wrapper, logging the credential each
+# invocation observed plus the full argv.
+set -eu
+
+log=${FM_TEST_GH_AXI_LOG:?FM_TEST_GH_AXI_LOG must name the gh-axi log}
+printf 'token=%s argv=%s\n' "${GH_TOKEN:-<unset>}" "$*" >> "$log"
+printf 'cmdline=%s\n' "$(tr '\0' ' ' < /proc/$$/cmdline)" >> "$log"
+
+case "${1:-} ${2:-}" in
+  "pr view")
+    printf 'pull_request:\n  number: 8\n  state: %s\n' "${FM_TEST_GH_AXI_STATE:-merged}"
+    ;;
+  *)
+    printf 'state=%s\n' "${FM_TEST_GH_AXI_STATE:-merged}"
+    ;;
+esac

@@ -1,0 +1,5 @@
+poll-exit=0
+poll-output=contributions: observation unavailable for https://github.com/o/r/pull/8 - error: conflicting project GitHub token configurations for https://github.com/o/r/pull/8 
+forge-calls-total=0
+recorded-conflict=yes
+token-in-record=no
