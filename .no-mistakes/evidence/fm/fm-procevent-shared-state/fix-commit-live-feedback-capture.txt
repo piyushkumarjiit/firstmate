@@ -1,0 +1,45 @@
+target commit ea2ee571 (fix) - live drive against real fm-procevent-lavish.sh + real lavish-axi 0.1.87
+Home state/ mode 0775 with default group ACL (simulates agy pool shared state/):
+# file: /tmp/fm-fix-lab.yCTE0i/home/state
+# owner: agentic
+# group: agentic
+user::rwx
+group::rwx
+group:agentic:rwx
+mask::rwx
+other::r-x
+default:user::rwx
+default:group::rwx
+default:group:agentic:rwx
+default:mask::rwx
+default:other::r-x
+
+state mode=775 owner=agentic group=agentic
+
+$ bin/fm-procevent-lavish.sh arm <board.html>
+registered: lavish-3141130dec571718 (lavish)
+armed: lavish-3141130dec571718
+artifact: /tmp/fm-fix-lab.yCTE0i/art/board.html
+$ bin/fm-procevent.sh list
+SOURCE                       ADAPTER      OWNER      PENDING
+lavish-3141130dec571718      lavish       live       0
+$ stat -c "%a %n" state state/procevent  (after arm)
+775 /tmp/fm-fix-lab.yCTE0i/home/state
+700 /tmp/fm-fix-lab.yCTE0i/home/state/procevent
+stat: cannot statx '/tmp/fm-fix-lab.yCTE0i/home/state/procevent-inbox': No such file or directory
+
+$ POST http://127.0.0.1:14571/api/<key>/prompts   (real Lavish server feedback route)
+http_status=200
+{"status":"queued","pending_prompts":1,"chat":[{"role":"user","kind":"message","text":"SHARED-STATE-FEEDBACK-MARKER: approve the shared state fix","at":"2026-12-01T22:33:58.110Z"}],"ack_ids":[],"chat_revision":1}
+
+$ stat -c "%a %n" state state/procevent state/procevent-inbox  (after capture)
+775 /tmp/fm-fix-lab.yCTE0i/home/state
+700 /tmp/fm-fix-lab.yCTE0i/home/state/procevent
+700 /tmp/fm-fix-lab.yCTE0i/home/state/procevent-inbox
+$ bin/fm-procevent.sh reconcile
+reconciled: published=1 started=1 stopped=0 uncertain=0 failed=0
+$ cat state/.wake-queue
+1796164441	1	check	procevent:lavish-3141130dec571718:1	check: procevent lavish lavish-3141130dec571718 1
+1796164442	2	check	procevent:lavish-3141130dec571718:1	check: procevent lavish lavish-3141130dec571718 1
+$ bin/fm-procevent-lavish.sh retire <board.html>
+retired: lavish-3141130dec571718

@@ -1,0 +1,18 @@
+# base commit 1ec9ae0e: arm against a home whose state/ is mode 0775 with a default group ACL
+# file: /tmp/fm-base-repro.2193098/home/state
+# owner: agentic
+# group: agentic
+user::rwx
+group::rwx
+group:agentic:rwx
+mask::rwx
+other::r-x
+default:user::rwx
+default:group::rwx
+default:group:agentic:rwx
+default:mask::rwx
+state mode=775 owner=agentic group=agentic
+
+$ FM_HOME=/tmp/fm-base-repro.2193098/home /tmp/fm-base(1ec9ae0e)/bin/fm-procevent-lavish.sh arm /tmp/fm-base-repro.2193098/art/board.html
+error: process-event state root is not a private directory
+exit status: 1

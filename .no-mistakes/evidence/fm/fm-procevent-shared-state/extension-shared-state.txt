@@ -1,0 +1,39 @@
+EXT_LAB=/tmp/fm-ext-lab.4Te2tJ
+########## A: bind + verify with shared group-writable 0775 state/ ##########
+state=775
+bind rc=0
+bound: org.example.sharedstate@1.2.3
+binding: /tmp/fm-ext-lab.4Te2tJ/shared/config/extensions.d/org.example.sharedstate.json
+binding-digest: sha256:9a98b98ba0a3588ed5cf8a8f84d7fa30336ad076297f7dff80e25b9bf5881b5b
+package: /tmp/fm-ext-lab.4Te2tJ/shared/data/extensions/packages/org.example.sharedstate/1.2.3/dff8e1567b83c6dccd0b75c118c690597cc473a923e4036be216491e18804fcb
+package-digest: sha256:dff8e1567b83c6dccd0b75c118c690597cc473a923e4036be216491e18804fcb
+verified: process-event-adapter/1 (ext-shared)
+--- modes under shared state ---
+775 /tmp/fm-ext-lab.4Te2tJ/shared/state
+700 /tmp/fm-ext-lab.4Te2tJ/shared/state/extensions
+700 /tmp/fm-ext-lab.4Te2tJ/shared/state/extensions/org.example.sharedstate
+verify rc=0
+verified: org.example.sharedstate@1.2.3 sha256:dff8e1567b83c6dccd0b75c118c690597cc473a923e4036be216491e18804fcb
+# file: /tmp/fm-ext-lab.4Te2tJ/shared/state/extensions
+# owner: agentic
+# group: agentic
+user::rwx
+group::rwx	#effective:---
+group:agentic:rwx	#effective:---
+mask::---
+other::---
+default:user::rwx
+default:group::rwx
+default:group:agentic:rwx
+default:mask::rwx
+list rc=0
+EXTENSION VERSION CAPABILITY ADAPTERS PACKAGE_DIGEST
+org.example.sharedstate 1.2.3 process-event-adapter/1 ext-shared sha256:dff8e1567b83c6dccd0b75c118c690597cc473a923e4036be216491e18804fcb
+########## B: adversarial - world-writable state/ (0777) must be refused ##########
+state=777
+bind rc=1
+error[binding-failed]: error: process-event state root is not a private directory
+########## C: adversarial - group-writable state/extensions must be refused ##########
+bind rc=1
+error[binding-failed]: error[mode-unsafe]: state/extensions has unsafe mode 775: /tmp/fm-ext-lab.4Te2tJ/gwext/state/extensions
+########## teardown ##########

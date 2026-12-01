@@ -1,0 +1,32 @@
+GUARD_LAB=/tmp/fm-guard-lab.CS6Blx
+########## A: world-writable state/ (0777) must still be refused ##########
+state mode=777
+rc=1
+error: process-event state root is not a private directory
+########## B: group-writable state/procevent (0775) must be refused ##########
+state=775 procevent=775
+state=775 procevent=775
+rc=1
+error: cannot safely prepare the process-event registry
+########## C: symlinked state/procevent must be refused ##########
+lrwxrwxrwx 1 agentic agentic 38 Dec  1 16:34 /tmp/fm-guard-lab.CS6Blx/symreg/state/procevent -> /tmp/fm-guard-lab.CS6Blx/symreg-target
+rc=1
+error: cannot safely prepare the process-event registry
+########## D: group-writable state/procevent-inbox (0775) must be refused by reconcile ##########
+rc=1
+error: process-event inbox is not a private directory
+########## E: symlinked state/procevent-inbox must be refused by reconcile ##########
+rc=1
+error: process-event inbox is not a private directory
+########## F: control - private 0700 state/ still works ##########
+rc=0
+registered: priv-src (lavish)
+700 /tmp/fm-guard-lab.CS6Blx/private/state/procevent
+########## G: when-arm watch dir under shared group-writable state/ ##########
+rc=0
+armed: when-shared-when
+starts on the watcher's next cycle; or run: bin/fm-procevent.sh reconcile
+reminder: deterministic, safe, reversible actions only; judgment and destructive actions stay on the wake-and-decide path
+775 /tmp/fm-guard-lab.CS6Blx/whenshared/state
+700 /tmp/fm-guard-lab.CS6Blx/whenshared/state/when
+########## teardown ##########
