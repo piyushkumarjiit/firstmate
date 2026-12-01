@@ -247,6 +247,20 @@ def read_bounded_lines(path: Path, state: dict[str, Any]) -> tuple[list[str], in
             new_offset += len(skipped)
         chunk = fh.read(MAX_READ_BYTES)
         last_nl = chunk.rfind(b"\n")
+        if last_nl < 0 and len(chunk) == MAX_READ_BYTES:
+            new_offset += len(chunk)
+            while True:
+                piece = fh.read(MAX_READ_BYTES)
+                if not piece:
+                    return [], new_offset, st.st_ino
+                nl = piece.find(b"\n")
+                if nl >= 0:
+                    new_offset += nl + 1
+                    break
+                new_offset += len(piece)
+            fh.seek(new_offset)
+            chunk = fh.read(MAX_READ_BYTES)
+            last_nl = chunk.rfind(b"\n")
         if last_nl >= 0:
             complete = chunk[: last_nl + 1]
             new_offset += len(complete)

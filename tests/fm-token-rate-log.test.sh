@@ -305,7 +305,52 @@ python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$
 [ -s "$STATE/token-rate.jsonl" ] || fail "token-rate.jsonl was not recreated after rotation"
 pass "Token-rate log rotation verified"
 
-# 9. Verify fm_token_rate_tick never emits wakes and logging:false is respected
+# 9. Verify an oversized transcript line does not stall incremental reading
+WT_OVERSIZED="$TMP/wt-oversized"
+mkdir -p "$WT_OVERSIZED"
+cat > "$STATE/task-oversized.meta" <<EOF
+window=default:w1:p9
+worktree=$WT_OVERSIZED
+harness=claude
+model=claude-opus-4-6
+kind=ship
+spawn_gen=gen-oversized-1
+EOF
+OVERSIZED_SLUG=$(printf '%s' "$WT_OVERSIZED" | tr '/' '-')
+mkdir -p "$CLAUDE_ROOT/$OVERSIZED_SLUG"
+OVERSIZED_TRANSCRIPT="$CLAUDE_ROOT/$OVERSIZED_SLUG/sess-big.jsonl"
+python3 - "$OVERSIZED_TRANSCRIPT" <<'PY'
+import sys
+
+with open(sys.argv[1], "wb") as fh:
+    fh.write(b"x" * (3 * 1024 * 1024))
+    fh.write(b"\n")
+    fh.write(b'{"type":"assistant","timestamp":"2026-11-30T10:30:00Z","message":{"id":"msg-big","usage":{"input_tokens":111,"output_tokens":22,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[]}}\n')
+PY
+T6=$((T5 + 300))
+FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
+FM_PI_SESSION_ROOT="$PI_ROOT" \
+python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$CONFIG" --now "$T6"
+T7=$((T6 + 300))
+FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
+FM_PI_SESSION_ROOT="$PI_ROOT" \
+python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$CONFIG" --now "$T7"
+
+python3 - "$STATE/token-rate.jsonl" <<'PY' || fail "oversized transcript line stalled incremental reading"
+import json
+import sys
+
+rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+oversized_rows = [r for r in rows if r["task"] == "task-oversized"]
+assert len(oversized_rows) == 2
+for r in oversized_rows:
+    assert r["usage"]["status"] == "measured"
+    assert r["usage"]["input_tokens"] == 111
+    assert r["usage"]["output_tokens"] == 22
+PY
+pass "Oversized transcript line skipped without stalling"
+
+# 10. Verify fm_token_rate_tick never emits wakes and logging:false is respected
 # shellcheck source=bin/fm-token-rate-lib.sh
 . "$ROOT/bin/fm-token-rate-lib.sh"
 FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
