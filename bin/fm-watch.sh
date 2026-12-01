@@ -255,6 +255,8 @@ WATCH_HOME_EXISTED=0
 . "$SCRIPT_DIR/fm-push-transition-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+# shellcheck source=bin/fm-gh-token-lib.sh
+. "$SCRIPT_DIR/fm-gh-token-lib.sh"
 # shellcheck source=bin/fm-record-hygiene-lib.sh
 . "$SCRIPT_DIR/fm-record-hygiene-lib.sh"
 # Only for the arm-time check on FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS below;
@@ -4251,7 +4253,14 @@ while :; do
             triage_log "PR poll for $id changed before its validated check; skipping the stale snapshot"
             continue
           fi
-          run_check_capture "$SCRIPT_DIR/fm-pr-poll.sh" --validated \
+          poll_project=$(fm_meta_get "$STATE/$id.meta" project)
+          if [ "$provider" = github ] && ! poll_token_err=$(fm_gh_token_validate "$CONFIG" "$poll_project" 2>&1); then
+            triage_log "PR poll skipped for $id: $poll_token_err"
+            pr_poll_control_release || exit 1
+            continue
+          fi
+          FM_PR_POLL_PROJECT="$poll_project" FM_PR_POLL_ID="$id" FM_CONFIG_OVERRIDE="$CONFIG" \
+            run_check_capture "$SCRIPT_DIR/fm-pr-poll.sh" --validated \
             "$provider" "$url" "$host" "$path" "$number" || exit 1
           out=$FM_CHECK_RESULT
         elif fm_custom_check_snapshot_prepare "$STATE" "$id"; then

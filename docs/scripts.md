@@ -78,6 +78,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-agy-pool-provision.sh` | Root-only idempotent creation of the pool Linux users, shared group, system `agy` copy, ACLs, and sudoers rule ([setup](agy-pool-setup.md)) |
 | `fm-agy-pool-setup.sh`   | Read-only check or one idempotent apply of the pool accounts' grants, ACLs, and git credentials ([setup](agy-pool-setup.md)) |
 | `fm-pool-exit.sh`        | Free a finished pool task's account slot by stopping the agent once its latest status is `done` (a scout: once its report exists) |
+| `fm-pool-builder-close.sh` | Close a finished pool builder's exited pane once its delivery tab owns the Herdr workspace ([Herdr](herdr-backend.md#pool-delivery-tab)) |
 | `fm-deliver.sh`          | Drive no-mistakes validation, gates, and outcome for a pool-built ship as the operator account, refusing a blind restart after a non-code failure |
 | `fm-git-strip-ai-trailers.sh` | Strip known AI commit trailers at commit-msg time and install that hook, plus any forge=external push guard, for a fleet launch |
 | `fm-git-push-guard.sh`  | Refuse a forge=external task's pushes to the shared origin and of task-prefixed branches, and write its per-task guard record ([design](external-review-forge.md)) |
@@ -85,6 +86,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-backend-hometag-lib.sh` | Shared per-installation home-tag derivation for zellij tab, cmux workspace, and tern session titles |
 | `fm-composer-lib.sh`     | Single fleet-wide owner of composer shapes, capability-aware screen classification, and verdicts |
 | `fm-agent-process-lib.sh` | Backend-neutral harness-process name classifier shared by recovery-grade adapters |
+| `fm-herdr-task-lib.sh`   | Session-explicit, bounded Herdr calls for the task-scoped delivery and review/fix viewer tabs |
 | `backends/tmux.sh`       | Verified tmux session-provider adapter                                               |
 | `backends/herdr.sh`      | Herdr session-provider adapter with its own required CI lane                         |
 | `backends/zellij.sh`     | Experimental zellij session-provider adapter                                         |
@@ -167,6 +169,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-startup-growth-check.sh` | Daily metadata-only growth check for startup memory and tracked startup/instruction surfaces |
 | `fm-usage-warner.sh`     | Opt-in macOS threshold warner that notifies once when a configured Claude usage window crosses its percentage |
 | `fm-pr-lib.sh`           | Own canonical task and PR validation, the branch-to-PR lookup shared by teardown and the PR health monitor, plus private atomic PR-poll publication, merge-notification identity, and retirement |
+| `fm-gh-token-lib.sh`     | Resolve `config/project-gh-token` entries, trim single-line token files fail-closed, and scope `GH_TOKEN` to individual GitHub commands |
 | `fm-pr-poll.sh`          | Provide the byte-static watcher program for validated pull-request, merge-request, and Gerrit-change poll sidecars; reports merged or post-ready degradation for GitHub checks, GitLab head pipelines, and merge-train drops (see [GitLab merge watch](gitlab-merge-watch.md)) |
 | `fm-contributions.sh`    | Observe owned publications, retain exact-head judgments, measure required actors, and wake on maintainer or configured review-bot signals |
 | `fm-pr-health.sh`        | Opt-in: enroll owned PRs; wake once per latest commit for conflicts, failing checks, and author actions; record maintainer-gated CI and missing required reviews without waking the task, using GitHub notifications plus a fallback sweep (see [configuration.md](configuration.md#pr-health-monitor-configpr-health-monitor)) |

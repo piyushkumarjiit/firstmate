@@ -246,9 +246,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+# shellcheck source=bin/fm-gh-token-lib.sh
+. "$SCRIPT_DIR/fm-gh-token-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 # shellcheck source=bin/fm-merge-outcome-lib.sh
@@ -544,9 +547,9 @@ github_add_squash_summary() {
     ''|[sS][qQ][uU][aA][sS][hH]) ;;
     *) return 0 ;;
   esac
-  [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/pr-squash-summary" ] || return 0
+  [ -e "$CONFIG/pr-squash-summary" ] || return 0
   caller_has_commit_text "$@" && return 0
-  if ! json=$(gh pr view "$URL" --json title,body 2>/dev/null) \
+  if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json title,body 2>/dev/null) \
     || ! title=$(printf '%s' "$json" | jq -er '.title | strings | select(length > 0)' 2>/dev/null) \
     || ! body=$(printf '%s' "$json" | jq -r '.body // "" | strings' 2>/dev/null); then
     printf 'note: could not read the title and body of %s; the squash commit keeps the repository default text\n' "$URL" >&2
@@ -705,6 +708,12 @@ if [ "$PROVIDER" = github ]; then
     echo "error: merging a GitHub pull request requires $GITHUB_MISSING on PATH" >&2
     exit 1
   fi
+fi
+MERGE_PROJECT=$(grep '^project=' "$META" | tail -1 | cut -d= -f2- || true)
+if [ "$PROVIDER" = github ]; then
+  fm_gh_token_validate "$CONFIG" "$MERGE_PROJECT" || exit 1
+  FM_PR_GH_PROJECT=$MERGE_PROJECT
+  FM_PR_GH_CONFIG_DIR=$CONFIG
 fi
 # tea addresses a repo by slug only; the host comes from a named "tea login"
 # rather than the URL, so the login registered for this exact host is
@@ -1147,7 +1156,7 @@ github_verify_mergeable() {
   FM_PR_GITHUB_UNREPORTED=false
   FM_PR_GITHUB_LIVE_HEAD=
 
-  if ! json=$(gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,statusCheckRollup 2>/dev/null) \
+  if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,statusCheckRollup 2>/dev/null) \
     || [ -z "$json" ]; then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 1
@@ -1320,7 +1329,7 @@ github_update_behind_branch() {
   local poll=${mergeable_retry_delay:-3} deadline
   deadline=$((SECONDS + poll * 5))
   attempt_error=$(mktemp "${TMPDIR:-/tmp}/fm-pr-merge-update.XXXXXX") || return 1
-  if ! gh api --method PUT "repos/$PR_OWNER/$PR_REPO/pulls/$PR_NUMBER/update-branch" \
+  if ! fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh api --method PUT "repos/$PR_OWNER/$PR_REPO/pulls/$PR_NUMBER/update-branch" \
     -f "expected_head_sha=$old_head"; then
     rm -f "$attempt_error"
     return 1
@@ -1394,7 +1403,7 @@ github_read_outcome_with_gh() {
   local state='' merged='' queued='' base=''
 
   # shellcheck disable=SC2016  # GraphQL variables are literal query syntax.
-  if ! fields=$(gh api graphql \
+  if ! fields=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh api graphql \
     -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){state merged isInMergeQueue baseRefName}}}' \
     -F "owner=$PR_OWNER" -F "repo=$PR_REPO" -F "number=$PR_NUMBER" \
     --jq '.data.repository.pullRequest | "state=" + (.state // ""), "merged=" + (.merged | tostring), "queued=" + (.isInMergeQueue | tostring), "base=" + (.baseRefName // "")' \
@@ -1430,7 +1439,7 @@ FIELDS
 
 github_read_outcome_with_gh_axi() {
   local output state
-  if ! output=$(gh-axi pr view "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" 2>/dev/null); then
+  if ! output=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh-axi pr view "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" 2>/dev/null); then
     return 1
   fi
   if ! state=$(printf '%s\n' "$output" | awk '
@@ -1493,7 +1502,7 @@ github_read_queue_method() {
   [ -n "$FM_PR_GITHUB_BASE" ] || return 0
   branch_path=$(github_urlencode_path_segment "$FM_PR_GITHUB_BASE")
   api_err=$(mktemp "${TMPDIR:-/tmp}/fm-pr-merge-queue-rules.XXXXXX") || return 0
-  if ! methods=$(gh api \
+  if ! methods=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh api \
     --paginate "repos/$PR_OWNER/$PR_REPO/rules/branches/$branch_path" \
     --jq '.[] | select(.type == "merge_queue") | "merge_method=" + (.parameters.merge_method // "")' \
     2>"$api_err"); then
@@ -1547,7 +1556,7 @@ METHODS
 }
 
 record_pr_metadata() {
-  if ! FM_PR_CHECK_MERGE=1 "$SCRIPT_DIR/fm-pr-check.sh" "$ID" "$URL"; then
+  if ! FM_PR_CHECK_MERGE=1 FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-pr-check.sh" "$ID" "$URL"; then
     return 1
   fi
   grep -qxF "pr=$URL" "$META" || {
@@ -1901,7 +1910,7 @@ case "$PROVIDER" in
       github_update_behind_branch || exit 1
     fi
     merge_status=0
-    merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
+    merge_output=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?
     if [ "$merge_status" -eq 0 ]; then

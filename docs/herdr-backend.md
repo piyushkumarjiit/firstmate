@@ -122,6 +122,16 @@ Workspace and tab creation use `--no-focus`.
 The first workspace in a completely empty Herdr session must become focused, because no prior target exists.
 Later task creation does not intentionally steal focus.
 
+### Pool delivery tab
+
+A finished pool `agy` builder validated by `bin/fm-deliver.sh` gets a `deliver: <task>` tab in its task workspace that reports Firstmate's own agent status to Herdr, so the Agents panel and workspace colour follow the delivery.
+It shows working while no-mistakes runs or a respond is applied, blocked at a gate or blocker, and idle labeled PR ready once the PR is ready; Herdr shows that idle as done until the tab is viewed.
+A gate is also mirrored onto a distinct review or fix viewer tab, which returns to idle once the delivery leaves the gate.
+Every call names the task's recorded Herdr session and ignores any inherited socket or pane identity (`bin/fm-herdr-task-lib.sh`).
+Once the delivery tab owns the workspace, the builder's exited pane is closed; `bin/fm-pool-builder-close.sh` owns every safety condition, and a pane in view, still running anything, or with an open decision is kept for a later retry or for cleanup.
+The session-start digest then reports that task's endpoint as `builder-closed` rather than dead, and a relaunch reclaims it inside the same projected workspace whenever the presentation journal binds that endpoint exactly ([`agent-control.md`](agent-control.md#reclaiming-a-task-whose-endpoint-is-gone) owns the conditions and the flat fallback).
+`tests/live/fm-herdr-deliver-tab.live.sh` proves this against a guarded lab session.
+
 ### Placement beside the launcher
 
 Herdr does not enforce workspace or tab label uniqueness, so a label can never decide where a worker goes.
@@ -262,6 +272,8 @@ Creation proceeds in this order:
 
 Another parent with the same presentation label does not prevent publication or participate in restart reclaim.
 
+A reclaim that re-creates a task endpoint inside its still-present projected workspace advances the binding to the replacement tab and pane only once the replacement task record is published ([`agent-control.md`](agent-control.md#reclaiming-a-task-whose-endpoint-is-gone) owns the reclaim conditions and fallback).
+
 The token is visible in the workspace title, because Herdr exposes no verified hidden persistent field.
 Neither token, title, nor journal authorizes send, capture, task ownership, Treehouse return, or general recovery.
 
@@ -306,6 +318,7 @@ Closing those tabs too is what lets a projected workspace empty, so a finished t
 Viewer-tab closing is best effort: teardown first stops any still-running `fm-deliver.sh` run, respond, or autostart process for the task, then closes each recorded pane through the same locked close as the task pane, and only when its structured presence is confirmed.
 The `nm-agy` tabs also exit themselves when the task record disappears, but that depends on the typed command having run in a ready shell, so cleanup closes the recorded panes directly instead of waiting on it.
 A gone pane, a stale record, or an unavailable lock never fails or blocks teardown.
+A task pane already confirmed gone, such as a pool builder pane the delivery closed, is not closed again.
 For a leased task copy, cleanup confirms that exact pane is gone before it reaps worktree processes or returns the copy.
 If the pane remains or its absence is ambiguous, cleanup retains the task records and copy for a retry.
 
@@ -481,7 +494,7 @@ Any of these preserves the candidate and lets session startup continue with at m
   Pass `fm-spawn.sh --herdr-resume-lock-wait` to opt that recovery into waiting for the lock instead, so concurrent recoveries can serialize.
   The flag applies to a fresh ship or scout spawn that recovers a journal.
   The multi-task path forwards the flag to each per-pair spawn.
-  `fm-spawn.sh --relaunch` and `--secondmate` take no exact-resume presentation-order lock, so the flag has no effect there.
+  `fm-spawn.sh --relaunch` and `--secondmate` run no exact-resume recovery, so the flag has no effect there; a relaunch into a live projected workspace takes the same session lock with its own bounded retry and falls back flat on contention.
   Dead-owner reclaim still stops the wait when a holder crashed.
   Unbounded blocking on the session lock is never the default.
 - Existing layouts are not force-renamed or rearranged.

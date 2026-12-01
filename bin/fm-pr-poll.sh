@@ -30,7 +30,11 @@ export LC_ALL
 unknown=0
 degraded_enabled=0
 poll_home=${FM_HOME:-${FM_ROOT_OVERRIDE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}
-[ -e "${FM_CONFIG_OVERRIDE:-$poll_home/config}/pr-degraded-watch" ] && degraded_enabled=1
+poll_state=${FM_STATE_OVERRIDE:-$poll_home/state}
+poll_config=${FM_CONFIG_OVERRIDE:-$poll_home/config}
+poll_project=${FM_PR_POLL_PROJECT:-}
+poll_self_meta=
+[ -e "$poll_config/pr-degraded-watch" ] && degraded_enabled=1
 if [ "$#" -eq 6 ] && { [ "$1" = --validated ] || [ "$1" = --baseline ]; }; then
   [ "$1" != --baseline ] || unknown=3
   provider=$2
@@ -38,9 +42,16 @@ if [ "$#" -eq 6 ] && { [ "$1" = --validated ] || [ "$1" = --baseline ]; }; then
   host=$4
   path=$5
   number=$6
+  if [ -z "$poll_project" ] && [ -n "${FM_PR_POLL_ID:-}" ] \
+    && [ -f "$poll_state/$FM_PR_POLL_ID.meta" ] && [ ! -L "$poll_state/$FM_PR_POLL_ID.meta" ]; then
+    poll_project=$(sed -n 's/^project=//p' "$poll_state/$FM_PR_POLL_ID.meta" | tail -n 1)
+  fi
 elif [ "$#" -eq 0 ]; then
   case "$0" in
-    *.check.sh) data=${0%.check.sh}.pr-poll ;;
+    *.check.sh)
+      data=${0%.check.sh}.pr-poll
+      poll_self_meta=${0%.check.sh}.meta
+      ;;
     *) exit 0 ;;
   esac
 
@@ -55,6 +66,9 @@ elif [ "$#" -eq 0 ]; then
     exit 0
   fi
   exec 3<&-
+  if [ -z "$poll_project" ] && [ -f "$poll_self_meta" ] && [ ! -L "$poll_self_meta" ]; then
+    poll_project=$(sed -n 's/^project=//p' "$poll_self_meta" | tail -n 1)
+  fi
 else
   exit 0
 fi
@@ -91,8 +105,39 @@ case "$provider" in
       .|..|*[!A-Za-z0-9._-]*) exit 0 ;;
     esac
     [ "$url" = "https://$host/$owner/$repo/pull/$number" ] || exit 0
+    if [ -z "$poll_project" ] && [ -d "$poll_state" ]; then
+      for meta_cand in "$poll_state"/*.meta; do
+        [ -f "$meta_cand" ] && [ ! -L "$meta_cand" ] || continue
+        if [ "$(sed -n 's/^pr=//p' "$meta_cand" | tail -n 1)" = "$url" ]; then
+          poll_project=$(sed -n 's/^project=//p' "$meta_cand" | tail -n 1)
+          [ -z "$poll_project" ] || break
+        fi
+      done
+    fi
+    poll_token_lib_loaded=0
+    if [ -e "$poll_config/project-gh-token" ] || [ -L "$poll_config/project-gh-token" ]; then
+      poll_token_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-gh-token-lib.sh"
+      if [ ! -f "$poll_token_lib" ]; then
+        poll_token_lib="${FM_ROOT_OVERRIDE:-$poll_home}/bin/fm-gh-token-lib.sh"
+      fi
+      if [ ! -f "$poll_token_lib" ]; then
+        printf 'error: %s exists but fm-gh-token-lib.sh could not be located\n' "$poll_config/project-gh-token" >&2
+        exit 1
+      fi
+      # shellcheck source=bin/fm-gh-token-lib.sh
+      . "$poll_token_lib"
+      fm_gh_token_validate "$poll_config" "$poll_project" || exit 1
+      poll_token_lib_loaded=1
+    fi
+    poll_gh() {
+      if [ "$poll_token_lib_loaded" = 1 ]; then
+        GH_HOST=$host fm_gh_exec "$poll_config" "$poll_project" gh "$@"
+      else
+        GH_HOST=$host gh "$@"
+      fi
+    }
     if [ "$degraded_enabled" != 1 ]; then
-      result=$(GH_HOST=$host gh pr view "$url" --json state --jq '.state' 2>/dev/null) || exit $unknown
+      result=$(poll_gh pr view "$url" --json state --jq '.state' 2>/dev/null) || exit $unknown
       [ "$result" = MERGED ] && printf '%s\n' merged
       exit 0
     fi
@@ -109,7 +154,7 @@ case "$provider" in
     # this branch, and the head is validated here so the watcher's dedupe
     # marker never sees another byte.
     # shellcheck disable=SC2016  # The filter's $f and $r are jq variables, expanded by jq, not the shell.
-    result=$(GH_HOST=$host gh pr view "$url" --json state,headRefOid,statusCheckRollup --jq '
+    result=$(poll_gh pr view "$url" --json state,headRefOid,statusCheckRollup --jq '
       if .state == "MERGED" then
         "merged"
       elif .state == "OPEN"

@@ -177,10 +177,13 @@ FM_HOME="${FM_HOME:-$FM_ROOT}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 case "$CONFIG" in /*) ;; *) CONFIG="$(pwd -P)/$CONFIG" ;; esac
 export FM_HOME FM_STATE_OVERRIDE="$STATE"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+# shellcheck source=bin/fm-gh-token-lib.sh
+. "$SCRIPT_DIR/fm-gh-token-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-path-lib.sh
@@ -386,7 +389,7 @@ forge() {
       return "$FORGE_BOUND_RC"
     fi
     rc=0
-    fm_run_timed "$remaining" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+    fm_gh_exec "$CONFIG" "${OBSERVE_PROJECT:-}" fm_run_timed "$remaining" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
       gh "$@" > "$out" 2> "$forge_err" || rc=$?
     if [ "$rc" -eq 0 ]; then
       cat "$out"
@@ -431,13 +434,106 @@ wait_forges() { # background forge pids from one independent read wave
   return "$rc"
 }
 
-observe() { # canonical GitHub URL -> normalized JSON
-  local url=$1 part number kind endpoint head after label
+github_remote_slug() { # remote-url -> lowercase owner/repo
+  local u=${1:-}
+  case "$u" in
+    https://github.com/*|http://github.com/*) u=${u#*://github.com/} ;;
+    ssh://git@github.com/*) u=${u#ssh://git@github.com/} ;;
+    git@github.com:*) u=${u#git@github.com:} ;;
+    *) return 1 ;;
+  esac
+  u=${u%.git}
+  u=${u%/}
+  case "$u" in
+    */*/*|/*|*/|'') return 1 ;;
+    */*) printf '%s\n' "$u" | tr '[:upper:]' '[:lower:]' ;;
+    *) return 1 ;;
+  esac
+}
+
+resolve_project_for_url() { # canonical-url task... -> sets OBSERVE_PROJECT
+  local url=$1 task meta raw proj part target_slug dir remote slug
+  local -a candidates=() uniq=()
+  local c seen=$'\n' first_tok='' tok_set=0 cand_tok
+  shift
+  OBSERVE_PROJECT=
+  for task in "$@"; do
+    fm_pr_task_id_valid "$task" || continue
+    meta="$STATE/$task.meta"
+    if [ -f "$meta" ] && [ ! -L "$meta" ]; then
+      raw=$(sed -n 's/^project=//p' "$meta" | tail -n 1 || true)
+      proj=$(fm_gh_project_id "$raw")
+      [ -z "$proj" ] || candidates+=("$proj")
+    fi
+  done
+  if [ "${#candidates[@]}" -eq 0 ] && [ -f "$TMP/input.json" ] && [ "$#" -gt 0 ]; then
+    while IFS= read -r raw; do
+      proj=$(fm_gh_project_id "$raw")
+      [ -z "$proj" ] || candidates+=("$proj")
+    done < <(jq -nr --slurpfile input "$TMP/input.json" --arg url "$url" '
+      [$ARGS.positional[] as $t | $input[0].backlog.records[]?
+       | select(.structured == true and (.id == $t or ((.links // []) | index($url) != null)))
+       | .repo // empty]
+      | map(select(length > 0)) | unique | .[]' --args "$@" 2>/dev/null || true)
+  fi
+  if [ "${#candidates[@]}" -eq 0 ] && [ -d "$PROJECTS" ]; then
+    part=${url#https://github.com/}; part=${part%/*}; part=${part%/*}
+    target_slug=$(printf '%s' "$part" | tr '[:upper:]' '[:lower:]')
+    for dir in "$PROJECTS"/*; do
+      [ -d "$dir" ] || continue
+      remote=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+      [ -n "$remote" ] || continue
+      slug=$(github_remote_slug "$remote" 2>/dev/null || true)
+      if [ "$slug" = "$target_slug" ]; then
+        proj=$(fm_gh_project_id "$dir")
+        [ -z "$proj" ] || candidates+=("$proj")
+      fi
+    done
+  fi
+  for c in "${candidates[@]+"${candidates[@]}"}"; do
+    case "$seen" in
+      *$'\n'"$c"$'\n'*) continue ;;
+    esac
+    seen="$seen$c"$'\n'
+    uniq+=("$c")
+  done
+  [ "${#uniq[@]}" -gt 0 ] || return 0
+  if [ "${#uniq[@]}" -eq 1 ]; then
+    OBSERVE_PROJECT=${uniq[0]}
+    return 0
+  fi
+  for c in "${uniq[@]}"; do
+    fm_gh_token_lookup "$CONFIG" "$c" || return 1
+    cand_tok=$FM_GH_TOKEN_FILE
+    if [ "$tok_set" -eq 0 ]; then
+      first_tok=$cand_tok
+      tok_set=1
+    elif [ "$cand_tok" != "$first_tok" ]; then
+      printf 'error: conflicting project GitHub token configurations for %s\n' "$url" >&2
+      return 1
+    fi
+  done
+  OBSERVE_PROJECT=${uniq[0]}
+  return 0
+}
+
+observe() { # canonical GitHub URL [task...] -> normalized JSON
+  local url=$1 part number kind endpoint head after label token_err
   case "$url" in https://github.com/*) ;; *) return 1 ;; esac
   part=${url#https://github.com/}; number=${part##*/}; part=${part%/*}; kind=${part##*/}; part=${part%/*}
   case "$kind" in pull) endpoint="repos/$part/pulls/$number" ;; issues) endpoint="repos/$part/issues/$number" ;; *) return 1 ;; esac
   rm -f -- "$TMP/budget-exhausted" "$TMP/forge-unavailable" "$TMP/why"
   BUDGET_EXHAUSTED=0
+  OBSERVE_PROJECT=
+  if ! resolve_project_for_url "$@" 2>"$TMP/token.err" \
+    || ! fm_gh_token_validate "$CONFIG" "$OBSERVE_PROJECT" 2>"$TMP/token.err"; then
+    token_err=$(cat "$TMP/token.err" 2>/dev/null || true)
+    rm -f -- "$TMP/token.err"
+    : > "$TMP/forge-unavailable"
+    token_err=$(printf '%s' "$token_err" | tr '\n' ' ' | tr -d '\000-\037\177' | cut -c1-160)
+    unobserved "${token_err:-GitHub token configuration error}" || return 1
+  fi
+  rm -f -- "$TMP/token.err"
   FORGE_ERR="$TMP/core.err" forge api "$endpoint" > "$TMP/core.json" || return 1
   jq -e '(.state == "open" or .state == "closed") and (.user.login | type == "string")' "$TMP/core.json" >/dev/null \
     || unobserved 'core read returned an unexpected shape' || return 1
@@ -694,7 +790,7 @@ poll() {
     [ $((DEADLINE - $(date +%s))) -ge "$OBSERVATION_RESERVE" ] || break
     url=${row[0]}
     observed=0
-    observe "$url" || observed=$?
+    observe "$url" "${row[@]:1}" || observed=$?
     [ "$BUDGET_EXHAUSTED" -eq 0 ] || continue
     why='no failing step recorded'
     [ ! -s "$TMP/why" ] || IFS= read -r why < "$TMP/why"
@@ -765,6 +861,9 @@ arm() {
     "export FM_STATE_OVERRIDE=$(printf '%q' "$STATE")"
     "export FM_DATA_OVERRIDE=$(printf '%q' "$DATA")"
     "export FM_CONFIG_OVERRIDE=$(printf '%q' "$CONFIG")")
+  if [ -n "${FM_PROJECTS_OVERRIDE:-}" ]; then
+    shim+=("export FM_PROJECTS_OVERRIDE=$(printf '%q' "$FM_PROJECTS_OVERRIDE")")
+  fi
   if [ -n "${FM_CONTRIBUTIONS_BUDGET:-}" ]; then
     shim+=("export FM_CONTRIBUTIONS_BUDGET=$(printf '%q' "$FM_CONTRIBUTIONS_BUDGET")")
   fi

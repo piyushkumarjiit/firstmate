@@ -9,10 +9,11 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude worker launcher](#claude-worker-launcher-configclaude-bin), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude worker launcher](#claude-worker-launcher-configclaude-bin), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [agy pool git identity](#agy-pool-git-identity-configagy-pool-git-identity), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
+| Per-project GitHub tokens | [Per-project GitHub token](#per-project-github-token-configproject-gh-token) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
 | Per-run overrides and tuning | [Environment variables](#environment-variables) |
@@ -790,6 +791,8 @@ The receipt prevents accidental publication through supported paths; it proves c
 
 The optional local, gitignored `config/wait-no-turns` presence flag opts this home into keeping a waiting worker from spending turns until it is answered.
 With it present, ship and scout briefs gain the `# Waiting` section and the foreground no-mistakes drive text, every brief's inbox section keeps the natural-checkpoint check and adds that a waiting worker does not poll or list its inbox because a waiting instruction rings, a pending-reply recovery waits while that mate has its own open decision or blocker, and a fire-and-forget steer whose doorbell did not land gets one later ring.
+The `# Waiting` section holds only waits short enough to keep in the foreground, under about 10 minutes.
+Every ship and scout brief, the lean pool-builder one included, also tells a worker to run its own command expected to outlast that bound - a full test suite, indexing, or a benchmark - in the background with a declared wait, whether or not the flag is present, while a no-mistakes task's validation drive keeps the drive text this section describes.
 With the file absent, generated briefs omit the waiting section and the no-poll inbox line, the drive text backgrounds the call, recovery sends during an open decision, and a fire-and-forget steer is not owed a retry ring.
 The flag is a home-local preference and is not inherited by secondmate homes.
 
@@ -1992,6 +1995,24 @@ A malformed or unreadable file refuses every fresh ship or scout spawn until it 
 Firstmate cannot see which part of a worker's life uses the resource, so the number bounds whole workers from launch to handoff, and the tightest resource every worker needs should decide it.
 [`bin/fm-project-capacity-lib.sh`](../bin/fm-project-capacity-lib.sh) owns the file format, what holds a place, and why concurrent spawns cannot both take the last one.
 
+## Agy pool git identity (config/agy-pool-git-identity)
+
+`bin/fm-agy-pool-provision.sh` copies git `user.name` and `user.email` to every Linux pool account listed in `/etc/firstmate/gpro-pool.conf`, so pool workers commit under the operator's identity rather than a synthetic placeholder, and a GitHub squash merge of their pull request therefore adds no `Co-authored-by` trailer naming the operator.
+By default it reads `user.name` and `user.email` from `PRIMARY_USER`'s global git config (`sudo -H -u <PRIMARY_USER> git config --global --get ...`), and refuses without modifying any pool account if either value is missing or empty.
+
+The optional local, gitignored `config/agy-pool-git-identity` file under the effective `FM_HOME` (or `FM_CONFIG_OVERRIDE`) overrides either or both fields when present.
+Blank lines and lines whose first non-blank character is `#` are ignored, and each remaining line must be `user.name=<value>` or `user.email=<value>`, with surrounding whitespace trimmed and the value taken literally, so a space around `=` is allowed and a quoted value would keep its quotes:
+
+```text
+# Override the operator global git config for agy pool accounts
+user.name=Jane Doe
+user.email=jane@example.com
+```
+
+Each key may appear at most once, and a line without `=`, an entry that is not a readable regular file (a symlink included), an unknown key, a duplicate key, or an empty value fails provisioning before any pool account is updated.
+When the override file sets only one key, provisioning reads the other key from `PRIMARY_USER`'s global git config.
+Because `sudo` strips `FM_HOME` and `FM_CONFIG_OVERRIDE` by default, pass them explicitly on the `sudo` invocation when provisioning against a home outside the repository root.
+
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
@@ -2525,6 +2546,20 @@ A host named here still needs its own `gh` authentication (`gh auth login --host
 
 The file is local to each home and not part of secondmate inherited configuration, so a secondmate home that serves such a project names the host in its own copy.
 The host is part of each recorded PR identity, so removing a host while a task's pull request is still open stops that task's merge monitoring rather than pointing it at another host.
+
+## Per-project GitHub token (config/project-gh-token)
+
+Optional per-project GitHub token file mapping, read from the active home's `config/` directory (`FM_CONFIG_OVERRIDE` when set, otherwise `$FM_HOME/config`), for projects whose check rollups or pull requests require a credential other than the global `gh` login.
+Each non-empty, non-comment line uses `<project-id> <absolute-token-file-path>`, with `#` starting comments and whitespace separating fields; `<project-id>` is the project's registered name, the basename of its clone directory such as `firstmate`, not a full path.
+For example, `firstmate /home/captain/tokens/firstmate.pat` maps that project to that token file.
+Each named token file must be a readable, non-empty regular file containing a single-line token with optional leading or trailing whitespace and no internal whitespace or control characters.
+When a project matches, Firstmate reads and trims that token file and supplies `GH_TOKEN` only to the individual `gh` or `gh-axi` command for that project, never exporting it into the parent shell or passing it in process arguments.
+Unconfigured projects keep the ambient global `gh` login unchanged.
+A malformed entry, a relative path, or a duplicate project fails closed with an error rather than falling back to the global token, and so does a missing, unreadable, empty, multi-line, or control-character-bearing token file, as does an unreadable or symlinked `config/project-gh-token`.
+Lookup, validation, trimming, and scoped execution semantics live in [`bin/fm-gh-token-lib.sh`](../bin/fm-gh-token-lib.sh).
+Wired GitHub read and merge paths are [`bin/fm-pr-check.sh`](../bin/fm-pr-check.sh), [`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh), [`bin/fm-pr-poll.sh`](../bin/fm-pr-poll.sh), [`bin/fm-watch.sh`](../bin/fm-watch.sh), and [`bin/fm-contributions.sh`](../bin/fm-contributions.sh) (including generated `contributions.check.sh` watchers).
+Note that `no-mistakes` (`v1.106.1`) executes its `ci` step inside a shared background daemon whose IPC protocol carries no per-run token environment and whose forge profiles are host-global rather than per-project, so [`bin/fm-deliver.sh`](../bin/fm-deliver.sh) does not inject a project token into the daemon's `ci` step.
+The file is local to each home and not part of secondmate inherited configuration, so a secondmate home that needs per-project tokens configures its own copy.
 
 ## External review tool (config/external-review.md, config/external-review-url, config/external-review-backup)
 

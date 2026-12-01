@@ -1441,6 +1441,47 @@ EOF
   pass "herdr endpoint liveness is reported per task: alive, dead for exit 1, dead for any other probe status"
 }
 
+test_endpoint_closed_pool_builder_with_live_delivery_tab() {
+  local rec root home fakebin out
+  rec=$(new_world liveness-builder-closed)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  cat > "$fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+set -u
+if [ "${1:-}" = pane ] && [ "${2:-}" = get ]; then
+  case "${3:-}" in
+    p-dlv) echo '{"result":{"pane":{"pane_id":"p-dlv","workspace_id":"wS"}}}'; exit 0 ;;
+    p-elsewhere) echo '{"result":{"pane":{"pane_id":"p-elsewhere","workspace_id":"wOther"}}}'; exit 0 ;;
+  esac
+fi
+exit 1
+SH
+  chmod +x "$fakebin/herdr"
+
+  mkdir -p "$home/data/task-bc" "$home/data/task-norel" "$home/data/task-ows"
+  printf 'window=sess:p-gone1\nkind=ship\nbackend=herdr\nbuilder=pool\nherdr_session=sess\nherdr_workspace_id=wS\n' > "$home/state/task-bc.meta"
+  echo abc123 > "$home/data/task-bc/pool-slot-released"
+  echo p-dlv > "$home/data/task-bc/deliver-tab"
+  printf 'window=sess:p-gone2\nkind=ship\nbackend=herdr\nbuilder=pool\nherdr_session=sess\nherdr_workspace_id=wS\n' > "$home/state/task-norel.meta"
+  echo p-dlv > "$home/data/task-norel/deliver-tab"
+  printf 'window=sess:p-gone3\nkind=ship\nbackend=herdr\nbuilder=pool\nherdr_session=sess\nherdr_workspace_id=wS\n' > "$home/state/task-ows.meta"
+  echo abc123 > "$home/data/task-ows/pool-slot-released"
+  echo p-elsewhere > "$home/data/task-ows/deliver-tab"
+
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "endpoint: builder-closed (backend=herdr window=sess:p-gone1" \
+    "a closed pool builder with a live delivery tab was not told apart from a dead worker"
+  assert_contains "$out" "endpoint: dead (backend=herdr window=sess:p-gone2)" \
+    "a gone builder whose slot was never released must stay dead"
+  assert_contains "$out" "endpoint: dead (backend=herdr window=sess:p-gone3)" \
+    "a delivery tab in another workspace must not excuse a gone builder"
+  pass "a closed pool builder with a live delivery tab in its workspace is reported builder-closed, not dead"
+}
+
 test_endpoint_read_death_is_isolated_and_reported() {
   local rec root home fakebin out status=0
   [ -r /proc/self/stat ] || { echo "skip: /proc not readable (the read-death shape needs process ancestry)"; return 0; }
@@ -3118,6 +3159,7 @@ test_status_tail_line_cap
 test_orphan_status_logs_are_printed
 test_endpoint_liveness_tmux
 test_endpoint_liveness_herdr
+test_endpoint_closed_pool_builder_with_live_delivery_tab
 test_endpoint_read_death_is_isolated_and_reported
 test_endpoint_read_hang_is_bounded_and_reported
 test_endpoint_bound_rejects_padded_zero

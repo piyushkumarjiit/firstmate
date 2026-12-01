@@ -28,7 +28,31 @@
 # The receipt binds the terminal observation to the canonical registration and
 # lets a restart finish fixed-path removal without executing state-file bytes.
 
-_FM_PR_LIB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_FM_PR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_FM_PR_LIB_ROOT="$(cd "$_FM_PR_LIB_DIR/.." && pwd)"
+
+_FM_PR_TOKEN_LIB="$_FM_PR_LIB_DIR/fm-gh-token-lib.sh"
+if [ ! -f "$_FM_PR_TOKEN_LIB" ] && [ -n "${FM_ROOT_OVERRIDE:-}" ]; then
+  _FM_PR_TOKEN_LIB="${FM_ROOT_OVERRIDE%/}/bin/fm-gh-token-lib.sh"
+fi
+if [ -f "$_FM_PR_TOKEN_LIB" ]; then
+  # shellcheck source=bin/fm-gh-token-lib.sh
+  . "$_FM_PR_TOKEN_LIB"
+else
+  fm_gh_exec() {
+    local cfg_dir=${1:-}
+    shift 2
+    if [ -e "${cfg_dir%/}/project-gh-token" ] || [ -L "${cfg_dir%/}/project-gh-token" ]; then
+      printf 'error: %s exists but fm-gh-token-lib.sh could not be located\n' "${cfg_dir%/}/project-gh-token" >&2
+      return 1
+    fi
+    "$@"
+  }
+fi
+
+_fm_pr_gh_config_dir() {
+  printf '%s\n' "${FM_PR_GH_CONFIG_DIR:-${FM_CONFIG_OVERRIDE:-${FM_HOME:-$_FM_PR_LIB_ROOT}/config}}"
+}
 
 FM_PR_PROVIDER=
 FM_PR_URL=
@@ -1014,14 +1038,14 @@ fm_pr_poll_retirement_receipt_valid() {
   FM_PR_RETIRE_RECEIPT_IDENTITY=$(fm_pr_file_identity "$receipt") || return 1
 }
 
-fm_pr_github_read_record_with_gh() {  # <host> <owner> <repo> <number>
-  local host=$1 owner=$2 repo=$3 number=$4 fields line total=0 named=0
+fm_pr_github_read_record_with_gh() {  # <host> <owner> <repo> <number> [project]
+  local host=$1 owner=$2 repo=$3 number=$4 proj=${5:-${FM_PR_GH_PROJECT:-}} fields line total=0 named=0
   local state='' merged=''
   FM_PR_RECORD_STATE=
   FM_PR_RECORD_MERGED=
 
   # shellcheck disable=SC2016  # GraphQL variables are literal query syntax.
-  if ! fields=$(GH_HOST=$host gh api graphql \
+  if ! fields=$(GH_HOST=$host fm_gh_exec "$(_fm_pr_gh_config_dir)" "$proj" gh api graphql \
     -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){state merged}}}' \
     -F "owner=$owner" -F "repo=$repo" -F "number=$number" \
     --jq '.data.repository.pullRequest | "state=" + (.state // ""), "merged=" + (.merged | tostring)' \
@@ -1052,11 +1076,11 @@ FIELDS
   FM_PR_RECORD_MERGED=$merged
 }
 
-fm_pr_github_read_record_with_gh_axi() {  # <host> <owner> <repo> <number>
-  local host=$1 owner=$2 repo=$3 number=$4 output state
+fm_pr_github_read_record_with_gh_axi() {  # <host> <owner> <repo> <number> [project]
+  local host=$1 owner=$2 repo=$3 number=$4 proj=${5:-${FM_PR_GH_PROJECT:-}} output state
   FM_PR_RECORD_STATE=
   FM_PR_RECORD_MERGED=
-  if ! output=$(GH_HOST=$host gh-axi pr view "$number" --repo "$owner/$repo" 2>/dev/null); then
+  if ! output=$(GH_HOST=$host fm_gh_exec "$(_fm_pr_gh_config_dir)" "$proj" gh-axi pr view "$number" --repo "$owner/$repo" 2>/dev/null); then
     return 1
   fi
   if ! state=$(printf '%s\n' "$output" | awk '
@@ -1147,7 +1171,7 @@ github_read_required_contexts() {
   FM_PR_GITHUB_REQUIRED_ERROR=
   branch_path=$(github_urlencode_path_segment "$base")
 
-  if ! branch_json=$(gh api "repos/$PR_OWNER/$PR_REPO/branches/$branch_path" 2>/dev/null) \
+  if ! branch_json=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api "repos/$PR_OWNER/$PR_REPO/branches/$branch_path" 2>/dev/null) \
     || [ -z "$branch_json" ] \
     || ! classic=$(printf '%s' "$branch_json" | jq -c '
       if type != "object" or (.protected | type) != "boolean" then
@@ -1175,7 +1199,7 @@ github_read_required_contexts() {
     FM_PR_GITHUB_REQUIRED_ERROR="${FM_PR_GITHUB_REQUIRED_ERROR:+$FM_PR_GITHUB_REQUIRED_ERROR
 }the branch rules for base branch $base could not be read"
   else
-    if ! rules_json=$(gh api --paginate "repos/$PR_OWNER/$PR_REPO/rules/branches/$branch_path" 2>"$api_err"); then
+    if ! rules_json=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$PR_OWNER/$PR_REPO/rules/branches/$branch_path" 2>"$api_err"); then
       api_err_text=$(cat "$api_err" 2>/dev/null)
       if ! github_branch_rules_unavailable_on_plan "$api_err_text"; then
         FM_PR_GITHUB_REQUIRED_ERROR="${FM_PR_GITHUB_REQUIRED_ERROR:+$FM_PR_GITHUB_REQUIRED_ERROR
@@ -1231,7 +1255,7 @@ github_read_required_producers() {  # <head>
   local head=$1 runs
   FM_PR_GITHUB_PRODUCERS='[]'
   printf '%s' "$FM_PR_GITHUB_REQUIRED" | jq -e 'any(.[]; .app_id != null)' >/dev/null || return 0
-  if ! runs=$(gh api --paginate "repos/$PR_OWNER/$PR_REPO/commits/$head/check-runs" 2>/dev/null) \
+  if ! runs=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$PR_OWNER/$PR_REPO/commits/$head/check-runs" 2>/dev/null) \
     || [ -z "$runs" ] \
     || ! FM_PR_GITHUB_PRODUCERS=$(printf '%s' "$runs" | jq -sc --arg head "$head" '
       [ .[] | if (.check_runs | type) == "array" then .check_runs[] else error("invalid check runs") end

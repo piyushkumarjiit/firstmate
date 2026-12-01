@@ -4372,6 +4372,41 @@ test_herdr_projection_teardown_retires_journal_only_after_confirmed_close() {
   pass "herdr projection teardown retires its journal only after confirming the exact recorded pane is gone"
 }
 
+test_herdr_projection_teardown_skips_close_for_an_already_closed_builder_pane() {
+  local case_dir log closed restored
+  case_dir=$(make_case herdr-projection-already-closed)
+  write_meta "$case_dir" local-only ship
+  configure_herdr_projection_teardown_case "$case_dir"
+  log="$case_dir/herdr.log"; closed="$case_dir/closed"; restored="$case_dir/restored"; : > "$log"
+  # fm-pool-builder-close.sh already closed the exited builder pane, while
+  # the task workspace stays because its delivery tab still lives there.
+  : > "$closed"
+  mv "$case_dir/fakebin/herdr" "$case_dir/fakebin/herdr-closed-pane"
+  cat > "$case_dir/fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "workspace list" ]; then
+  FM_FAKE_HERDR_CLOSED=/nonexistent/closed exec "$(dirname "$0")/herdr-closed-pane" "$@"
+fi
+exec "$(dirname "$0")/herdr-closed-pane" "$@"
+SH
+  chmod +x "$case_dir/fakebin/herdr"
+
+  FM_FAKE_HERDR_LOG="$log" FM_FAKE_HERDR_CLOSED="$closed" FM_FAKE_HERDR_RESTORED="$restored" \
+    run_teardown "$case_dir" --force > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "herdr-projection-already-closed: teardown of an already-closed pane failed: $(cat "$case_dir/stderr")"
+  assert_contains "$(cat "$log")" "pane get w1:p2" \
+    "herdr-projection-already-closed: teardown did not read the recorded pane's presence"
+  assert_not_contains "$(cat "$log")" "pane close" \
+    "herdr-projection-already-closed: teardown closed a pane already confirmed gone"
+  assert_not_contains "$(cat "$case_dir/stderr")" "refusing focus-unsafe pane close" \
+    "herdr-projection-already-closed: a pane already confirmed gone raised a false close warning"
+  [ ! -e "$case_dir/state/task-x1.herdr-presentation" ] \
+    || fail "herdr-projection-already-closed: a confirmed-gone pane did not retire the presentation journal"
+  [ ! -e "$case_dir/state/task-x1.meta" ] \
+    || fail "herdr-projection-already-closed: a confirmed-gone pane kept the task records"
+  pass "herdr projection teardown skips the close for a pane already confirmed gone and still retires its records"
+}
+
 test_herdr_projection_teardown_retains_journal_when_close_unconfirmed() {
   local case_dir log closed restored
   case_dir=$(make_case herdr-projection-unconfirmed-close)
@@ -6741,6 +6776,7 @@ test_forced_secondmate_teardown_holds_descendant_lifecycle_locks
 test_forced_secondmate_herdr_child_retains_records_when_close_unconfirmed
 test_forced_teardown_retains_nested_secondmate_home_when_grandchild_close_unconfirmed
 test_herdr_projection_teardown_retires_journal_only_after_confirmed_close
+test_herdr_projection_teardown_skips_close_for_an_already_closed_builder_pane
 test_herdr_projection_teardown_retains_journal_when_close_unconfirmed
 test_herdr_projection_teardown_surfaces_restore_failure_without_blocking_cleanup
 test_herdr_projection_teardown_closes_pane_before_returning_its_copy

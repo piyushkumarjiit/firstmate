@@ -1769,7 +1769,13 @@ test_pool_build_brief_variant() {
   assert_no_grep "ask-user" "$brief" "pool brief must not mention ask-user escalation"
   assert_no_grep "https:// URL" "$brief" "pool brief must not contain PR URL rule"
   assert_no_grep "chrome-devtools" "$brief" "pool brief must not mention chrome-devtools"
-  assert_no_grep "paused:" "$brief" "pool brief must not mention paused wait details"
+  assert_grep "more than about 10 minutes" "$brief" \
+    "pool brief must include the >10m background long-command rule"
+  # shellcheck disable=SC2016  # literal backticks in the brief text
+  assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" \
+    "pool brief must forbid foreground sleep/until poll loops"
+  assert_grep "States: working, needs-decision with [key=], blocked, paused, done." "$brief" \
+    "pool brief must list paused in its status states"
   assert_no_grep "Herdr lifecycle declaration" "$brief" "pool brief must not contain Herdr lifecycle declaration"
   assert_no_grep "# Project memory" "$brief" "pool brief must not contain Project memory section"
 
@@ -1779,7 +1785,7 @@ test_pool_build_brief_variant() {
   assert_grep "Never push to any remote and never open a PR." "$brief" "pool brief must forbid push and PR"
   assert_grep "Keep project edits inside this worktree" "$brief" "pool brief must restrict edits to worktree"
   assert_grep "Never start a shell command with \`cd\`" "$brief" "pool brief must include no-cd rule"
-  assert_grep "States: working, needs-decision with [key=], blocked, done." "$brief" "pool brief must list pool states"
+  assert_grep "States: working, needs-decision with [key=], blocked, paused, done." "$brief" "pool brief must list pool states"
   assert_grep "# Firstmate instruction inbox" "$brief" "pool brief must include instruction inbox"
 
   # Size bound: everything except Task section must be under 4,000 bytes
@@ -1823,7 +1829,7 @@ test_pool_build_brief_is_lean_and_keeps_safety_rules() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" lean-1 proj --mode no-mistakes --pool-build >/dev/null 2>&1
   brief="$home/data/lean-1/brief.md"
   bytes=$(wc -c < "$brief")
-  [ "$bytes" -lt 3500 ] || fail "pool brief scaffold must stay under 3500 bytes (got $bytes)"
+  [ "$bytes" -lt 4000 ] || fail "pool brief scaffold must stay under 4000 bytes (got $bytes)"
   assert_grep 'git rev-parse --show-toplevel' "$brief" "lean pool brief lost the isolation assertion"
   assert_grep 'launched in primary checkout' "$brief" "lean pool brief lost the isolation stop"
   assert_grep 'Never push to any remote and never open a PR' "$brief" "lean pool brief lost the no-push rule"
@@ -1835,6 +1841,10 @@ test_pool_build_brief_is_lean_and_keeps_safety_rules() {
   assert_grep 'The move IS the acknowledgement' "$brief" "lean pool brief lost the inbox ack statement"
   assert_grep 'complete only when committed on your branch' "$brief" "lean pool brief lost commit-before-done"
   assert_grep 'Do NOT run /no-mistakes, do NOT push' "$brief" "lean pool brief lost the delivery prohibition"
+  assert_grep 'more than about 10 minutes' "$brief" "lean pool brief lost the >10m background rule"
+  # shellcheck disable=SC2016  # literal backticks in the brief text
+  assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "lean pool brief lost the foreground poll-loop prohibition"
+  assert_grep 'States: working, needs-decision with [key=], blocked, paused, done.' "$brief" "lean pool brief lost paused in its status states"
   pass "fm-brief.sh: --pool-build brief stays lean and keeps its safety rules"
 }
 test_pool_build_brief_is_lean_and_keeps_safety_rules
@@ -1851,3 +1861,56 @@ test_pool_build_brief_survives_include_that_filters_to_nothing() {
   pass "fm-brief.sh: --pool-build survives an include that filters to nothing"
 }
 test_pool_build_brief_survives_include_that_filters_to_nothing
+
+test_ship_and_scout_include_long_command_rule() {
+  local home brief
+  home="$TMP_ROOT/long-cmd-rule-home"
+  mkdir -p "$home/data" "$home/config"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" long-ship-1 proj --mode no-mistakes >/dev/null 2>&1
+  brief="$home/data/long-ship-1/brief.md"
+  assert_grep "more than about 10 minutes" "$brief" "no-mistakes ship brief must include >10m long-command rule"
+  # shellcheck disable=SC2016  # literal backticks in the brief text
+  assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "no-mistakes ship brief must forbid foreground sleep/until poll loops"
+  assert_grep "paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>" "$brief" "no-mistakes ship brief must use paused: ... until <UTC>"
+  assert_grep "end your turn so firstmate rechecks at the declared time" "$brief" "no-mistakes ship brief must instruct ending the turn"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "no-mistakes ship brief must exempt validation pipeline waits"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" long-scout-1 proj --scout >/dev/null 2>&1
+  brief="$home/data/long-scout-1/brief.md"
+  assert_grep "more than about 10 minutes" "$brief" "scout brief must include >10m long-command rule"
+  # shellcheck disable=SC2016  # literal backticks in the brief text
+  assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "scout brief must forbid foreground sleep/until poll loops"
+  assert_grep "paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>" "$brief" "scout brief must use paused: ... until <UTC>"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "scout brief must exempt validation pipeline waits"
+
+  FM_HOME="$home" FM_CLASSIFY_PAUSED_VERB=waiting "$ROOT/bin/fm-brief.sh" long-custom-1 proj --mode direct-PR >/dev/null 2>&1
+  brief="$home/data/long-custom-1/brief.md"
+  assert_grep "waiting [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>" "$brief" "long-command rule must honor custom pause verb"
+
+  : > "$home/config/wait-no-turns"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" long-wnt-ship-1 proj --mode no-mistakes >/dev/null 2>&1
+  brief="$home/data/long-wnt-ship-1/brief.md"
+  assert_grep "more than about 10 minutes" "$brief" "wait-no-turns ship brief must still emit the >10m background long-command rule"
+  # shellcheck disable=SC2016  # literal backticks in the brief text
+  assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "wait-no-turns ship brief must forbid foreground sleep/until poll loops"
+  assert_grep "# Waiting" "$brief" "wait-no-turns ship brief must keep # Waiting"
+  assert_grep "This section covers waits short enough to hold in the foreground, under about 10 minutes" "$brief" "wait-no-turns ship brief must bound # Waiting to short foreground waits"
+  assert_grep "Your own pipeline run or validation round follows the pipeline instructions, not the long-command background rule" "$brief" "wait-no-turns ship brief must keep pipeline waits on the pipeline instructions"
+  assert_no_grep "A pipeline run or validation round expected to run longer than about 10 minutes is not held here" "$brief" "wait-no-turns ship brief must not send a long pipeline run to the background rule"
+  assert_no_grep "except your own pipeline run, a long foreground command" "$brief" "wait-no-turns ship brief still sanctions holding a long foreground command"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "wait-no-turns ship brief must exempt validation pipeline waits"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" long-wnt-scout-1 proj --scout >/dev/null 2>&1
+  brief="$home/data/long-wnt-scout-1/brief.md"
+  assert_grep "more than about 10 minutes" "$brief" "wait-no-turns scout brief must still emit the >10m background long-command rule"
+  assert_grep "# Waiting" "$brief" "wait-no-turns scout brief must keep # Waiting"
+  assert_grep "This section covers waits short enough to hold in the foreground, under about 10 minutes" "$brief" "wait-no-turns scout brief must bound # Waiting to short foreground waits"
+  assert_grep "Your own pipeline run or validation round follows the pipeline instructions, not the long-command background rule" "$brief" "wait-no-turns scout brief must keep pipeline waits on the pipeline instructions"
+  assert_no_grep "A pipeline run or validation round expected to run longer than about 10 minutes is not held here" "$brief" "wait-no-turns scout brief must not send a long pipeline run to the background rule"
+  assert_no_grep "except your own pipeline run, a long foreground command" "$brief" "wait-no-turns scout brief still sanctions holding a long foreground command"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "wait-no-turns scout brief must exempt validation pipeline waits"
+
+  pass "fm-brief.sh: ship and scout briefs handle >10m long-command rule across wait-no-turns variants"
+}
+test_ship_and_scout_include_long_command_rule
