@@ -18,12 +18,13 @@
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --pool-build selects the pool-builder brief variant for tasks built through
-#   the Gemini agy account pool. It changes the definition of done so the worker
+#   the Gemini agy account pool or, when config/builder-exit is present, a
+#   Claude or Pi no-mistakes ship. It changes the definition of done so the worker
 #   builds, commits on the task branch, leaves the worktree clean, and reports
 #   `done [at=<epoch>]: committed <sha>`, without running no-mistakes, pushing, or
 #   opening a PR. The task mode stays no-mistakes. It pairs strictly with an
-#   agy-pool spawn: bin/fm-spawn.sh refuses any mismatch between the brief variant
-#   and an agy-pool spawn.
+#   agy-pool or builder-exit ship spawn: bin/fm-spawn.sh refuses any mismatch
+#   between the brief variant and those spawns.
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
 #   It offers the Lavish review loop only when `fm-bootstrap.sh lavish-compatible`
@@ -193,6 +194,7 @@ IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Do not declare active implementation or reasoning as a wait.
    Firstmate may still raise one first-sight alert; the declared wait then uses the existing long recheck cadence instead of repeated possible-wedge alarms.
    When you know when the wait clears, include \`until <YYYY-MM-DDTHH:MMZ>\` (UTC) for a recheck at that time; for your own background job or command with a timeout, that time is its start plus its timeout, rounded up to the minute.
+   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground \`sleep\` or \`until\` poll loop), append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>\` (UTC), and end your turn so firstmate rechecks at the declared time.
    Follow the resolution rule below when the wait clears, then resume the task.
    Use \`blocked:\` when you are stuck and need help.
 EOF

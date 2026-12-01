@@ -28,8 +28,9 @@ Usage: bin/fm-deliver.sh <task-id> run|respond|status|sync|ready|autostart [args
 
 Subcommands:
   run                Start no-mistakes axi run in background for task worktree
-                     (a finished builder=pool agy builder is first exited once through
-                     fm-control to free its FM_AGY_MAX_ACTIVE slot)
+                     (a finished builder=pool agy builder, or a claude/pi
+                     builder when config/builder-exit is present, is first
+                     exited once through fm-control)
   ready              Exit 0 when the worker's latest report is `done: committed
                      <sha>`, HEAD is that sha, the tree is clean, and no
                      validation run exists for that head yet; exit 1 otherwise
@@ -185,15 +186,16 @@ DRIVE_LOG="$FM_DATA/${TASK}/drive.log"
 mkdir -p "$(dirname "$DRIVE_LOG")"
 : >> "$DRIVE_LOG"
 
-# Free the builder's agy pool account slot (FM_AGY_MAX_ACTIVE) once per
-# committed sha: a relaunched builder that reports a new commit is exited again.
-# A pool builder that reported its commit keeps its agy process alive, so it
-# would hold a slot until someone stopped it by hand. Delivery owns validation
-# from here, so the builder's agent is exited through the control plane
-# (fm-control exit; the endpoint pane, worktree, and records all stay). Only a
-# builder=pool agy task whose latest lifecycle line is the done commit report,
-# with no open keyed decision or blocker, is exited; the clean tree and the
-# HEAD==committed-sha checks already passed above. Best effort: a refusal is
+# Free the builder's slot/session once per committed sha: a relaunched builder
+# that reports a new commit is exited again. A pool builder (or a Claude/Pi
+# builder when config/builder-exit is enabled) that reported its commit keeps
+# its agent process alive, so it would stay open until someone stopped it by
+# hand. Delivery owns validation from here, so the builder's agent is exited
+# through the control plane (fm-control exit; the endpoint pane, worktree, and
+# records all stay). Only a builder=pool agy task (or claude/pi/pi-signed when
+# config/builder-exit is present) whose latest lifecycle line is the done commit
+# report, with no open keyed decision or blocker, is exited; the clean tree and
+# the HEAD==committed-sha checks already passed above. Best effort: a refusal is
 # logged and never stops delivery, and fm-pool-exit.sh remains the fallback.
 pool_builder_open_keys() {
   local line key
@@ -212,7 +214,15 @@ release_pool_builder_slot() {
   local builder harness last marker open control out rc=0
   builder=$(grep -E '^builder=' "$META_FILE" | head -n 1 | cut -d= -f2- || true)
   harness=$(grep -E '^harness=' "$META_FILE" | head -n 1 | cut -d= -f2- || true)
-  [[ "$builder" == pool && "$harness" == agy ]] || return 0
+  if [[ "$builder" == pool ]]; then
+    case "$harness" in
+      agy) ;;
+      claude|pi|pi-signed) [[ -e "$FM_CONFIG/builder-exit" ]] || return 0 ;;
+      *) return 0 ;;
+    esac
+  else
+    return 0
+  fi
   marker="$FM_DATA/$TASK/pool-slot-released"
   [[ "$(cat "$marker" 2>/dev/null || true)" != "$EXPECTED_SHA" ]] || return 0
   last=$(grep -E '^[[:space:]]*(working|done|blocked|needs-decision|paused)([[:space:]]|\[|:)' "$STATUS_FILE" | tail -n 1 || true)

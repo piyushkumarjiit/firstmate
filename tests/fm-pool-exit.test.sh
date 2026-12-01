@@ -57,4 +57,76 @@ printf '# report\n' > "$TMP/data/t1/report.md"
 "$ROOT/bin/fm-pool-exit.sh" t1 --once || fail "did not exit a finished scout with a report"
 [ "$(cat "$FAKE_LOG")" = "t1 exit" ] || fail "expected control 't1 exit' for the scout, got: $(cat "$FAKE_LOG")"
 pass "fm-pool-exit.sh exits a scout only after its report exists"
+
+# config/builder-exit gates claude and pi no-mistakes ships in fm-spawn.sh
+# without affecting scouts, direct-PR ships, or non-Claude/Pi harnesses.
+BEX="$TMP/bex"
+mkdir -p "$BEX/home/data" "$BEX/home/state" "$BEX/home/config" "$BEX/projects/proj" "$BEX/bin"
+git -C "$BEX/projects/proj" init -q
+git -c user.name=test -c user.email=test@example.com -C "$BEX/projects/proj" commit -q --allow-empty -m init
+printf '| proj | no-mistakes |\n' > "$BEX/home/data/projects.md"
+printf '#!/bin/sh\nexit 1\n' > "$BEX/bin/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$BEX/bin/claude"
+printf '#!/bin/sh\nexit 0\n' > "$BEX/bin/pi"
+printf '#!/bin/sh\nexit 0\n' > "$BEX/bin/codex"
+chmod +x "$BEX/bin/tmux" "$BEX/bin/claude" "$BEX/bin/pi" "$BEX/bin/codex"
+run_bex_spawn() {
+  FM_ROOT_OVERRIDE='' FM_HOME="$BEX/home" \
+    FM_STATE_OVERRIDE="$BEX/home/state" FM_DATA_OVERRIDE="$BEX/home/data" \
+    FM_PROJECTS_OVERRIDE="$BEX/projects-unused" FM_CONFIG_OVERRIDE="$BEX/home/config" \
+    FM_SPAWN_NO_GUARD=1 FM_BACKEND=tmux PATH="$BEX/bin:$PATH" \
+    "$ROOT/bin/fm-spawn.sh" "$@" 2>&1
+}
+fill_bex_brief() {
+  local f="$1" c
+  c=$(cat "$f")
+  c=${c//'{TASK}'/'Do work'}
+  c=${c//'{FIRSTMATE_SPEC}'/'Verify work'}
+  printf '%s\n' "$c" > "$f"
+}
+
+FM_HOME="$BEX/home" "$ROOT/bin/fm-brief.sh" bex-plain proj --mode no-mistakes >/dev/null
+fill_bex_brief "$BEX/home/data/bex-plain/brief.md"
+FM_HOME="$BEX/home" "$ROOT/bin/fm-brief.sh" bex-pool proj --mode no-mistakes --pool-build >/dev/null
+fill_bex_brief "$BEX/home/data/bex-pool/brief.md"
+
+# Without config/builder-exit: plain claude passes brief check; --pool-build is refused.
+rc=0
+out=$(run_bex_spawn bex-plain --harness claude --mode no-mistakes --yolo off "$BEX/projects/proj" "$BEX/home/data/bex-plain/brief.md") || rc=$?
+[[ "$out" != *"brief/spawn delivery mismatch"* ]] || fail "without config/builder-exit, plain claude ship must pass brief agreement: $out"
+
+rc=0
+out=$(run_bex_spawn bex-pool --harness claude --mode no-mistakes --yolo off "$BEX/projects/proj" "$BEX/home/data/bex-pool/brief.md") || rc=$?
+[ "$rc" -ne 0 ] || fail "without config/builder-exit, claude must refuse --pool-build"
+[[ "$out" == *"cannot use a pool-builder brief"* ]] || fail "expected pool-builder refusal, got: $out"
+
+# With config/builder-exit: claude and pi no-mistakes ships require --pool-build.
+: > "$BEX/home/config/builder-exit"
+for h in claude pi; do
+  rc=0
+  out=$(run_bex_spawn bex-plain --harness "$h" --mode no-mistakes --yolo off "$BEX/projects/proj" "$BEX/home/data/bex-plain/brief.md") || rc=$?
+  [ "$rc" -ne 0 ] || fail "with config/builder-exit, $h no-mistakes ship must refuse non-pool brief"
+  [[ "$out" == *"builder-exit ship spawn requires a pool-builder brief"* ]] || fail "expected builder-exit mismatch for $h, got: $out"
+
+  rc=0
+  out=$(run_bex_spawn bex-pool --harness "$h" --mode no-mistakes --yolo off "$BEX/projects/proj" "$BEX/home/data/bex-pool/brief.md") || rc=$?
+  [[ "$out" != *"brief/spawn delivery mismatch"* ]] || fail "with config/builder-exit, $h --pool-build must pass brief agreement: $out"
+done
+
+# direct-PR, scout, and codex are unaffected by config/builder-exit.
+FM_HOME="$BEX/home" "$ROOT/bin/fm-brief.sh" bex-dpr proj --mode direct-PR >/dev/null
+fill_bex_brief "$BEX/home/data/bex-dpr/brief.md"
+out=$(run_bex_spawn bex-dpr --harness claude --mode direct-PR --yolo off "$BEX/projects/proj" "$BEX/home/data/bex-dpr/brief.md") || true
+[[ "$out" != *"brief/spawn delivery mismatch"* ]] || fail "config/builder-exit must not affect direct-PR ships: $out"
+
+FM_HOME="$BEX/home" "$ROOT/bin/fm-brief.sh" bex-scout proj --scout >/dev/null
+fill_bex_brief "$BEX/home/data/bex-scout/brief.md"
+out=$(run_bex_spawn bex-scout --harness claude --scout "$BEX/projects/proj" "$BEX/home/data/bex-scout/brief.md") || true
+[[ "$out" != *"brief/spawn delivery mismatch"* ]] || fail "config/builder-exit must not affect scouts: $out"
+
+rc=0
+out=$(run_bex_spawn bex-pool --harness codex --mode no-mistakes --yolo off "$BEX/projects/proj" "$BEX/home/data/bex-pool/brief.md") || rc=$?
+[ "$rc" -ne 0 ] || fail "codex must still refuse --pool-build with config/builder-exit"
+[[ "$out" == *"cannot use a pool-builder brief"* ]] || fail "expected codex refusal, got: $out"
+pass "fm-spawn.sh: config/builder-exit gates claude and pi no-mistakes ships without affecting scouts or direct-PR"
 echo FM_TEST_COMPLETE

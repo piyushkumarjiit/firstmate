@@ -4564,15 +4564,28 @@ if [ "$KIND" = ship ]; then
   if [ "$HARNESS" = agy ] && agy_pool_configured && [ "$MODE" = no-mistakes ]; then
     IS_AGY_POOL=1
   fi
+  IS_BUILDER_EXIT=0
+  if [ "$IS_AGY_POOL" -eq 1 ]; then
+    IS_BUILDER_EXIT=1
+  elif [ -e "$CONFIG/builder-exit" ] && [ "$MODE" = no-mistakes ] && [ "$RAW_LAUNCH" = 0 ]; then
+    case "$HARNESS" in
+      claude|pi|pi-signed) IS_BUILDER_EXIT=1 ;;
+    esac
+  fi
   if [ "$IS_AGY_POOL" -eq 1 ]; then
     if [ "$BRIEF_BUILDER" != pool ]; then
       echo "error: brief/spawn delivery mismatch for $ID: agy-pool ship spawn requires a pool-builder brief (scaffold with fm-brief.sh --pool-build)" >&2
       exit 1
     fi
+  elif [ "$IS_BUILDER_EXIT" -eq 1 ]; then
+    if [ "$BRIEF_BUILDER" != pool ]; then
+      echo "error: brief/spawn delivery mismatch for $ID: builder-exit ship spawn requires a pool-builder brief (scaffold with fm-brief.sh --pool-build)" >&2
+      exit 1
+    fi
   elif [ "$BRIEF_BUILDER" = pool ] && [ "${FM_POOL_FIX_ESCALATION:-0}" != 1 ]; then
     # FM_POOL_FIX_ESCALATION=1: firstmate escalates review fixes of a pool-built
     # task to a stronger non-pool model; the pool DoD (commit only) still applies.
-    echo "error: brief/spawn delivery mismatch for $ID: non-agy-pool spawn cannot use a pool-builder brief" >&2
+    echo "error: brief/spawn delivery mismatch for $ID: non-pool/non-builder-exit spawn cannot use a pool-builder brief" >&2
     exit 1
   fi
   # Merge authority on a Gerrit forge is refused rather than quietly dropped, on
@@ -8419,10 +8432,14 @@ if [ "${BRIEF_BUILDER:-}" = pool ] && [ "$KIND" = ship ] && [ "$MODE" != local-o
     || echo "warning: could not arm delivery autostart for $ID; start it with bin/fm-deliver.sh $ID run" >&2
 fi
 # Every pool-launched task shape (scouts, direct-PR, local-only, no-mistakes)
-# must free its FM_AGY_MAX_ACTIVE account slot: a detached poller stops it
-# through fm-control once its latest status is done. fm-control relaunch is the
-# way back in.
-if [ "$HARNESS" = agy ] && [ "$AGY_BIN" = "$SCRIPT_DIR/agy-pool/agy" ] && [ "$RAW_LAUNCH" = 0 ] && [ "$KIND" != secondmate ] && [ "${FM_POOL_EXIT:-on}" != off ]; then
-  FM_HOME=$FM_HOME setsid nohup "$SCRIPT_DIR/fm-pool-exit.sh" "$ID" >/dev/null 2>&1 </dev/null &
+# must free its FM_AGY_MAX_ACTIVE account slot, and config/builder-exit opts
+# Claude and Pi no-mistakes ships into the same exit-after-commit flow: a
+# detached poller stops the builder through fm-control once its latest status
+# is done. fm-control relaunch is the way back in.
+if [ "$RAW_LAUNCH" = 0 ] && [ "$KIND" != secondmate ] && [ "${FM_POOL_EXIT:-on}" != off ]; then
+  if { [ "$HARNESS" = agy ] && [ "$AGY_BIN" = "$SCRIPT_DIR/agy-pool/agy" ]; } ||
+     { [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ] && [ "${BRIEF_BUILDER:-}" = pool ] && [ -e "$CONFIG/builder-exit" ] && case "$HARNESS" in claude|pi|pi-signed) true ;; *) false ;; esac; }; then
+    FM_HOME=$FM_HOME setsid nohup "$SCRIPT_DIR/fm-pool-exit.sh" "$ID" >/dev/null 2>&1 </dev/null &
+  fi
 fi
 echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$META_WINDOW worktree=$WT$SPAWN_ACCOUNT"

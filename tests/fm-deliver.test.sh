@@ -517,6 +517,36 @@ test_run_keeps_pool_builder_with_open_decision_or_other_shape() {
   pass "run never exits a non-pool task or a builder with an open decision"
 }
 
+test_run_exits_claude_and_pi_builder_when_configured() {
+  local h sha tdir
+  for h in claude pi pi-signed; do
+    sha=$(setup_fixture "task_bexit_${h}")
+    tdir="$TMP_ROOT/task_bexit_${h}"
+    mkdir -p "$tdir/bin" "$tdir/config"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$tdir/bin/no-mistakes"
+    printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$tdir/control.log" > "$tdir/control"
+    chmod +x "$tdir/bin/no-mistakes" "$tdir/control"
+    printf 'builder=pool\nharness=%s\n' "$h" >> "$tdir/state/task_bexit_${h}.meta"
+
+    # Without config/builder-exit, claude/pi builders are not exited by fm-deliver.
+    env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+      FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+      FM_MAIN_USER="$(id -un)" FM_DELIVER_TAB=off FM_DELIVER_CONTROL="$tdir/control" \
+      "$DELIVER" "task_bexit_${h}" run >/dev/null 2>&1 || true
+    [ ! -e "$tdir/control.log" ] || fail "$h builder must not exit without config/builder-exit"
+
+    # With config/builder-exit, fm-deliver exits the builder once per commit.
+    : > "$tdir/config/builder-exit"
+    env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+      FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+      FM_MAIN_USER="$(id -un)" FM_DELIVER_TAB=off FM_DELIVER_CONTROL="$tdir/control" \
+      "$DELIVER" "task_bexit_${h}" run >/dev/null 2>&1 || true
+    [ "$(cat "$tdir/control.log" 2>/dev/null)" = "task_bexit_${h} exit" ] || fail "$h builder must exit when config/builder-exit is present"
+    [ "$(cat "$tdir/data/task_bexit_${h}/pool-slot-released" 2>/dev/null)" = "$sha" ] || fail "$h release marker must record $sha"
+  done
+  pass "run exits finished claude, pi, and pi-signed builders when config/builder-exit is present"
+}
+
 test_run_reattaches_while_run_in_progress() {
   local sha
   sha=$(setup_fixture task_reattach)
@@ -1692,6 +1722,7 @@ fm_test_run \
   test_run_opens_progress_tab_on_herdr \
   test_run_exits_finished_pool_builder_once \
   test_run_keeps_pool_builder_with_open_decision_or_other_shape \
+  test_run_exits_claude_and_pi_builder_when_configured \
   test_run_reattaches_while_run_in_progress \
   test_respond_normalizes_supervisor_forms \
   test_run_resolves_roles_and_nm_agy_consumes_them \
