@@ -1232,7 +1232,7 @@ sleep 40; echo "checked at $(date +%s)"              # rc=0
 
 An earlier `sleep 60` chained ahead of a status check was refused before execution, with a message pointing at `Monitor` with an until-loop and at `run_in_background: true`, and adding "Do not chain shorter sleeps to work around this block".
 The blocking foreground `until` loop is therefore the wait a Claude Code worker may use, and it is what the `# Waiting` section names, because the refusal's own `run_in_background` suggestion is the one shape that section must not take for a wait it keeps in the foreground: a backgrounded call returns at once and so does not wait at all.
-When `config/wait-no-turns` is present, `# Waiting` holds only waits short enough to keep in the foreground, under about 10 minutes; anything longer takes the long-command background rule instead, which [`configuration.md`](../configuration.md#waiting-worker-spends-no-turns-configwait-no-turns) owns and which applies whether or not the flag is present.
+When `config/wait-no-turns` is present, `# Waiting` holds only waits short enough to keep in the foreground, under about 10 minutes; a worker's own command expected to take longer, such as a test suite or a benchmark, takes the long-command background rule instead, which [`configuration.md`](../configuration.md#waiting-worker-spends-no-turns-configwait-no-turns) owns and which applies whether or not the flag is present.
 The brief's portable regression is `tests/fm-brief.test.sh`; rerun these commands after upgrading any of the three harnesses and update the numbers in the brief when they move.
 
 ## Gemini

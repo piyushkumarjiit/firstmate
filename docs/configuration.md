@@ -790,7 +790,8 @@ The receipt prevents accidental publication through supported paths; it proves c
 
 The optional local, gitignored `config/wait-no-turns` presence flag opts this home into keeping a waiting worker from spending turns until it is answered.
 With it present, ship and scout briefs gain the `# Waiting` section and the foreground no-mistakes drive text, every brief's inbox section keeps the natural-checkpoint check and adds that a waiting worker does not poll or list its inbox because a waiting instruction rings, a pending-reply recovery waits while that mate has its own open decision or blocker, and a fire-and-forget steer whose doorbell did not land gets one later ring.
-The `# Waiting` section holds only waits short enough to keep in the foreground, under about 10 minutes; a command expected to take longer still runs in the background with a declared wait, whether or not the flag is present.
+The `# Waiting` section holds only waits short enough to keep in the foreground, under about 10 minutes.
+Every ship and scout brief, the lean pool-builder one included, also tells a worker to run its own command expected to outlast that bound - a full test suite, indexing, or a benchmark - in the background with a declared wait, whether or not the flag is present, while a no-mistakes task's validation drive keeps the drive text this section describes.
 With the file absent, generated briefs omit the waiting section and the no-poll inbox line, the drive text backgrounds the call, recovery sends during an open decision, and a fire-and-forget steer is not owed a retry ring.
 The flag is a home-local preference and is not inherited by secondmate homes.
 
