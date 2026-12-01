@@ -213,10 +213,7 @@ fi
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 case "$CONFIG" in /*) ;; *) CONFIG="$PWD/$CONFIG" ;; esac
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
-CREWMATE_LONG_CMD_RULE=
-if [ ! -e "$CONFIG/wait-no-turns" ]; then
-  CREWMATE_LONG_CMD_RULE="   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground \`sleep\` or \`until\` poll loop), append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>\` (UTC), and end your turn so firstmate rechecks at the declared time."$'\n'
-fi
+CREWMATE_LONG_CMD_RULE="   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground \`sleep\` or \`until\` poll loop), append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>\` (UTC), and end your turn so firstmate rechecks at the declared time."$'\n'
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
    Before ending your turn with your own background shell or monitor still running, or before waiting on your own pipeline run or a long foreground command, append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition}\` to the status file.
@@ -522,15 +519,17 @@ INBOX_SECTION=${INBOX_SECTION%$'\n'}
 IFS= read -r -d '' WAIT_SECTION <<'EOF' || true
 # Waiting
 Every turn you take resends your whole context, so a wait must cost no turns.
+This section covers waits short enough to hold in the foreground, under about 10 minutes; a command or wait expected to take longer runs in the background with a declared wait under the long-command rule, never in a foreground `sleep` or `until` poll loop.
 After you append `needs-decision:` or `blocked:`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
-Wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
+For a wait expected to clear inside that bound, wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
 Never spend turns on `sleep` followed by a status check, and never background a command in order to poll it.
 In Claude Code that `until` loop in a single Bash call is the sanctioned foreground wait: when the harness refuses a sleep-then-check command and points you at backgrounding instead, reissue the wait as the loop rather than accepting the background.
 Bound that command by what your harness lets one command run: in Pi pass the bash tool a `timeout` of at most 2700 seconds, because Pi sets none by default; in Claude Code pass the Bash tool its maximum `timeout` of 600000 ms, because its default is 2 minutes; in Codex keep waiting on a still-running command with empty `write_stdin` polls of up to 300000 ms; elsewhere pass your shell tool its largest timeout and assume at most 10 minutes.
 Give any `--wait` a duration a little under that bound.
 When the bound passes with nothing changed, run the same blocking command again, with no status check in between.
 The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
-A wait your shell can watch this way needs no `paused:` line, except your own pipeline run, a long foreground command, or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
+A wait your shell can watch this way needs no `paused:` line, except your own pipeline run or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
+A pipeline run or validation round expected to run longer than about 10 minutes is not held here: run it in the background and declare the wait under the long-command rule.
 EOF
 WAIT_SECTION=${WAIT_SECTION%$'\n'}
 WAIT_BLOCK=
@@ -831,8 +830,8 @@ $RULE1
 2. Keep project edits inside this worktree; keep scratch output under \`$DATA/$ID/\` or a temporary directory. Leave the worktree clean before reporting done.
 3. Report status (sparingly: phase changes and needs-decision/blocked/done only) by appending one line, with \`<epoch>\` from \`date +%s\`:
    \`$STATUS_APPEND\`
-   States: working, needs-decision with [key=], blocked, done. A \`working:\` line is nonterminal: keep going.
-4. Same obstacle twice: append \`blocked [at=<epoch>]: {why}\` and stop. A decision above the worker: append \`needs-decision [key=<slug>] [at=<epoch>]: {options}\` and stop; it stays open until a matching \`resolved [at=<epoch>]: {how}\` line lands.
+   States: working, needs-decision with [key=], blocked, $PAUSED_VERB, done. A \`working:\` line is nonterminal: keep going.
+${CREWMATE_LONG_CMD_RULE}4. Same obstacle twice: append \`blocked [at=<epoch>]: {why}\` and stop. A decision above the worker: append \`needs-decision [key=<slug>] [at=<epoch>]: {options}\` and stop; it stays open until a matching \`resolved [at=<epoch>]: {how}\` line lands.
 5. Never start a shell command with \`cd\`, and never run a search whose path depends on the current directory. Use absolute paths, \`git -C <abs>\`, or a \`( cd <abs> && ... )\` subshell. Pass this rule to every sub-agent you launch.
 
 # Firstmate instruction inbox
