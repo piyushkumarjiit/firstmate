@@ -213,6 +213,9 @@ fi
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 case "$CONFIG" in /*) ;; *) CONFIG="$PWD/$CONFIG" ;; esac
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+# Emitted in every ship and scout scaffold, --pool-build included, outside the
+# config/wait-no-turns gate the WAIT_SECTION below uses; docs/configuration.md
+# owns the operator-facing behavior.
 CREWMATE_LONG_CMD_RULE="   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground \`sleep\` or \`until\` poll loop), append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>\` (UTC), and end your turn so firstmate rechecks at the declared time."$'\n'
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
@@ -513,8 +516,9 @@ fi
 INBOX_SECTION=${INBOX_SECTION%$'\n'}
 
 # How a crewmate or scout waits. Every model turn resends the whole context, so
-# a wait must cost no turns: a decision wait ends the turn, and an external
-# wait sleeps in one bounded blocking shell command sized to the harness.
+# a wait must cost no turns: a decision wait ends the turn, and a short external
+# wait sleeps in one bounded blocking shell command sized to the harness, while a
+# command expected to outlast that bound takes CREWMATE_LONG_CMD_RULE instead.
 # Emitted only when config/wait-no-turns is present.
 IFS= read -r -d '' WAIT_SECTION <<'EOF' || true
 # Waiting

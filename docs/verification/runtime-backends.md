@@ -1199,7 +1199,7 @@ Pi 0.87.1 was installed but not verified: its configured model returned an accou
 
 ## Waiting-worker command ceilings
 
-The `# Waiting` section of the ship and scout briefs (`bin/fm-brief.sh`) has a worker hold every external wait inside one blocking shell command, bounded by what its harness lets one command run.
+The `# Waiting` section of the ship and scout briefs (`bin/fm-brief.sh`) has a worker hold each external wait it keeps in the foreground inside one blocking shell command, bounded by what its harness lets one command run.
 That section is generated only when `config/wait-no-turns` is present.
 Those bounds were read from the installed vendor code on 2026-09-11, macOS arm64, with Pi 0.85.1, codex-cli 0.154.0, and Claude Code 2.1.268.
 
@@ -1232,7 +1232,7 @@ sleep 40; echo "checked at $(date +%s)"              # rc=0
 
 An earlier `sleep 60` chained ahead of a status check was refused before execution, with a message pointing at `Monitor` with an until-loop and at `run_in_background: true`, and adding "Do not chain shorter sleeps to work around this block".
 The blocking foreground `until` loop is therefore the wait a Claude Code worker may use, and it is what the `# Waiting` section names, because the refusal's own `run_in_background` suggestion is the one shape that section must not take for a wait it keeps in the foreground: a backgrounded call returns at once and so does not wait at all.
-When `config/wait-no-turns` is present, `# Waiting` holds only waits short enough to keep in the foreground, under about 10 minutes, and names the >10m background rule for anything longer; that rule is always emitted by `bin/fm-brief.sh` and is not disabled by the flag.
+When `config/wait-no-turns` is present, `# Waiting` holds only waits short enough to keep in the foreground, under about 10 minutes; anything longer takes the long-command background rule instead, which [`configuration.md`](../configuration.md#waiting-worker-spends-no-turns-configwait-no-turns) owns and which applies whether or not the flag is present.
 The brief's portable regression is `tests/fm-brief.test.sh`; rerun these commands after upgrading any of the three harnesses and update the numbers in the brief when they move.
 
 ## Gemini
