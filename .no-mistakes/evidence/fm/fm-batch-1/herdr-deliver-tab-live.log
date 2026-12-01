@@ -1,0 +1,25 @@
+ok - P: the delivery tab reports working on run
+ok - P: the delivery tab is named and labeled for the Agents panel
+ok - P: the exited builder pane is closed once the delivery tab owns the workspace
+ok - P: the task workspace survives the builder close
+ok - P: working persists while the run continues
+ok - P: a passed run leaves the delivery tab PR-ready (done)
+ok - N: refused to close the builder pane: live-sleep (builder pane kept: builder pane is not a provably idle shell)
+ok - N: refused to close the builder pane: live-agy (builder pane kept: builder pane still reports an agent)
+ok - N: refused to close the builder pane: open-key (builder pane kept: open decision or blocker (k1)
+ok - N: refused to close the builder pane: tab-off (builder pane skipped: FM_DELIVER_TAB=off)
+ok - N: refused to close the builder pane: dirty tree
+ok - N: refused to close the builder pane: moved HEAD
+ok - heal: a delivery tab recorded in another workspace is re-created in the task workspace
+ok - L: a gate shows the delivery tab blocked
+ok - L: respond shows working while the answer is applied
+ok - L: a failed respond returns the tab to blocked
+ok - L: a quota failure fails over to the next review model
+ok - L: checks green shows the delivery tab finished (done)
+ok - L: a rerun reuses the delivery tab and reports working
+ok - F: the builder close is deferred while its tab is in view
+ok - F: opening the delivery tab and closing the builder never steal focus
+ok - S: fm-spawn created a projected task in its own workspace wF
+ok - S: session start reports the closed builder as builder-closed, not dead
+ok - R: the relaunch re-created the endpoint inside the projected workspace and the journal followed
+not ok - T: teardown warned: WARNING: watcher still down (same stale episode; last beat: 54s ago, grace 300s) - full banner already printed this episode.

@@ -1,0 +1,35 @@
+
+===== ship brief WITHOUT config/wait-no-turns =====
+scaffolded: /tmp/fmbriefdrv.DbD7pF/home/data/ship-noflag/brief.md (ship, mode=no-mistakes; replace {TASK} and {FIRSTMATE_SPEC})
+50:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+51:   Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule.
+33:   States: working, needs-decision, blocked, paused, done, failed.
+OK: no # Waiting section without the flag
+OK: long-command rule names the paused wait with until
+
+===== ship brief WITH config/wait-no-turns =====
+scaffolded: /tmp/fmbriefdrv.DbD7pF/home/data/ship-wnt/brief.md (ship, mode=no-mistakes; replace {TASK} and {FIRSTMATE_SPEC})
+50:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+89:# Waiting
+91:This section covers waits short enough to hold in the foreground, under about 10 minutes; your own non-pipeline command expected to take longer - a test suite, indexing, or a benchmark - runs in the background with a declared wait under the long-command rule, never in a foreground `sleep` or `until` poll loop.
+101:Your own pipeline run or validation round follows the pipeline instructions, not the long-command background rule, however long it is expected to take.
+OK: wait-no-turns section does not send pipeline runs to the background rule
+OK: no long-foreground-command exception remains
+
+===== scout brief (ship/scout contract) WITH config/wait-no-turns =====
+scaffolded: /tmp/fmbriefdrv.DbD7pF/home/data/scout-1/brief.md (scout; replace {TASK} and {FIRSTMATE_SPEC})
+41:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+42:   Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule.
+
+===== lean pool-builder ship brief =====
+scaffolded: /tmp/fmbriefdrv.DbD7pF/home/data/pool-1/brief.md (ship, mode=no-mistakes builder=pool; replace {TASK} and {FIRSTMATE_SPEC})
+23:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+21:   `echo "{state} [at=<epoch>]: {one short line}" >> '/tmp/fmbriefdrv.DbD7pF/home/state/pool-1.status' && { [ ! -e '/tmp/fmbriefdrv.DbD7pF/home/config/fleet-ledger' ] || '{run-worktree}/bin/fm-fleet-ledger.sh' appended '/tmp/fmbriefdrv.DbD7pF/home/config' '/tmp/fmbriefdrv.DbD7pF/home/state/pool-1.status' >/dev/null 2>&1 || true; }`
+31:Delivery contract: mode=no-mistakes builder=pool
+39:Do NOT run /no-mistakes, do NOT push, and do NOT open a PR.
+
+===== custom pause verb FM_CLASSIFY_PAUSED_VERB=waiting =====
+scaffolded: /tmp/fmbriefdrv.DbD7pF/home/data/custom-1/brief.md (ship, mode=direct-PR; replace {TASK} and {FIRSTMATE_SPEC})
+49:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `waiting [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+DRIVER-RC=0

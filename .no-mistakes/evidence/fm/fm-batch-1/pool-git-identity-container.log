@@ -1,0 +1,78 @@
+tool git        /usr/bin/git
+tool sudo       /usr/bin/sudo
+tool visudo     /usr/sbin/visudo
+tool useradd    /usr/sbin/useradd
+tool getent     /usr/bin/getent
+tool setfacl    /usr/bin/setfacl
+tool install    /usr/bin/install
+tool chgrp      /bin/chgrp
+
+===== A: provision copies the operator global git identity to pool accounts =====
+[+] Installing/updating /opt/fake/agy -> /usr/local/bin/agy (0755)...
+=== Dynamic Pool Sync Summary ===
+POOL_CONF    : /tmp/conf/gpro-pool.conf
+PRIMARY_USER : testbot
+ACTIVE_USERS : gpro1 gpro2
+AGY_BIN      : /usr/local/bin/agy
+GIT_IDENTITY : Jane Operator <jane.operator@example.com> (operator (testbot global git config))
+=================================
+[+] Created new isolated user: gpro1
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro1 once)
+[+] Created new isolated user: gpro2
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro2 once)
+/etc/sudoers.d/.firstmate-gpro.K8Wo1V: parsed OK
+[+] Updated sudoers rule for: gpro1,gpro2
+Next: bin/fm-agy-pool-setup.sh apply, then check; sign in as each pending user.
+gpro1 name=Jane Operator email=jane.operator@example.com
+gpro2 name=Jane Operator email=jane.operator@example.com
+A compact commit identity check (real git commit as gpro1):
+author=Jane Operator <jane.operator@example.com> committer=Jane Operator <jane.operator@example.com>
+OK: pool commits carry the operator identity
+
+===== B: identity is idempotent on a re-run =====
+=== Dynamic Pool Sync Summary ===
+POOL_CONF    : /tmp/conf/gpro-pool.conf
+PRIMARY_USER : testbot
+ACTIVE_USERS : gpro1 gpro2
+AGY_BIN      : /usr/local/bin/agy
+GIT_IDENTITY : Jane Operator <jane.operator@example.com> (operator (testbot global git config))
+=================================
+[=] Verified existing user: gpro1
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro1 once)
+[=] Verified existing user: gpro2
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro2 once)
+/etc/sudoers.d/.firstmate-gpro.TFPaiT: parsed OK
+[+] Updated sudoers rule for: gpro1,gpro2
+Next: bin/fm-agy-pool-setup.sh apply, then check; sign in as each pending user.
+gpro2 name=Jane Operator email=jane.operator@example.com
+
+===== C: override file supplies only user.email; user.name still comes from operator =====
+=== Dynamic Pool Sync Summary ===
+POOL_CONF    : /tmp/conf/gpro-pool.conf
+PRIMARY_USER : testbot
+ACTIVE_USERS : gpro1 gpro2
+AGY_BIN      : /usr/local/bin/agy
+GIT_IDENTITY : Jane Operator <override@example.com> (override (/tmp/conf/config/agy-pool-git-identity) + operator (testbot global git config))
+=================================
+[=] Verified existing user: gpro1
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro1 once)
+[=] Verified existing user: gpro2
+    -> OAuth status: PENDING LOGIN (run interactive 'agy' as gpro2 once)
+/etc/sudoers.d/.firstmate-gpro.DDs72c: parsed OK
+[+] Updated sudoers rule for: gpro1,gpro2
+Next: bin/fm-agy-pool-setup.sh apply, then check; sign in as each pending user.
+gpro1 name=Jane Operator email=override@example.com
+
+===== D: ADVERSARIAL missing operator identity refuses before creating pool users =====
+ERROR: operator git identity is not configured (missing: user.name user.email). Set git config --global user.name and user.email for 'testbot2', or configure /tmp/conf/config/agy-pool-git-identity.
+refusal rc=1
+OK: gpro3 was never created
+
+===== E: ADVERSARIAL invalid override refuses without touching pool accounts =====
+ERROR: duplicate user.name in /tmp/conf/config/agy-pool-git-identity (line 2)
+duplicate-key refusal rc=1
+ERROR: unknown key 'nickname' in /tmp/conf/config/agy-pool-git-identity (line 1; expected user.name or user.email)
+unknown-key refusal rc=1
+gpro1 name=Jane Operator email=override@example.com
+
+CONTAINER-DRIVER-RC=0

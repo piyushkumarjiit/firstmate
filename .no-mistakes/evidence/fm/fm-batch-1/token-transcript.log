@@ -1,0 +1,44 @@
+
+===== configured project: arm the PR merge watch (fm-pr-check.sh) =====
+  pr-check rc=0 out=●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair a missing or failed watcher cycle with the Pi tool fm_watch_arm_pi, or restart Pi with -e {run-worktree}/.pi/extensions/fm-primary-turnend-guard.ts -e {run-worktree}/.pi/extensions/fm-primary-pi-watch.ts if the extensions are not loaded.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-1.check.sh
+  pr-check configured: 2 gh invocation(s), token=ghp_project_BAYMAP_1234, no FM_* leak, no argv leak
+  OK: published poll carries no token bytes
+
+===== configured project: the published poll reads the forge and reports the merge =====
+  poll output: merged
+  poll configured: 1 gh invocation(s), token=ghp_project_BAYMAP_1234, no FM_* leak, no argv leak
+
+===== unconfigured project keeps the ambient global gh login =====
+  pr-check unconfigured: 2 gh invocation(s), token=ghp_global_AMBIENT_5678, no FM_* leak, no argv leak
+  poll unconfigured: 1 gh invocation(s), token=ghp_global_AMBIENT_5678, no FM_* leak, no argv leak
+
+===== ADVERSARIAL: configured project whose token file is missing fails closed =====
+  pr-check rc=1 out=error: GitHub token file /tmp/fmtokendrv.RmjZZA/home/tokens/missing.pat for project baymap does not exist
+  OK: clear fail-closed error
+  pr-merge rc=1 out=error: GitHub token file /tmp/fmtokendrv.RmjZZA/home/tokens/missing.pat for project baymap does not exist
+  OK: merge refused before any forge read
+
+===== ADVERSARIAL: symlinked config/project-gh-token is refused =====
+  pr-check rc=1 out=error: /tmp/fmtokendrv.RmjZZA/home/config/project-gh-token is not a readable regular file
+  OK: symlink refused
+
+===== ADVERSARIAL: multi-line token file fails closed without leaking the token =====
+  pr-check rc=1 out=error: GitHub token file /tmp/fmtokendrv.RmjZZA/home/tokens/multi.pat for project baymap must contain a single-line token
+  OK: multi-line token refused
+
+===== configured project: merge a PR end-to-end with the project token =====
+  pr-merge rc=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+armed: state/task-4.check.sh
+verified: https://github.com/o/r/pull/8 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 1111111111111111111111111111111111111111
+verified: https://github.com/o/r/pull/8 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+  pr-merge configured: 6 gh invocation(s), token=ghp_project_BAYMAP_1234, no FM_* leak, no argv leak
+
+DRIVER-RC=0
