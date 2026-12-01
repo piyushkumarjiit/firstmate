@@ -199,7 +199,7 @@ cmd_arm() {
   pending=$(fm_procevent_pending "$STATE" | grep -c "/$sid\." || true)
   [ "$pending" -eq 0 ] || die "an unhandled captured result exists for $sid; handle it before re-arming"
 
-  (umask 077; mkdir -p "$WHEN_DIR") || die "cannot create the watch directory"
+  fm_procevent_private_dir_prepare "$STATE" "$WHEN_DIR" 0 >/dev/null || die "cannot create the watch directory"
   [ -d "$WHEN_DIR" ] && [ ! -L "$WHEN_DIR" ] || die "watch directory is unavailable"
   local tmp trust_tmp hash device action_path action_hash
   action_path=$(action_executable "${act[0]}") || die "action executable is unavailable: ${act[0]}"

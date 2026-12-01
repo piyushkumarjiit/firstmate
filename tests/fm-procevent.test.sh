@@ -5292,4 +5292,105 @@ PATH="$UNDISP/bin:$PATH" FM_HOME="$UNDISP/home" \
   "$ROOT/bin/fm-procevent-lavish.sh" retire "$undisp_art" >/dev/null 2>&1 || true
 pass "arm does not launch beside a stale claim whose process group is alive"
 
+# --- shared group-writable state/ with private process-event dirs -----------
+SHARED_HOME="$TMP_ROOT/shared-state-home"
+mkdir -p "$SHARED_HOME/state" "$SHARED_HOME/bin"
+cp "$READY/bin/lavish-axi" "$SHARED_HOME/bin/lavish-axi"
+chmod 0775 "$SHARED_HOME/state"
+if command -v setfacl >/dev/null 2>&1; then
+  setfacl -m "g:$(id -gn):rwx" -d -m "g:$(id -gn):rwx" "$SHARED_HOME/state" 2>/dev/null || true
+fi
+fm_test_track_procevent_home "$SHARED_HOME"
+
+shared_art="$TMP_ROOT/shared-state-board.html"
+printf '<h1>shared state board</h1>\n' > "$shared_art"
+lavish_session "$shared_art"
+shared_id=$("$ROOT/bin/fm-procevent-lavish.sh" source-id "$shared_art")
+export READY_MARK="$TMP_ROOT/shared-state.mark" READY_RELEASE="$TMP_ROOT/shared-state.release"
+: > "$READY_MARK"
+PATH="$SHARED_HOME/bin:$PATH" FM_HOME="$SHARED_HOME" \
+  "$ROOT/bin/fm-procevent-lavish.sh" arm "$shared_art" >/dev/null \
+  || fail "arming failed when state/ is group-writable (0775 / group ACL)"
+wait_for_lines "$READY_MARK" 1 || fail "shared-state fixture listener never ran"
+shared_reg_mode=$(bash -c '. "$1/bin/fm-pr-lib.sh"; fm_pr_file_mode "$2"' _ "$ROOT" "$SHARED_HOME/state/procevent")
+[ "$shared_reg_mode" = 700 ] \
+  || fail "process-event registry under group-writable state/ was not mode 700 (got $shared_reg_mode)"
+touch "$READY_RELEASE"
+wait_for "$SHARED_HOME/state/procevent-inbox/$shared_id.1.result" \
+  || fail "shared-state fixture never captured its result"
+shared_inbox_mode=$(bash -c '. "$1/bin/fm-pr-lib.sh"; fm_pr_file_mode "$2"' _ "$ROOT" "$SHARED_HOME/state/procevent-inbox")
+[ "$shared_inbox_mode" = 700 ] \
+  || fail "process-event inbox under group-writable state/ was not mode 700 (got $shared_inbox_mode)"
+PATH="$SHARED_HOME/bin:$PATH" FM_HOME="$SHARED_HOME" \
+  "$ROOT/bin/fm-procevent-lavish.sh" retire "$shared_art" >/dev/null 2>&1 || true
+pass "arming and capture succeed when state/ is group-writable (775/ACL) while keeping procevent dirs mode 700"
+
+# World-writable state/ must still be refused.
+WORLD_STATE_HOME="$TMP_ROOT/world-state-home"
+mkdir -p "$WORLD_STATE_HOME/state"
+chmod 0777 "$WORLD_STATE_HOME/state"
+set +e
+world_out=$(pe "$WORLD_STATE_HOME" register lavish world-src -- /bin/echo world 2>&1)
+world_rc=$?
+set -e
+chmod 0755 "$WORLD_STATE_HOME/state"
+[ "$world_rc" -ne 0 ] || fail "register succeeded on world-writable state/: $world_out"
+pass "world-writable state/ is still refused"
+
+# Group-writable or symlinked process-event registry/inbox must still be refused.
+UNSAFE_DIR_HOME="$TMP_ROOT/unsafe-procevent-dir-home"
+mkdir -p "$UNSAFE_DIR_HOME/state/procevent" "$UNSAFE_DIR_HOME/state/procevent-inbox"
+chmod 0775 "$UNSAFE_DIR_HOME/state/procevent"
+set +e
+gw_reg_out=$(pe "$UNSAFE_DIR_HOME" register lavish gw-reg-src -- /bin/echo gw 2>&1)
+gw_reg_rc=$?
+set -e
+[ "$gw_reg_rc" -ne 0 ] || fail "register succeeded with group-writable state/procevent: $gw_reg_out"
+chmod 0700 "$UNSAFE_DIR_HOME/state/procevent"
+
+rmdir "$UNSAFE_DIR_HOME/state/procevent"
+mkdir -p "$TMP_ROOT/symlink-reg-target"
+ln -s "$TMP_ROOT/symlink-reg-target" "$UNSAFE_DIR_HOME/state/procevent"
+set +e
+sym_reg_out=$(pe "$UNSAFE_DIR_HOME" register lavish sym-reg-src -- /bin/echo sym 2>&1)
+sym_reg_rc=$?
+set -e
+[ "$sym_reg_rc" -ne 0 ] || fail "register succeeded with symlinked state/procevent: $sym_reg_out"
+rm -f "$UNSAFE_DIR_HOME/state/procevent"
+mkdir -p "$UNSAFE_DIR_HOME/state/procevent"
+chmod 0700 "$UNSAFE_DIR_HOME/state/procevent"
+
+chmod 0775 "$UNSAFE_DIR_HOME/state/procevent-inbox"
+set +e
+gw_inbox_out=$(pe "$UNSAFE_DIR_HOME" reconcile 2>&1)
+gw_inbox_rc=$?
+set -e
+[ "$gw_inbox_rc" -ne 0 ] || fail "reconcile succeeded with group-writable state/procevent-inbox: $gw_inbox_out"
+chmod 0700 "$UNSAFE_DIR_HOME/state/procevent-inbox"
+
+rmdir "$UNSAFE_DIR_HOME/state/procevent-inbox"
+mkdir -p "$TMP_ROOT/symlink-inbox-target"
+ln -s "$TMP_ROOT/symlink-inbox-target" "$UNSAFE_DIR_HOME/state/procevent-inbox"
+set +e
+sym_inbox_out=$(pe "$UNSAFE_DIR_HOME" reconcile 2>&1)
+sym_inbox_rc=$?
+set -e
+[ "$sym_inbox_rc" -ne 0 ] || fail "reconcile succeeded with symlinked state/procevent-inbox: $sym_inbox_out"
+rm -f "$UNSAFE_DIR_HOME/state/procevent-inbox"
+pass "group-writable and symlinked process-event registry and inbox directories are refused"
+
+foreign_uid=0
+[ "$(id -u)" -ne 0 ] || foreign_uid=1
+if chown "$foreign_uid" "$UNSAFE_DIR_HOME/state/procevent" 2>/dev/null; then
+  set +e
+  fo_reg_out=$(pe "$UNSAFE_DIR_HOME" register lavish fo-reg-src -- /bin/echo fo 2>&1)
+  fo_reg_rc=$?
+  set -e
+  chown "$(id -u)" "$UNSAFE_DIR_HOME/state/procevent"
+  [ "$fo_reg_rc" -ne 0 ] || fail "register succeeded with foreign-owned state/procevent: $fo_reg_out"
+  pass "foreign-owned process-event directory is refused"
+else
+  printf 'not run - foreign-owner fixture requires chown privilege\n'
+fi
+
 printf '\nall procevent tests passed\n'

@@ -428,7 +428,12 @@ async function assertOwnedSafeDirectory(target, label, exactPrivate = false) {
   if (!info || !info.isDirectory() || info.isSymbolicLink()) fail("path-unsafe", `${label} is not a real directory: ${target}`);
   if (info.uid !== currentUid()) fail("owner-mismatch", `${label} is not owned by the active user: ${target}`);
   const mode = modeOf(info);
-  if (exactPrivate ? mode !== 0o700 : (mode & 0o022) !== 0) {
+  const badMode = exactPrivate === true
+    ? mode !== 0o700
+    : exactPrivate === "shared-state"
+      ? (mode & 0o002) !== 0
+      : (mode & 0o022) !== 0;
+  if (badMode) {
     fail("mode-unsafe", `${label} has unsafe mode ${mode.toString(8)}: ${target}`);
   }
   const canonical = await realpath(target);
@@ -437,7 +442,10 @@ async function assertOwnedSafeDirectory(target, label, exactPrivate = false) {
 
 async function ensureDirectory(target, mode, label, exactPrivate = true) {
   const existing = await maybeLstat(target);
-  if (!existing) await mkdir(target, { mode });
+  if (!existing) {
+    await mkdir(target, { mode });
+    if (mode === 0o700) await chmod(target, 0o700);
+  }
   await assertOwnedSafeDirectory(target, label, exactPrivate);
 }
 
@@ -445,7 +453,11 @@ async function ensureHomePrivatePath(home, segments) {
   let current = home;
   for (let index = 0; index < segments.length; index += 1) {
     current = path.join(current, segments[index]);
-    const exact = index > 0 || segments[0] !== "data" && segments[0] !== "state" && segments[0] !== "config";
+    const exact = index > 0
+      ? true
+      : segments[0] === "state"
+        ? "shared-state"
+        : segments[0] !== "data" && segments[0] !== "config";
     const existing = await maybeLstat(current);
     if (!existing) await mkdir(current, { mode: 0o700 });
     await assertOwnedSafeDirectory(current, segments.slice(0, index + 1).join("/"), exact);
@@ -886,7 +898,7 @@ async function ensureExtensionState(home, binding) {
   let root;
   if (process.env.FM_STATE_OVERRIDE) {
     const stateRoot = effectiveStateRoot(home);
-    await assertOwnedSafeDirectory(stateRoot, "extension state root");
+    await assertOwnedSafeDirectory(stateRoot, "extension state root", "shared-state");
     root = path.join(stateRoot, "extensions");
     await ensureDirectory(root, 0o700, "state/extensions", true);
   } else {
@@ -1095,7 +1107,7 @@ async function invocationRoot(home, create = false) {
   if (process.env.FM_STATE_OVERRIDE) {
     const stateInfo = await maybeLstat(stateRoot);
     if (!stateInfo) fail("path-unsafe", "extension state root is unavailable");
-    await assertOwnedSafeDirectory(stateRoot, "extension state root");
+    await assertOwnedSafeDirectory(stateRoot, "extension state root", "shared-state");
   } else if (create) {
     await ensureHomePrivatePath(home, ["state"]);
   }
@@ -1670,7 +1682,7 @@ async function inheritedCaptureCapability(home) {
   }
   if (claimLines.length === 12 && (!claimStateRoot.startsWith("/") || /[\u0000-\u001f\u007f]/.test(claimStateRoot) || !/^[0-9]+$/.test(claimStateDevice)
       || !/^[0-9]+$/.test(claimStateInode) || !/^[0-9]+$/.test(claimStateOwner)
-      || !/^[0-7]+$/.test(claimStateMode) || (Number.parseInt(claimStateMode, 8) & 0o22) !== 0)) {
+      || !/^[0-7]+$/.test(claimStateMode) || (Number.parseInt(claimStateMode, 8) & 0o02) !== 0)) {
     fail("path-unsafe", "capture claim state root is invalid");
   }
   const capability = parseStrictJson(capabilityBytes, "capture capability");

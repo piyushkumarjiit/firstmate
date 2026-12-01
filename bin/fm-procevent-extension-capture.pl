@@ -35,6 +35,11 @@ if (@ARGV && $ARGV[0] eq 'handoff') {
   my @result_stat = lstat($result_name);
   die "unsafe result\n" unless @result_stat && -f _ && !-l _ && $result_stat[4] == $<
     && ($result_stat[2] & 07777) == 0600 && $result_stat[3] == 1;
+  open(my $reservation, "<&=$reservation_fd") or die "cannot retain reservation root\n";
+  chdir($reservation) or die "cannot enter reservation root\n";
+  my @reservation_stat = lstat('.');
+  die "unsafe reservation root\n" unless @reservation_stat && -d _ && !-l _ && $reservation_stat[4] == $< && ($reservation_stat[2] & 07777) == 0700;
+  dup2(fileno($reservation), 7) >= 0 or die "cannot reserve capability descriptor\n";
   sysopen(my $claim, $claim_path, O_RDONLY | O_NOFOLLOW) or die "cannot open claim\n";
   my @claim_stat = stat($claim);
   die "unsafe claim\n" unless @claim_stat && -f _ && $claim_stat[4] == $<
@@ -54,14 +59,9 @@ if (@ARGV && $ARGV[0] eq 'handoff') {
   if (@claim_lines == 12) {
     die "invalid claim\n" unless $claim_lines[7] =~ m{\A/} && $claim_lines[7] !~ /[\x00-\x1f\x7f]/ && $claim_lines[8] =~ /\A\d+\z/
       && $claim_lines[9] =~ /\A\d+\z/ && $claim_lines[10] =~ /\A\d+\z/
-      && $claim_lines[11] =~ /\A[0-7]+\z/ && (oct($claim_lines[11]) & 0022) == 0;
+      && $claim_lines[11] =~ /\A[0-7]+\z/ && (oct($claim_lines[11]) & 0002) == 0;
   }
   seek($claim, 0, 0) or die "cannot rewind claim\n";
-  open(my $reservation, "<&=$reservation_fd") or die "cannot retain reservation root\n";
-  chdir($reservation) or die "cannot enter reservation root\n";
-  my @reservation_stat = lstat('.');
-  die "unsafe reservation root\n" unless @reservation_stat && -d _ && !-l _ && $reservation_stat[4] == $< && ($reservation_stat[2] & 07777) == 0700;
-  dup2(fileno($reservation), 7) >= 0 or die "cannot reserve capability descriptor\n";
   my $capability_name = ".extension-capture-capability-$claim_token.$reservation_token";
   sysopen(my $capability, $capability_name, O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR, 0600) or die "cannot create capability\n";
   my $record = encode_json({

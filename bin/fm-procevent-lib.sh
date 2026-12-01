@@ -370,8 +370,7 @@ fm_procevent_registration_publish_locked() {  # <state> <adapter> <source-id> <a
     case "$arg" in *$'\n'*) return 1 ;; esac
   done
   reg=$(fm_procevent_registry_dir "$state")
-  (umask 077; mkdir -p "$reg") || return 1
-  [ -d "$reg" ] && [ ! -L "$reg" ] || return 1
+  fm_procevent_private_dir_prepare "$state" "$reg" 0 >/dev/null || return 1
   dest="$reg/$id.source"
   tmp=$(umask 077; mktemp "$reg/.source.XXXXXX") || return 1
   if {
@@ -403,8 +402,7 @@ fm_procevent_task_registration_publish_locked() {  # <state> <adapter> <source-i
     case "$arg" in *$'\n'*) return 1 ;; esac
   done
   reg=$(fm_procevent_registry_dir "$state")
-  (umask 077; mkdir -p "$reg") || return 1
-  [ -d "$reg" ] && [ ! -L "$reg" ] || return 1
+  fm_procevent_private_dir_prepare "$state" "$reg" 0 >/dev/null || return 1
   dest="$reg/$id.source"
   tmp=$(umask 077; mktemp "$reg/.source.XXXXXX") || return 1
   if {
@@ -441,8 +439,7 @@ fm_procevent_extension_registration_publish_locked() {  # <state> <adapter> <sou
   fm_procevent_extension_config_ref_valid "$config_ref" || return 1
   fm_procevent_extension_registration_token_valid "$registration_token" || return 1
   reg=$(fm_procevent_registry_dir "$state")
-  (umask 077; mkdir -p "$reg") || return 1
-  [ -d "$reg" ] && [ ! -L "$reg" ] || return 1
+  fm_procevent_private_dir_prepare "$state" "$reg" 0 >/dev/null || return 1
   dest="$reg/$id.source"
   tmp=$(umask 077; mktemp "$reg/.source.XXXXXX") || return 1
   if {
@@ -592,7 +589,8 @@ fm_procevent_claim_load_locked() {  # <source-id>
     case "$state_inode" in ''|*[!0-9]*) return 1 ;; esac
     case "$state_owner" in ''|*[!0-9]*) return 1 ;; esac
     case "$state_mode" in ''|*[!0-7]*) return 1 ;; esac
-    [ $((8#$state_mode & 8#022)) -eq 0 ] || return 1
+    # Shared state/ may be group-writable for an account pool, never world-writable.
+    [ $((8#$state_mode & 8#002)) -eq 0 ] || return 1
   elif [ -n "$state_device$state_inode$state_owner$state_mode" ]; then
     return 1
   fi
@@ -1019,7 +1017,7 @@ fm_procevent_directory_owned_by_current_user() {
 fm_procevent_state_root_resolve() {  # <state-root>
   local state=$1 canonical
   canonical=$(CDPATH='' cd -P -- "$state" 2>/dev/null && pwd -P) || return 1
-  fm_procevent_private_directory_valid "$canonical" 0 || return 1
+  fm_procevent_private_directory_valid "$canonical" 2 || return 1
   printf '%s\n' "$canonical"
 }
 
@@ -1031,6 +1029,8 @@ fm_procevent_private_directory_valid() {
   case "$mode" in ''|*[!0-7]*) return 1 ;; esac
   if [ "$exact_mode" = 1 ]; then
     [ "$mode" = 700 ] || return 1
+  elif [ "$exact_mode" = 2 ]; then
+    [ $((8#$mode & 8#002)) -eq 0 ] || return 1
   elif [ $((8#$mode & 8#022)) -ne 0 ]; then
     return 1
   fi
@@ -1039,15 +1039,25 @@ fm_procevent_private_directory_valid() {
   [ "$canonical" = "$normalized" ]
 }
 
-fm_procevent_capture_inbox_prepare() {
-  local state=$1 inbox
+fm_procevent_private_dir_prepare() {  # <state-root> <dir> [<exact-mode>]
+  local state=$1 dir=$2 exact=${3:-1}
   state=$(fm_procevent_state_root_resolve "$state") || return 1
-  inbox=$(fm_procevent_inbox_dir "$state")
-  if [ ! -e "$inbox" ] && [ ! -L "$inbox" ]; then
-    (umask 077; mkdir "$inbox") || return 1
+  if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+    if (umask 077; mkdir "$dir" 2>/dev/null); then
+      # Clear any inherited POSIX default ACL mask on the new private dir.
+      chmod 0700 "$dir" || return 1
+    elif [ ! -d "$dir" ] || [ -L "$dir" ]; then
+      return 1
+    fi
   fi
-  fm_procevent_private_directory_valid "$inbox" 1 || return 1
-  printf '%s\n' "$inbox"
+  fm_procevent_private_directory_valid "$dir" "$exact" || return 1
+  printf '%s\n' "$dir"
+}
+
+fm_procevent_capture_inbox_prepare() {
+  local state=$1
+  state=$(fm_procevent_state_root_resolve "$state") || return 1
+  fm_procevent_private_dir_prepare "$state" "$(fm_procevent_inbox_dir "$state")" 1
 }
 
 # Print the validated physical registry directory, like the inbox and
@@ -1062,14 +1072,9 @@ fm_procevent_extension_staging_prepare() {
 }
 
 fm_procevent_capture_reservation_prepare() {
-  local state=$1 reservation
+  local state=$1
   state=$(fm_procevent_state_root_resolve "$state") || return 1
-  reservation=$(fm_procevent_capture_reservation_dir "$state")
-  if [ ! -e "$reservation" ] && [ ! -L "$reservation" ]; then
-    (umask 077; mkdir "$reservation") || return 1
-  fi
-  fm_procevent_private_directory_valid "$reservation" 1 || return 1
-  printf '%s\n' "$reservation"
+  fm_procevent_private_dir_prepare "$state" "$(fm_procevent_capture_reservation_dir "$state")" 1
 }
 
 fm_procevent_capture_reservation_remove_claim() {  # <state> <claim-token>
@@ -1124,8 +1129,7 @@ fm_procevent_capture() {
     fi
     inbox=.
   else
-    inbox=$(fm_procevent_inbox_dir "$state")
-    (umask 077; mkdir -p "$inbox") || return 1
+    inbox=$(fm_procevent_private_dir_prepare "$state" "$(fm_procevent_inbox_dir "$state")" 0) || return 1
   fi
   seq=1
   while [ -e "$inbox/$id.$seq.result" ]; do seq=$((seq + 1)); done
@@ -1280,6 +1284,7 @@ fm_procevent_mark_handled() {
     inbox=.
   else
     inbox=$(fm_procevent_inbox_dir "$state")
+    fm_procevent_private_directory_valid "$inbox" 0 || return 2
   fi
   result="$inbox/$id.$seq.result"
   adapter_file="$inbox/$id.$seq.adapter"
