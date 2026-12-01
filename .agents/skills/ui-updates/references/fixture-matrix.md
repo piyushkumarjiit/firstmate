@@ -54,9 +54,9 @@ Each scenario should test a specific component state:
 | Scenario ID | Title | Route / State | Interaction Target |
 | :--- | :--- | :--- | :--- |
 | `01-button-default` | Button (Default) | Default state | None |
-| `01-button-active` | Button (Active) | Default state | Click `.<prefix>-button__btn--active` |
+| `01-button-active` | Button (Active) | Default state | Click `.button .btn.active` |
 | `02-card-default` | Card (Default) | Full mock state | None |
-| `02-card-expanded` | Card (Expanded) | Full mock state | Click `.<prefix>-card__toggle-btn` |
+| `02-card-expanded` | Card (Expanded) | Full mock state | Click `.card .toggle-btn` |
 | `03-list-empty` | Item List (Empty) | Empty mock state | None |
 | `03-list-populated` | Item List (Populated) | Multi-item state | None |
 | `04-drawer-open` | Drawer (Open) | Item selected | Click trigger or open drawer |

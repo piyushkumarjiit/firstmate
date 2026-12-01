@@ -23,19 +23,19 @@ export const {{ComponentName}}: React.FC<{{ComponentName}}Props> = ({
   };
 
   return (
-    <div className={`{{prefix}}-{{component-kebab}} ${className}`}>
-      <div className="{{prefix}}-{{component-kebab}}__header">
-        <h3 className="{{prefix}}-{{component-kebab}}__title">{title}</h3>
+    <div className={`{{component-kebab}} ${className}`}>
+      <div className="header">
+        <h3 className="title">{title}</h3>
         <button
           type="button"
-          className={`{{prefix}}-{{component-kebab}}__btn ${isActive ? '{{prefix}}-{{component-kebab}}__btn--active' : ''}`}
+          className={`btn ${isActive ? 'active' : ''}`}
           onClick={handleToggle}
           aria-pressed={isActive}
         >
           {isActive ? 'Active' : 'Enable'}
         </button>
       </div>
-      <div className="{{prefix}}-{{component-kebab}}__content">
+      <div className="content">
         {/* Child elements */}
       </div>
     </div>

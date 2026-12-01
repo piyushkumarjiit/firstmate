@@ -3,7 +3,7 @@
    Scope all rules under the component root class: .{{component-kebab}}
    ========================================================================== */
 
-.{{prefix}}-{{component-kebab}} {
+.{{component-kebab}} {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -15,14 +15,14 @@
   color: var(--text-primary, #f9fafb);
 }
 
-.{{prefix}}-{{component-kebab}}__header {
+.{{component-kebab}} .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
-.{{prefix}}-{{component-kebab}}__title {
+.{{component-kebab}} .title {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
@@ -31,7 +31,7 @@
   letter-spacing: 0.05em;
 }
 
-.{{prefix}}-{{component-kebab}}__btn {
+.{{component-kebab}} .btn {
   appearance: none;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -44,18 +44,18 @@
   transition: all 0.15s ease;
 }
 
-.{{prefix}}-{{component-kebab}}__btn:hover {
+.{{component-kebab}} .btn:hover {
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.2);
 }
 
-.{{prefix}}-{{component-kebab}}__btn--active {
+.{{component-kebab}} .btn.active {
   background: var(--brand-accent, #3b82f6);
   border-color: var(--brand-accent, #3b82f6);
   color: #ffffff;
 }
 
-.{{prefix}}-{{component-kebab}}__content {
+.{{component-kebab}} .content {
   display: flex;
   flex-direction: column;
   gap: 8px;

@@ -95,7 +95,7 @@ To prevent child components from pushing parent boundaries or causing horizontal
 - Read global variables (`var(--bg-main)`, `var(--text-primary)`, `var(--border-subtle)`), but **never override `:root`** in a component CSS file.
 - If a component requires custom colors, declare them inside the component's root selector:
   ```css
-  .<prefix>-<component> {
+  .<component> {
     --component-accent-color: rgba(99, 102, 241, 0.2);
     --component-transition-speed: 2.5s;
   }
