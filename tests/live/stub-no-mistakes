@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Scriptable no-mistakes stand-in for tests/live/fm-herdr-deliver-tab.live.sh.
+# It never contacts a daemon. $NM_SCRIPT names a file holding the current mode:
+#   running        the run is executing (status running)
+#   gate           the run is parked at a review gate; respond moves it to passed
+#   passed         the run completed with a PR
+#   checks-passed  the run reports a PR with checks green
+#   quota          the primary review model hits its quota once; the fallback passes
+#   respond-fail   the run is at a gate and respond exits 1
+#   slow-respond   the run is at a gate and respond takes 5 seconds, then passes
+set -u
+state=${NM_SCRIPT:?}
+mode=$(cat "$state" 2>/dev/null || echo running)
+gate_toon() { printf 'run:\n  id: "01G"\n  status: running\ngate:\n  step: review\n  findings[1]{id}:\n    f1\n'; }
+passed_toon() {
+  printf 'run:\n  id: "01P"\n  status: completed\noutcome: passed\npr: https://example.test/o/r/pull/9\n'
+  printf 'branch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n'
+}
+case "${1:-} ${2:-}" in
+  "--version "*) echo "no-mistakes version v1.46.0 (live stub)" ;;
+  "axi run")
+    if [ "$mode" = quota ]; then
+      if [ "${FM_NM_REVIEW_MODEL:-}" = gemini-4-neon-high ]; then
+        echo "antigravity reported error: Individual quota reached. Resets in 2h0m0s." >&2
+        mkdir -p "${FM_AGY_STATE_DIR:?}"
+        printf '{"user":"acct1","window_start":1000,"reset_at":9999999999,"used_sec":10,"budget_sec":5400,"exhausted":true}\n' \
+          > "$FM_AGY_STATE_DIR/acct1.state.json"
+        : > "$state.failed"
+        exit 1
+      fi
+      rm -f "$state.failed" "$state.aborted" "$state.recovered"
+      echo passed > "$state"
+    fi
+    if [ "$mode" = checks-passed ]; then
+      printf 'outcome: checks-passed\npr: https://example.test/o/r/pull/9\n'
+    fi
+    ;;
+  "axi status")
+    case "$mode" in
+      running) printf 'run:\n  id: "01R"\n  status: running\n' ;;
+      gate|respond-fail|slow-respond) gate_toon ;;
+      passed) passed_toon ;;
+      checks-passed) printf 'run:\n  id: "01C"\n  status: running\noutcome: checks-passed\npr: https://example.test/o/r/pull/9\n' ;;
+      quota)
+        if [ -e "$state.failed" ]; then
+          printf 'run:\n  id: "01F"\n  status: failed\noutcome: failed\nbranch_sync:\n  state: pipeline_owned\n  next_action:\n    command: "no-mistakes axi sync --recover"\n'
+        elif [ -e "$state.aborted" ] && [ ! -e "$state.recovered" ]; then
+          printf 'branch_sync:\n  state: pipeline_owned\n  next_action:\n    command: "no-mistakes axi sync --recover"\n'
+        else
+          passed_toon
+        fi ;;
+    esac ;;
+  "axi respond")
+    case "$mode" in
+      respond-fail) exit 1 ;;
+      slow-respond) sleep 5 ;;
+    esac
+    echo passed > "$state" ;;
+  "axi abort") rm -f "$state.failed"; : > "$state.aborted" ;;
+  "axi sync") : > "$state.recovered" ;;
+esac
+exit 0

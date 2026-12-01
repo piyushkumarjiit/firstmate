@@ -1676,6 +1676,227 @@ EOF2
   pass "checks-passed with a PR is done, and reattaches back off"
 }
 
+# Herdr stub for the delivery-status tests: records every call with the socket
+# and pane variables it inherited, answers `tab create` with pane wS:p9, and
+# answers `pane get` from "$tdir/panes" (lines: <pane> <workspace>).
+make_delivery_herdr_stub() {  # <tdir>
+  local tdir=$1
+  mkdir -p "$tdir/bin"
+  : > "$tdir/panes"
+  cat > "$tdir/bin/herdr" <<EOF2
+#!/usr/bin/env bash
+printf '%s |sock=%s|pane=%s\n' "\$*" "\${HERDR_SOCKET_PATH:-unset}" "\${HERDR_PANE_ID:-unset}" >> "$tdir/herdr.log"
+case "\${1:-} \${2:-}" in
+  "tab create") echo '{"result":{"tab":{"tab_id":"wS:t9"},"root_pane":{"pane_id":"wS:p9"}}}' ;;
+  "pane get")
+    ws=\$(awk -v p="\$3" '\$1 == p { print \$2 }' "$tdir/panes")
+    [ -n "\$ws" ] || exit 1
+    printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"%s"}}}\n' "\$3" "\$ws" ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/herdr"
+}
+
+herdr_deliver_env() {  # <tdir> <command...>
+  local tdir=$1
+  shift
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_MAIN_USER="$(id -un)" \
+    HERDR_SESSION=wrong HERDR_SOCKET_PATH=/nonexistent/herdr.sock HERDR_PANE_ID=wAmbient:p1 "$@"
+}
+
+test_delivery_tab_reports_state_on_the_recorded_session() {
+  local sha tdir log
+  sha=$(setup_fixture task_dstate)
+  tdir="$TMP_ROOT/task_dstate"
+  make_delivery_herdr_stub "$tdir"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tdir/bin/no-mistakes"
+  chmod +x "$tdir/bin/no-mistakes"
+  printf 'backend=herdr\nherdr_workspace_id=wS\nherdr_session=sS\n' >> "$tdir/state/task_dstate.meta"
+
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dstate run >/dev/null 2>&1 || true
+  log=$(cat "$tdir/herdr.log")
+  assert_contains "$log" "tab create --workspace wS --label deliver: task_dstate" "a foreground run must open the delivery tab too"
+  assert_contains "$log" "pane report-agent wS:p9 --source firstmate:deliver --agent fm-deliver --state working --message running no-mistakes --session sS" \
+    "run must report the delivery tab working on the recorded session"
+  assert_contains "$log" "pane report-metadata wS:p9 --source firstmate:deliver --display-agent deliver: task_dstate" \
+    "run must name the delivery tab for the Agents panel"
+  assert_contains "$log" "--state-label done=PR ready" "an unviewed finished delivery must carry the PR-ready label"
+  if grep -v -- '--session sS |' "$tdir/herdr.log" | grep -q .; then
+    fail "every Herdr call must name the recorded session: $(grep -v -- '--session sS |' "$tdir/herdr.log")"
+  fi
+  if grep -v '|sock=unset|pane=unset$' "$tdir/herdr.log" | grep -q .; then
+    fail "no Herdr call may inherit an ambient socket or pane: $(grep -v '|sock=unset|pane=unset$' "$tdir/herdr.log")"
+  fi
+  [ "$(grep -c 'pane report-agent' "$tdir/herdr.log")" -ge 1 ] || fail "run must report state"
+  pass "the delivery tab reports working on its recorded session with no ambient socket or pane"
+}
+
+test_open_progress_tab_refuses_a_pane_in_another_workspace() {
+  local sha tdir log
+  sha=$(setup_fixture task_dws)
+  tdir="$TMP_ROOT/task_dws"
+  make_delivery_herdr_stub "$tdir"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tdir/bin/no-mistakes"
+  chmod +x "$tdir/bin/no-mistakes"
+  printf 'backend=herdr\nherdr_workspace_id=wS\nherdr_session=sS\n' >> "$tdir/state/task_dws.meta"
+  echo "wOther:p4" > "$tdir/data/task_dws/deliver-tab"
+  echo "wOther:p4 wOther" > "$tdir/panes"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dws run >/dev/null 2>&1 || true
+  log=$(cat "$tdir/herdr.log")
+  assert_contains "$log" "tab create --workspace wS --label deliver: task_dws" "a recorded tab in another workspace must be replaced in the task workspace"
+  [ "$(cat "$tdir/data/task_dws/deliver-tab")" = "wS:p9" ] || fail "the delivery tab record must be rewritten, got $(cat "$tdir/data/task_dws/deliver-tab")"
+  assert_not_contains "$log" "report-agent wOther:p4" "the foreign pane must never be reported"
+
+  : > "$tdir/herdr.log"
+  echo "wS:p9 wS" > "$tdir/panes"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 FM_DELIVER_RETRY=1 "$DELIVER" task_dws run >/dev/null 2>&1 || true
+  log=$(cat "$tdir/herdr.log")
+  assert_not_contains "$log" "tab create" "a live tab in the task workspace must be reused"
+  assert_contains "$log" "pane report-agent wS:p9 --source firstmate:deliver --agent fm-deliver --state working" \
+    "a reused tab must be reported working again"
+  pass "the delivery tab is reused only inside the task workspace and reports working either way"
+}
+
+test_delivery_state_follows_gate_respond_and_finish() {
+  local sha tdir log
+  sha=$(setup_fixture task_dlife)
+  tdir="$TMP_ROOT/task_dlife"
+  make_delivery_herdr_stub "$tdir"
+  printf 'backend=herdr\nherdr_workspace_id=wS\nherdr_session=sS\n' >> "$tdir/state/task_dlife.meta"
+  echo "wS:p9" > "$tdir/data/task_dlife/deliver-tab"
+  echo "wS:p9 wS" > "$tdir/panes"
+  # $tdir/nm.mode picks the stub's answer: gate, passed, or respond-fail.
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+mode=\$(cat "$tdir/nm.mode")
+case "\${1:-} \${2:-}" in
+  "axi respond")
+    echo "respond-call" >> "$tdir/herdr.log"
+    [ "\$mode" != respond-fail ] || exit 1
+    echo passed > "$tdir/nm.mode" ;;
+  "axi status")
+    case "\$mode" in
+      gate|respond-fail) printf 'run:\n  id: "01G"\n  status: running\ngate:\n  step: review\n  findings[1]{id}:\n    f1\n' ;;
+      passed) printf 'run:\n  id: "01P"\n  status: completed\noutcome: passed\npr: https://example.test/o/r/pull/9\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n' ;;
+    esac ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  echo gate > "$tdir/nm.mode"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dlife run >/dev/null 2>&1 || true
+  assert_contains "$(cat "$tdir/herdr.log")" "report-agent wS:p9 --source firstmate:deliver --agent fm-deliver --state blocked --message waiting on firstmate approval" \
+    "a gate must show the delivery tab blocked"
+
+  : > "$tdir/herdr.log"
+  echo respond-fail > "$tdir/nm.mode"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dlife respond --action approve >/dev/null 2>&1 || true
+  log=$(cat "$tdir/herdr.log")
+  assert_contains "$log" "--state working --message responding" "respond must show working while the answer is applied"
+  assert_contains "$log" "--state blocked --message respond failed (exit 1)" "a failed respond must return the tab to blocked"
+  [ "$(grep -n 'responding' "$tdir/herdr.log" | head -n 1 | cut -d: -f1)" -lt "$(grep -n '^respond-call' "$tdir/herdr.log" | cut -d: -f1)" ] \
+    || fail "working must be reported before the blocking respond call: $log"
+
+  : > "$tdir/herdr.log"
+  echo gate > "$tdir/nm.mode"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dlife respond --action approve >/dev/null 2>&1 || true
+  log=$(cat "$tdir/herdr.log")
+  assert_contains "$log" "--state working --message responding" "respond must show working"
+  assert_contains "$log" "report-agent wS:p9 --source firstmate:deliver --agent fm-deliver --state idle --message PR ready" \
+    "a passed run with a PR must show the delivery tab idle with PR ready"
+  pass "the delivery tab follows gate, respond, failed respond, and PR-ready transitions"
+}
+
+test_gate_mirror_on_review_tab_resets_after_approval() {
+  local sha tdir log
+  sha=$(setup_fixture task_dmirror)
+  tdir="$TMP_ROOT/task_dmirror"
+  make_delivery_herdr_stub "$tdir"
+  printf 'backend=herdr\nherdr_workspace_id=wS\nherdr_session=sS\n' >> "$tdir/state/task_dmirror.meta"
+  echo "wS:p9" > "$tdir/data/task_dmirror/deliver-tab"
+  printf 'wS:p5\treview:gemini-4-neon-high\n' > "$tdir/data/task_dmirror/nm-active-tab"
+  printf 'wS:p9 wS\nwS:p5 wS\n' > "$tdir/panes"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+mode=\$(cat "$tdir/nm.mode")
+case "\${1:-} \${2:-}" in
+  "axi respond") echo passed > "$tdir/nm.mode" ;;
+  "axi status")
+    if [ "\$mode" = gate ]; then
+      printf 'run:\n  id: "01G"\n  status: running\ngate:\n  step: review\n  findings[1]{id}:\n    f1\n'
+    else
+      printf 'run:\n  id: "01P"\n  status: completed\noutcome: passed\npr: https://example.test/o/r/pull/9\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n'
+    fi ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  echo gate > "$tdir/nm.mode"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dmirror run >/dev/null 2>&1 || true
+  log=$(cat "$tdir/herdr.log")
+  assert_contains "$log" "report-agent wS:p5 --source firstmate:nm-agy --agent review:gemini-4-neon-high --state blocked --message waiting on firstmate approval" \
+    "a gate must be mirrored onto the distinct review tab"
+  [ -e "$tdir/data/task_dmirror/nm-mirror-blocked" ] || fail "a mirrored block must be recorded for its later reset"
+  assert_not_contains "$log" "report-agent wS:p5 --source firstmate:deliver" "the review tab must keep its own source"
+
+  : > "$tdir/herdr.log"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dmirror respond --action approve >/dev/null 2>&1 || true
+  log=$(cat "$tdir/herdr.log")
+  assert_contains "$log" "report-agent wS:p5 --source firstmate:nm-agy --agent review:gemini-4-neon-high --state idle" \
+    "approving the gate must reset the mirrored review tab to idle"
+  [ ! -e "$tdir/data/task_dmirror/nm-mirror-blocked" ] || fail "the mirror record must be cleared once reset"
+  [ "$(grep -c 'report-agent wS:p5' "$tdir/herdr.log")" -eq 1 ] || fail "the review tab must be reset exactly once: $log"
+  pass "a gate mirrored onto the review tab is reset to idle after approval"
+}
+
+test_run_closes_builder_only_after_delivery_tab_and_release() {
+  local sha tdir
+  sha=$(setup_fixture task_dorder)
+  tdir="$TMP_ROOT/task_dorder"
+  make_delivery_herdr_stub "$tdir"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tdir/bin/no-mistakes"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tdir/control"
+  # shellcheck disable=SC2016  # the stub expands its own variables
+  printf '#!/usr/bin/env bash\necho "args=$*|tab=$(cat %q 2>/dev/null)|released=$(cat %q 2>/dev/null)" >> %q\necho "builder pane kept: stub"\n' \
+    "$tdir/data/task_dorder/deliver-tab" "$tdir/data/task_dorder/pool-slot-released" "$tdir/closer.log" > "$tdir/closer"
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/control" "$tdir/closer"
+  printf 'backend=herdr\nherdr_workspace_id=wS\nherdr_session=sS\nbuilder=pool\nharness=agy\n' >> "$tdir/state/task_dorder.meta"
+  herdr_deliver_env "$tdir" FM_DELIVER_FOREGROUND=1 FM_DELIVER_CONTROL="$tdir/control" FM_DELIVER_BUILDER_CLOSE="$tdir/closer" \
+    "$DELIVER" task_dorder run >/dev/null 2>&1 || true
+  assert_contains "$(head -n 1 "$tdir/closer.log")" "args=task_dorder $sha|tab=wS:p9|released=$sha" \
+    "the builder close must run after the release and the delivery tab, with the committed sha"
+  assert_contains "$(cat "$tdir/data/task_dorder/drive.log")" "builder pane kept: stub" "the close outcome must be logged"
+  pass "run closes the builder pane only after the slot release and the delivery tab exist"
+}
+
+test_nm_agy_herdr_calls_name_the_recorded_session() {
+  local sha tdir
+  sha=$(setup_fixture task_nm_sess)
+  tdir="$TMP_ROOT/task_nm_sess"
+  make_delivery_herdr_stub "$tdir"
+  printf 'backend=herdr\nherdr_workspace_id=wS\nherdr_session=sS\n' >> "$tdir/state/task_nm_sess.meta"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tdir/bin/fake-pool"
+  chmod +x "$tdir/bin/fake-pool"
+
+  ( cd "$tdir/wt" && herdr_deliver_env "$tdir" FM_AGY_POOL_BIN="$tdir/bin/fake-pool" FM_NM_REVIEW_MODEL="gemini-4-neon-high" \
+    "$ROOT/bin/agy-pool/nm-agy" --model x -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
+  assert_contains "$(cat "$tdir/herdr.log")" "tab create --workspace wS --label review: task_nm_sess (gemini-4-neon-high) --cwd" \
+    "nm-agy must open its review tab in the recorded workspace"
+  assert_contains "$(cat "$tdir/herdr.log")" "pane report-agent wS:p9 --source firstmate:nm-agy --agent review:gemini-4-neon-high --state idle --session sS" \
+    "nm-agy must report its review tab on the recorded session"
+  if grep -v -- '--session sS |' "$tdir/herdr.log" | grep -q .; then
+    fail "every nm-agy Herdr call must name the recorded session: $(grep -v -- '--session sS |' "$tdir/herdr.log")"
+  fi
+  if grep -v '|sock=unset|pane=unset$' "$tdir/herdr.log" | grep -q .; then
+    fail "no nm-agy Herdr call may inherit an ambient socket or pane: $(grep -v '|sock=unset|pane=unset$' "$tdir/herdr.log")"
+  fi
+  pass "nm-agy addresses only the task's recorded Herdr session, never an ambient one"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_non_main_user \
@@ -1714,4 +1935,10 @@ fm_test_run \
   test_no_failover_after_pool_rotation_recovered \
   test_failover_keeps_role_line_across_rotation \
   test_respond_nonzero_after_run_advanced_drives_next_gate \
-  test_checks_passed_with_pr_is_done_and_reattach_is_paced
+  test_checks_passed_with_pr_is_done_and_reattach_is_paced \
+  test_delivery_tab_reports_state_on_the_recorded_session \
+  test_open_progress_tab_refuses_a_pane_in_another_workspace \
+  test_delivery_state_follows_gate_respond_and_finish \
+  test_gate_mirror_on_review_tab_resets_after_approval \
+  test_run_closes_builder_only_after_delivery_tab_and_release \
+  test_nm_agy_herdr_calls_name_the_recorded_session

@@ -198,16 +198,15 @@ POOL_BIN="${FM_AGY_POOL_BIN:-$FM_ROOT/bin/fm-agy-pool.sh}"
 # Optional Herdr visibility: when Herdr is installed and the branch maps to a
 # task with backend=herdr and herdr_workspace_id=, open or reuse a role/model/task
 # tab, stream the live run log read-only, and report agent lifecycle.
+# Every Herdr call names the task's recorded session through
+# bin/fm-herdr-task-lib.sh, never an ambient HERDR_SESSION or socket.
 # Best effort only: never fails or delays the review/fix call itself.
 role_name=$([[ $is_review -eq 1 ]] && echo review || echo fix)
+# shellcheck source=bin/fm-herdr-task-lib.sh
+. "$FM_ROOT/bin/fm-herdr-task-lib.sh"
 
-run_herdr_bounded() {
-  if command -v timeout >/dev/null 2>&1; then
-    timeout 3 "$@"
-  else
-    "$@"
-  fi
-}
+herdr_session="default"
+herdr_cli() { fm_herdr_task_cli "$herdr_session" "$@"; }
 
 herdr_pane=""
 herdr_agent_label="${role_name}:${model}"
@@ -226,10 +225,8 @@ setup_herdr_tab() {
   [[ "$backend" == "herdr" ]] || return 0
   ws=$(grep -E '^herdr_workspace_id=' "$meta_file" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
   [[ -n "$ws" ]] || return 0
-  session=$(grep -E '^herdr_session=' "$meta_file" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
-  if [[ -n "$session" && -z "${HERDR_SESSION:-}" ]]; then
-    export HERDR_SESSION="$session"
-  fi
+  session=$(fm_herdr_task_session "$meta_file")
+  herdr_session="$session"
 
   mkdir -p "$FM_DATA/$task" 2>/dev/null || return 0
   herdr_log_file="$FM_DATA/$task/nm-${role_name}.log"
@@ -242,9 +239,9 @@ setup_herdr_tab() {
   local pane="" tab_id=""
   if [[ -s "$tab_file" ]]; then
     IFS=$'\t' read -r pane tab_id < "$tab_file" || true
-    if [[ -n "$pane" ]] && run_herdr_bounded herdr pane get "$pane" >/dev/null 2>&1; then
+    if [[ -n "$pane" ]] && fm_herdr_task_pane_usable "$session" "$pane" "$ws"; then
       if [[ -n "$tab_id" ]]; then
-        run_herdr_bounded herdr tab rename "$tab_id" "$tab_label" >/dev/null 2>&1 || true
+        herdr_cli tab rename "$tab_id" "$tab_label" >/dev/null 2>&1 || true
       fi
       herdr_pane="$pane"
     else
@@ -254,7 +251,7 @@ setup_herdr_tab() {
 
   if [[ -z "$pane" ]]; then
     local out
-    out=$(run_herdr_bounded herdr tab create --workspace "$ws" --label "$tab_label" --cwd "$FM_DATA/$task" --no-focus 2>/dev/null || true)
+    out=$(herdr_cli tab create --workspace "$ws" --label "$tab_label" --cwd "$FM_DATA/$task" --no-focus 2>/dev/null || true)
     pane=$(jq -r '.result.root_pane.pane_id // empty' <<<"$out" 2>/dev/null || true)
     tab_id=$(jq -r '.result.tab.tab_id // .result.tab_id // empty' <<<"$out" 2>/dev/null || true)
     [[ -n "$pane" ]] || return 0
@@ -263,12 +260,14 @@ setup_herdr_tab() {
     # shellcheck disable=SC2016  # $! and $tp expand in the tab shell, not here
     printf -v cmd 'clear; echo %q; tail -n 60 -F %q & tp=$!; while [ -e %q ]; do sleep 5; done; kill $tp 2>/dev/null; exit' \
       "${role_name} (${model}) for ${task} (read-only view; closes at cleanup)" "$herdr_log_file" "$meta_file"
-    run_herdr_bounded herdr pane run "$pane" "$cmd" >/dev/null 2>&1 || true
+    herdr_cli pane run "$pane" "$cmd" >/dev/null 2>&1 || true
     herdr_pane="$pane"
   fi
 
   printf '%s\t%s\n' "$herdr_pane" "$herdr_agent_label" > "$FM_DATA/$task/nm-active-tab" 2>/dev/null || true
-  run_herdr_bounded herdr pane report-agent "$herdr_pane" \
+  # This pane reports for itself again, so fm-deliver owes it no mirror reset.
+  rm -f "$FM_DATA/$task/nm-mirror-blocked" 2>/dev/null || true
+  herdr_cli pane report-agent "$herdr_pane" \
     --source "firstmate:nm-agy" --agent "$herdr_agent_label" --state working >/dev/null 2>&1 || true
 }
 
@@ -285,7 +284,7 @@ if [[ -n "$herdr_pane" ]]; then
   rc=$?
   set -e
   if [[ "$rc" -eq 0 ]]; then
-    run_herdr_bounded herdr pane report-agent "$herdr_pane" \
+    herdr_cli pane report-agent "$herdr_pane" \
       --source "firstmate:nm-agy" --agent "$herdr_agent_label" --state idle >/dev/null 2>&1 || true
   else
     msg="failed (exit $rc)"
@@ -296,7 +295,7 @@ if [[ -n "$herdr_pane" ]]; then
     if [[ "$rc" -eq 75 ]] || grep -Eiq '^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|quota exceeded|rate[ -]?limit exceeded)' <<<"$tail_slice"; then
       msg="quota exhausted ($model)"
     fi
-    run_herdr_bounded herdr pane report-agent "$herdr_pane" \
+    herdr_cli pane report-agent "$herdr_pane" \
       --source "firstmate:nm-agy" --agent "$herdr_agent_label" --state blocked --message "$msg" >/dev/null 2>&1 || true
   fi
   exit "$rc"

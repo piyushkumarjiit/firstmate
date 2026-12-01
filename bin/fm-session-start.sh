@@ -596,6 +596,27 @@ fm_session_start_endpoint_read() {  # <backend> <target> [expected-label]
   ' _ "$SCRIPT_DIR/fm-backend.sh" "$backend" "$target" "$label"
 }
 
+# A finished herdr pool builder whose exited pane fm-deliver closed
+# (bin/fm-pool-builder-close.sh) is not a dead worker while its recorded
+# delivery tab is still live in the task workspace. Only consulted after the
+# endpoint read itself reported the pane gone, never for a timed-out read; the
+# delivery-tab probe runs under the same per-task bound.
+fm_session_start_builder_closed() {  # <meta> <task-id>
+  local meta=$1 id=$2 session ws pane
+  [ "$(fm_meta_get "$meta" backend)" = herdr ] || return 1
+  [ "$(fm_meta_get "$meta" builder)" = pool ] || return 1
+  [ -s "$DATA/$id/pool-slot-released" ] || return 1
+  pane=$(cat "$DATA/$id/deliver-tab" 2>/dev/null) || return 1
+  ws=$(fm_meta_get "$meta" herdr_workspace_id)
+  session=$(fm_meta_get "$meta" herdr_session)
+  [ -n "$pane" ] && [ -n "$ws" ] || return 1
+  # shellcheck disable=SC2016  # Positional parameters expand inside the child bash, not here.
+  fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
+    . "$1"
+    fm_herdr_task_pane_in_workspace "$2" "$3" "$4"
+  ' _ "$SCRIPT_DIR/fm-herdr-task-lib.sh" "${session:-default}" "$pane" "$ws"
+}
+
 hash_file_sha256() {
   local file=$1 digest
   [ -f "$file" ] || return 1
@@ -948,6 +969,9 @@ for meta in "$STATE"/*.meta; do
     elif [ "$endpoint_rc" -eq 124 ] || [ "$endpoint_rc" -ge 128 ]; then
       printf 'endpoint: error (backend=%s window=%s - the endpoint read died or hit its %ss bound; the digest continued past it)\n' \
         "$backend" "$window" "$ENDPOINT_TIMEOUT"
+    elif fm_session_start_builder_closed "$meta" "$id"; then
+      printf 'endpoint: builder-closed (backend=%s window=%s - the finished pool builder pane was closed; its delivery tab is live, so this is not a dead worker)\n' \
+        "$backend" "$window"
     else
       printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
     fi
