@@ -15,7 +15,6 @@ Start with the directory layout, then use the setting reference for the behavior
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
-| Exiting Claude and Pi ship builders after committing so the runner validates | [Builder exit](#builder-exit-configbuilder-exit) |
 | Per-run overrides and tuning | [Environment variables](#environment-variables) |
 
 ## FM_HOME
@@ -843,15 +842,6 @@ The optional local, gitignored `config/park-on-review` presence flag opts this h
 Either flag also lets `bin/fm-teardown.sh` accept a merged GitLab merge request, including a squash or merge-train merge, as landed work when the merge request's head contains the lane's work; with neither flag, teardown does not read GitLab merge requests.
 Both flags are home-local and not inherited by secondmate homes.
 The full behavior contract and command details are owned by [`bin/fm-park.sh`](../bin/fm-park.sh); the watcher calls its `tick` command on each check sweep.
-
-## Builder exit (config/builder-exit)
-
-The optional local, gitignored `config/builder-exit` presence flag opts Claude (`claude`) and Pi (`pi`, `pi-signed`) `no-mistakes` ship tasks into the same builder-exits-then-runner-validates flow used by the `agy` account pool.
-With the flag present, `bin/fm-spawn.sh` requires a `--pool-build` brief (`bin/fm-brief.sh --pool-build`) for `claude`, `pi`, and `pi-signed` `no-mistakes` ship spawns and arms both `bin/fm-deliver.sh autostart` and `bin/fm-pool-exit.sh` (skipping scouts, secondmates, `direct-PR`, `local-only`, and raw launches).
-Once the worker commits on its task branch and appends `done: committed <sha>`, `bin/fm-pool-exit.sh` and `bin/fm-deliver.sh` stop the builder agent through `bin/fm-control.sh` while keeping the worktree, and `bin/fm-deliver.sh` drives `no-mistakes` validation and gate responses as the main account.
-A fresh worker is relaunched through `bin/fm-control.sh <id> relaunch` only when a validation finding needs code changes.
-Without the flag, `claude`, `pi`, and `pi-signed` `no-mistakes` ships keep their existing in-session validation flow.
-The flag is home-local and is not inherited by secondmate homes.
 
 ## PR registration scan (config/pr-register-scan)
 

@@ -18,13 +18,12 @@
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --pool-build selects the pool-builder brief variant for tasks built through
-#   the Gemini agy account pool or, when config/builder-exit is present, a
-#   Claude or Pi no-mistakes ship. It changes the definition of done so the worker
+#   the Gemini agy account pool. It changes the definition of done so the worker
 #   builds, commits on the task branch, leaves the worktree clean, and reports
 #   `done [at=<epoch>]: committed <sha>`, without running no-mistakes, pushing, or
 #   opening a PR. The task mode stays no-mistakes. It pairs strictly with an
-#   agy-pool or builder-exit ship spawn: bin/fm-spawn.sh refuses any mismatch
-#   between the brief variant and those spawns.
+#   agy-pool spawn: bin/fm-spawn.sh refuses any mismatch between the brief variant
+#   and an agy-pool spawn.
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
 #   It offers the Lavish review loop only when `fm-bootstrap.sh lavish-compatible`
