@@ -241,19 +241,20 @@ For a locally installed file at either new managed path, preflight the update an
 
 ## Token-rate and repetition logging (config/token-rate.json)
 
-`bin/fm-watch.sh` samples live tasks on its token-rate cadence (default 300 seconds, `FM_TOKEN_RATE_INTERVAL`) through `bin/fm-token-rate-lib.sh` and `bin/fm-token-rate-sample.py`.
-It records each sample as one JSON object on one line of `state/token-rate.jsonl`, a durable per-home log that rotates to `state/token-rate.jsonl.1` once it reaches 32 MiB.
+`bin/fm-watch.sh` samples each task with a `state/<id>.meta` record on its token-rate cadence (default 300 seconds, `FM_TOKEN_RATE_INTERVAL`) through `bin/fm-token-rate-lib.sh` and `bin/fm-token-rate-sample.py`.
+It records each task's sample as one JSON object on one line of `state/token-rate.jsonl`, a durable per-home log that rotates to `state/token-rate.jsonl.1` once it reaches 32 MiB.
 This step is log-only: it never emits wakes, escalations, interrupts, or process kills.
 
-For each live task (excluding persistent secondmates, whose own homes sample their tasks), the sampler reads bounded incremental chunks from the harness's own usage records when available:
+For each of those tasks (excluding persistent secondmates, whose own homes sample their tasks), the sampler reads bounded incremental chunks from the harness's own usage records when available:
 - Claude transcripts under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects` (`FM_CLAUDE_TRANSCRIPT_ROOT` in tests).
 - Pi sessions under `$HOME/.pi/agent/sessions` (`FM_PI_SESSION_ROOT` in tests).
-- A LiteLLM gateway spend log file or endpoint when configured and reachable (`litellm_spend_log` / `FM_LITELLM_SPEND_LOG`, or `litellm_spend_url` / `FM_LITELLM_SPEND_URL`).
+- A LiteLLM gateway spend log file or endpoint as the fallback when no transcript source was measured, if configured and reachable (`litellm_spend_log` / `FM_LITELLM_SPEND_LOG`, or `litellm_spend_url` / `FM_LITELLM_SPEND_URL`).
 
 When a harness has no readable usage source (such as `agy`), the sample records `usage.status` as `"unmeasured"` and leaves token and rate fields as `null`, never `0`.
 A first sample or a source-file change establishes a baseline: rate deltas and `progress.made_progress` are `null` instead of a no-increase verdict, and cumulative token counters carry across the change.
 Usage records input, output, cache-read, and cache-creation tokens, plus `total_tokens` (input plus output) and `total_tokens_including_cache`; the rate object has matching per-window fields for each counter and for `total_including_cache_per_window`.
 Each sample also records progress evidence (`progress.new_commits`, `progress.status_delta_lines`, `progress.test_result`, `progress.test_changed`, `progress.made_progress`) and repeated identical Bash commands or tool errors within the repetition window (`repetition.repeated_commands`, `repetition.repeated_errors`).
+Regression coverage is in [`tests/fm-token-rate-log.test.sh`](../tests/fm-token-rate-log.test.sh).
 
 Optional `config/token-rate.json` configures sampling, repetition detection, and optional LiteLLM spend sources:
 
