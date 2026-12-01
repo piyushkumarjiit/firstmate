@@ -1,7 +1,6 @@
 /* ==========================================================================
    Scoped Component Styling: {{ComponentName}}
-   BEM Prefix: .{{prefix}}-{{component-kebab}}
-   Note: Replace {{prefix}} with the project component prefix.
+   Scope all rules under the component root class: .{{component-kebab}}
    ========================================================================== */
 
 .{{prefix}}-{{component-kebab}} {

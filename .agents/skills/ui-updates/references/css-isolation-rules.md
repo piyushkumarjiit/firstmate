@@ -36,13 +36,13 @@ div > button { ... }
 
 ---
 
-## 2. Mandatory Scoped BEM Conventions
+## 2. Scoped Component Styles
 
-All styles must belong to a scoped block prefixed with the project component prefix:
+Scope component styles to a dedicated component root class (using CSS Modules, `@scope`, or a component-specific root class) rather than relying on global selectors, without requiring a strict BEM naming convention:
 
 ```css
-/* Component Block */
-.<prefix>-<component> {
+/* Component Root */
+.<component> {
   box-sizing: border-box;
   /* Local design tokens */
   --comp-bg: #111827;
@@ -50,14 +50,13 @@ All styles must belong to a scoped block prefixed with the project component pre
   --comp-text: #f9fafb;
 }
 
-/* Component Elements */
-.<prefix>-<component>__header {
+.<component> .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.<prefix>-<component>__btn {
+.<component> .btn {
   appearance: none;
   border: 1px solid var(--comp-border);
   background: var(--comp-bg);
@@ -67,14 +66,13 @@ All styles must belong to a scoped block prefixed with the project component pre
   transition: all 0.15s ease;
 }
 
-/* Component Modifiers */
-.<prefix>-<component>__btn--active {
+.<component> .btn.active {
   background: var(--brand-accent, #3b82f6);
   border-color: var(--brand-accent, #3b82f6);
   color: #ffffff;
 }
 
-.<prefix>-<component>__btn--disabled {
+.<component> .btn.disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
