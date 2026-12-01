@@ -1896,7 +1896,8 @@ test_ship_and_scout_include_long_command_rule() {
   assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "wait-no-turns ship brief must forbid foreground sleep/until poll loops"
   assert_grep "# Waiting" "$brief" "wait-no-turns ship brief must keep # Waiting"
   assert_grep "This section covers waits short enough to hold in the foreground, under about 10 minutes" "$brief" "wait-no-turns ship brief must bound # Waiting to short foreground waits"
-  assert_grep "A pipeline run or validation round expected to run longer than about 10 minutes is not held here" "$brief" "wait-no-turns ship brief must defer long waits to the background rule"
+  assert_grep "Your own pipeline run or validation round follows the pipeline instructions, not the long-command background rule" "$brief" "wait-no-turns ship brief must keep pipeline waits on the pipeline instructions"
+  assert_no_grep "A pipeline run or validation round expected to run longer than about 10 minutes is not held here" "$brief" "wait-no-turns ship brief must not send a long pipeline run to the background rule"
   assert_no_grep "except your own pipeline run, a long foreground command" "$brief" "wait-no-turns ship brief still sanctions holding a long foreground command"
   assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "wait-no-turns ship brief must exempt validation pipeline waits"
 
@@ -1905,7 +1906,8 @@ test_ship_and_scout_include_long_command_rule() {
   assert_grep "more than about 10 minutes" "$brief" "wait-no-turns scout brief must still emit the >10m background long-command rule"
   assert_grep "# Waiting" "$brief" "wait-no-turns scout brief must keep # Waiting"
   assert_grep "This section covers waits short enough to hold in the foreground, under about 10 minutes" "$brief" "wait-no-turns scout brief must bound # Waiting to short foreground waits"
-  assert_grep "A pipeline run or validation round expected to run longer than about 10 minutes is not held here" "$brief" "wait-no-turns scout brief must defer long waits to the background rule"
+  assert_grep "Your own pipeline run or validation round follows the pipeline instructions, not the long-command background rule" "$brief" "wait-no-turns scout brief must keep pipeline waits on the pipeline instructions"
+  assert_no_grep "A pipeline run or validation round expected to run longer than about 10 minutes is not held here" "$brief" "wait-no-turns scout brief must not send a long pipeline run to the background rule"
   assert_no_grep "except your own pipeline run, a long foreground command" "$brief" "wait-no-turns scout brief still sanctions holding a long foreground command"
   assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "wait-no-turns scout brief must exempt validation pipeline waits"
 

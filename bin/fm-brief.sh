@@ -523,7 +523,7 @@ INBOX_SECTION=${INBOX_SECTION%$'\n'}
 IFS= read -r -d '' WAIT_SECTION <<'EOF' || true
 # Waiting
 Every turn you take resends your whole context, so a wait must cost no turns.
-This section covers waits short enough to hold in the foreground, under about 10 minutes; a command or wait expected to take longer runs in the background with a declared wait under the long-command rule, never in a foreground `sleep` or `until` poll loop.
+This section covers waits short enough to hold in the foreground, under about 10 minutes; your own non-pipeline command expected to take longer - a test suite, indexing, or a benchmark - runs in the background with a declared wait under the long-command rule, never in a foreground `sleep` or `until` poll loop.
 After you append `needs-decision:` or `blocked:`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
 For a wait expected to clear inside that bound, wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
 Never spend turns on `sleep` followed by a status check, and never background a command in order to poll it.
@@ -533,7 +533,7 @@ Give any `--wait` a duration a little under that bound.
 When the bound passes with nothing changed, run the same blocking command again, with no status check in between.
 The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
 A wait your shell can watch this way needs no `paused:` line, except your own pipeline run or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
-A pipeline run or validation round expected to run longer than about 10 minutes is not held here: run it in the background and declare the wait under the long-command rule.
+Your own pipeline run or validation round follows the pipeline instructions, not the long-command background rule, however long it is expected to take.
 EOF
 WAIT_SECTION=${WAIT_SECTION%$'\n'}
 WAIT_BLOCK=
