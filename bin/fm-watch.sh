@@ -287,6 +287,9 @@ WATCH_HOME_EXISTED=0
 . "$SCRIPT_DIR/fm-pending-reply-lib.sh"
 # shellcheck source=bin/fm-busy-lib.sh
 . "$SCRIPT_DIR/fm-busy-lib.sh"
+# Token-rate, progress, and repetition logging (log-only; no wakes or kills).
+# shellcheck source=bin/fm-token-rate-lib.sh
+. "$SCRIPT_DIR/fm-token-rate-lib.sh"
 # Steering-inbox loss detection: bin/fm-task-inbox-lib.sh owns the record,
 # doorbell, re-ring ladder, and unavailable-endpoint contracts; this watcher
 # supplies their live endpoint and busy checks plus wake emission
@@ -3986,6 +3989,7 @@ lane_capacity_publish_detached() {
 }
 
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
+[ -e "$STATE/.last-token-rate" ] || touch "$STATE/.last-token-rate"
 
 # A merged poll may have queued its terminal wake and then lost the process
 # between receipt publication and fixed-path removal.
@@ -4437,6 +4441,12 @@ EOF
     if [ -n "$contribution_check_output" ]; then
       wake "$contribution_check_output"
     fi
+  fi
+
+  # Token-rate, progress, and repetition logging (log-only; never wakes or kills).
+  if [ "$(age_of "$STATE/.last-token-rate")" -ge "$(fm_token_rate_interval "$CONFIG")" ]; then
+    fm_token_rate_tick "$STATE" "$CONFIG" "$SCRIPT_DIR"
+    touch "$STATE/.last-token-rate"
   fi
 
   # On the first changed signal, linger one grace period and re-scan before

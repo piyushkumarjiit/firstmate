@@ -239,6 +239,58 @@ Retain the backup and deliberately review the existing configuration before sett
 No automatic migration, removal, overwrite, reload or live-process change occurs.
 For a locally installed file at either new managed path, preflight the update and use Git's `--no-overwrite-ignore` fast-forward option; an older updater does not protect arbitrary ignored-path collisions.
 
+## Token-rate and repetition logging (config/token-rate.json)
+
+`bin/fm-watch.sh` samples live tasks on its token-rate cadence (default 300 seconds, `FM_TOKEN_RATE_INTERVAL`) through `bin/fm-token-rate-lib.sh` and `bin/fm-token-rate-sample.py`.
+It records each sample as one JSON object on one line of `state/token-rate.jsonl`, a durable per-home append-only log.
+This step is log-only: it never emits wakes, escalations, interrupts, or process kills.
+
+For each live task (excluding persistent secondmates, whose own homes sample their tasks), the sampler reads bounded incremental chunks from the harness's own usage records when available:
+- Claude transcripts under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects` (`FM_CLAUDE_TRANSCRIPT_ROOT` in tests).
+- Pi sessions under `$HOME/.pi/agent/sessions` (`FM_PI_SESSION_ROOT` in tests).
+- A LiteLLM gateway spend log file or endpoint when configured and reachable (`litellm_spend_log` / `FM_LITELLM_SPEND_LOG`, or `litellm_spend_url` / `FM_LITELLM_SPEND_URL`).
+
+When a harness has no readable usage source (such as `agy`), the sample records `usage.status` as `"unmeasured"` and leaves token and rate fields as `null`, never `0`.
+Each sample also records progress evidence (`progress.new_commits`, `progress.status_delta_lines`, `progress.test_result`, `progress.test_changed`, `progress.made_progress`) and repeated identical Bash commands or tool errors within the repetition window (`repetition.repeated_commands`, `repetition.repeated_errors`).
+
+Optional `config/token-rate.json` configures the sampling window and reserves escalation knobs (defaulted off) for a later step:
+
+```json
+{
+  "logging": true,
+  "sample_interval_seconds": 300,
+  "window_seconds": 600,
+  "escalation_enabled": false,
+  "thresholds": {
+    "input_tokens_per_window": null,
+    "output_tokens_per_window": null,
+    "no_progress_windows": 3,
+    "task_token_budget": null
+  },
+  "repetition": {
+    "window_seconds": 900,
+    "repeat_limit": 5
+  },
+  "litellm_spend_log": null,
+  "litellm_spend_url": null
+}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `logging` | `true` | Enables or disables `state/token-rate.jsonl` sampling. |
+| `sample_interval_seconds` | `300` | Seconds between watcher samples (`10..86400`). |
+| `window_seconds` | `600` | Window size in seconds for computed token rates (`60..86400`). |
+| `escalation_enabled` | `false` | Reserved for future `needs-decision` escalation; must remain off in log-only mode. |
+| `thresholds.input_tokens_per_window` | `null` | Reserved input-token-per-window escalation threshold (`null` means off). |
+| `thresholds.output_tokens_per_window` | `null` | Reserved output-token-per-window escalation threshold (`null` means off). |
+| `thresholds.no_progress_windows` | `3` | Reserved consecutive no-progress windows before escalation when escalation is enabled. |
+| `thresholds.task_token_budget` | `null` | Reserved per-task cumulative token ceiling (`null` means off). |
+| `repetition.window_seconds` | `900` | Sliding window in seconds for repeated Bash commands and tool errors (`60..86400`). |
+| `repetition.repeat_limit` | `5` | Minimum identical occurrences in the window to flag in `repetition` (`2..100`). |
+| `litellm_spend_log` | `null` | Optional path to a readable LiteLLM spend JSONL log. |
+| `litellm_spend_url` | `null` | Optional HTTP URL for a reachable LiteLLM spend endpoint. |
+
 ## Pi supervision branch
 
 On a Pi primary, an in-process supervision branch handles eligible task-local wake rows and selected heartbeat reviews.
@@ -2051,6 +2103,7 @@ This section is the single owner of the canonical schema and its per-field seman
 | Top-level `preferred_provider` | Optional provider-family preference, applied after eligibility checks under `quota-array-dispatch`. |
 | Top-level `shared_quota` | Optional; see "Shared-quota opt-out" below. |
 | Top-level `roles` | Optional object with optional `review` and `fix` non-empty arrays of `{harness, model, account?}` objects; see "Pipeline roles" below. |
+| Top-level or rule `token_budget` | Optional positive integer or `null` (defaulted off); reserved per-task token ceiling for future escalation under [Token-rate and repetition logging](#token-rate-and-repetition-logging-configtoken-ratejson). |
 
 **agy pool accounts**
 
