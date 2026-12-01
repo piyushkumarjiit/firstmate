@@ -4445,7 +4445,7 @@ EOF
 
   # Token-rate, progress, and repetition logging (log-only; never wakes or kills).
   if [ "$(age_of "$STATE/.last-token-rate")" -ge "$(fm_token_rate_interval "$CONFIG")" ]; then
-    fm_token_rate_tick "$STATE" "$CONFIG" "$SCRIPT_DIR"
+    fm_token_rate_tick_detached "$STATE" "$CONFIG" "$SCRIPT_DIR"
     touch "$STATE/.last-token-rate"
   fi
 

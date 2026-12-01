@@ -242,7 +242,7 @@ For a locally installed file at either new managed path, preflight the update an
 ## Token-rate and repetition logging (config/token-rate.json)
 
 `bin/fm-watch.sh` samples live tasks on its token-rate cadence (default 300 seconds, `FM_TOKEN_RATE_INTERVAL`) through `bin/fm-token-rate-lib.sh` and `bin/fm-token-rate-sample.py`.
-It records each sample as one JSON object on one line of `state/token-rate.jsonl`, a durable per-home append-only log.
+It records each sample as one JSON object on one line of `state/token-rate.jsonl`, a durable per-home log that rotates to `state/token-rate.jsonl.1` once it reaches 32 MiB.
 This step is log-only: it never emits wakes, escalations, interrupts, or process kills.
 
 For each live task (excluding persistent secondmates, whose own homes sample their tasks), the sampler reads bounded incremental chunks from the harness's own usage records when available:

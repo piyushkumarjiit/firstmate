@@ -36,7 +36,8 @@ CLAUDE_SLUG=$(printf '%s' "$WT_CLAUDE" | tr '/' '-')
 mkdir -p "$CLAUDE_ROOT/$CLAUDE_SLUG"
 CLAUDE_TRANSCRIPT="$CLAUDE_ROOT/$CLAUDE_SLUG/sess-1.jsonl"
 cat > "$CLAUDE_TRANSCRIPT" <<'EOF'
-{"type":"assistant","timestamp":"2026-11-30T10:00:00Z","message":{"usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":50,"cache_creation_input_tokens":10},"content":[]}}
+{"type":"assistant","timestamp":"2026-11-30T10:00:00Z","message":{"id":"msg-1","usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":50,"cache_creation_input_tokens":10},"content":[{"type":"thinking","thinking":"plan"}]}}
+{"type":"assistant","timestamp":"2026-11-30T10:00:01Z","message":{"id":"msg-1","usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":50,"cache_creation_input_tokens":10},"content":[{"type":"text","text":"working"}]}}
 EOF
 
 # 2. Pi task with repeated commands and tool errors
@@ -129,7 +130,8 @@ python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$
 
 # Advance Claude transcript, git commit, and status line, then sample 5 min later
 cat >> "$CLAUDE_TRANSCRIPT" <<'EOF'
-{"type":"assistant","timestamp":"2026-11-30T10:08:00Z","message":{"usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[]}}
+{"type":"assistant","timestamp":"2026-11-30T10:08:00Z","message":{"id":"msg-2","usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"text","text":"second"}]}}
+{"type":"assistant","timestamp":"2026-11-30T10:08:01Z","message":{"id":"msg-2","usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"tool-1","name":"bash","input":{"command":"pytest -q"}}]}}
 EOF
 printf 'changed\n' >> "$WT_CLAUDE/file.txt"
 git -C "$WT_CLAUDE" add file.txt
@@ -195,20 +197,28 @@ assert codex_rows[0]["usage"]["output_tokens"] == 450
 PY
 pass "Claude, Pi, LiteLLM, unmeasured agy, progress, and repetition logging verified"
 
-# 6. Verify old repetitions expire outside the 15-minute window
+# 6. Verify repeated content-block lines for the same message do not
+# double-count usage across samples, and old repetitions expire
+cat >> "$CLAUDE_TRANSCRIPT" <<'EOF'
+{"type":"assistant","timestamp":"2026-11-30T10:10:00Z","message":{"id":"msg-2","usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"text","text":"still working"}]}}
+EOF
 T2=$((T0 + 1200))
 FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
 FM_PI_SESSION_ROOT="$PI_ROOT" \
 python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$CONFIG" --now "$T2"
 
-python3 - "$STATE/token-rate.jsonl" <<'PY' || fail "repetition window expiry failed"
+python3 - "$STATE/token-rate.jsonl" <<'PY' || fail "repetition window and dedupe assertions failed"
 import json
 import sys
 
-rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if '"task-pi"' in line]
-assert rows[-1]["repetition"]["has_repetition"] is False
+rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+pi_rows = [r for r in rows if r["task"] == "task-pi"]
+assert pi_rows[-1]["repetition"]["has_repetition"] is False
+claude_rows = [r for r in rows if r["task"] == "task-claude"]
+assert claude_rows[-1]["usage"]["input_tokens"] == 4000
+assert claude_rows[-1]["usage"]["output_tokens"] == 800
 PY
-pass "Repetition window expiry verified"
+pass "Repetition window expiry and repeated-message dedupe verified"
 
 # 7. Verify fm_token_rate_tick never emits wakes and logging:false is respected
 # shellcheck source=bin/fm-token-rate-lib.sh

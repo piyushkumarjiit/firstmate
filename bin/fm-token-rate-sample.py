@@ -25,6 +25,7 @@ from typing import Any
 MAX_INITIAL_BYTES = 4 * 1024 * 1024
 MAX_READ_BYTES = 2 * 1024 * 1024
 MAX_REPETITION_HISTORY = 256
+MAX_LOG_BYTES = 32 * 1024 * 1024
 DEFAULT_WINDOW_SECONDS = 600
 DEFAULT_REPEAT_WINDOW_SECONDS = 900
 DEFAULT_REPEAT_LIMIT = 5
@@ -260,6 +261,39 @@ def read_bounded_lines(path: Path, state: dict[str, Any]) -> tuple[list[str], in
     return lines, new_offset, st.st_ino
 
 
+CLAUDE_USAGE_FIELDS = (
+    ("input_tokens", "input_tokens"),
+    ("output_tokens", "output_tokens"),
+    ("cache_read_tokens", "cache_read_input_tokens"),
+    ("cache_creation_tokens", "cache_creation_input_tokens"),
+)
+
+
+def add_claude_usage(state: dict[str, Any], message_id: str, usage: dict[str, Any]) -> None:
+    prev = state.get("last_claude_usage")
+    same_message = bool(message_id) and isinstance(prev, dict) and prev.get("id") == message_id
+    if same_message:
+        for state_key, usage_key in CLAUDE_USAGE_FIELDS:
+            new_value = int(usage.get(usage_key) or 0)
+            old_value = int(prev.get(state_key) or 0)
+            if new_value > old_value:
+                state[state_key] = int(state.get(state_key) or 0) + (new_value - old_value)
+                prev[state_key] = new_value
+        return
+    for state_key, usage_key in CLAUDE_USAGE_FIELDS:
+        state[state_key] = int(state.get(state_key) or 0) + int(usage.get(usage_key) or 0)
+    if message_id:
+        state["last_claude_usage"] = {
+            "id": message_id,
+            **{
+                state_key: int(usage.get(usage_key) or 0)
+                for state_key, usage_key in CLAUDE_USAGE_FIELDS
+            },
+        }
+    else:
+        state.pop("last_claude_usage", None)
+
+
 def fold_transcript_lines(
     lines: list[str],
     harness_family: str,
@@ -291,10 +325,7 @@ def fold_transcript_lines(
             if ev_type == "assistant":
                 usage = msg.get("usage")
                 if isinstance(usage, dict):
-                    state["input_tokens"] = int(state.get("input_tokens") or 0) + int(usage.get("input_tokens") or 0)
-                    state["output_tokens"] = int(state.get("output_tokens") or 0) + int(usage.get("output_tokens") or 0)
-                    state["cache_read_tokens"] = int(state.get("cache_read_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0)
-                    state["cache_creation_tokens"] = int(state.get("cache_creation_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+                    add_claude_usage(state, str(msg.get("id") or ""), usage)
                 content = msg.get("content")
                 if isinstance(content, list):
                     for item in content:
@@ -681,6 +712,7 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
                     tstate["output_tokens"] = 0
                     tstate["cache_read_tokens"] = 0
                     tstate["cache_creation_tokens"] = 0
+                    tstate.pop("last_claude_usage", None)
                 tstate["file_path"] = str(transcript)
                 tstate["file_ino"] = ino
                 tstate["file_offset"] = new_off
@@ -821,6 +853,11 @@ def main(argv: list[str]) -> int:
 
     if records:
         log_path = state_dir / "token-rate.jsonl"
+        try:
+            if log_path.stat().st_size >= MAX_LOG_BYTES:
+                os.replace(log_path, log_path.with_name(log_path.name + ".1"))
+        except OSError:
+            pass
         with log_path.open("a", encoding="utf-8") as fh:
             for line in records:
                 fh.write(line + "\n")
