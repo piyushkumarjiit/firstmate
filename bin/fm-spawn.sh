@@ -5118,10 +5118,12 @@ EOF
     # took the branch above, so there is no dispatch left to make.
     #
     # This deliberately uses the FLAT container shape rather than Herdr's
-    # presentation projection: projection is a presentation-only layout that is
-    # never endpoint or ownership authority, and flat is already the documented
-    # fallback for every recovery it cannot bind exactly
-    # (docs/herdr-backend.md "Presentation spaces").
+    # presentation projection, except for the projected exception below:
+    # projection is a presentation-only layout that is never endpoint or
+    # ownership authority, and flat is already the documented fallback for
+    # every recovery it cannot bind exactly
+    # (docs/herdr-backend.md "Presentation spaces", docs/agent-control.md
+    # "Reclaiming a task whose endpoint is gone").
     #
     # KNOWN LIMITATION (bead fm-herdr-rebind-leak-20260913): the tab minted
     # below is registered with no abort cleanup, so a later refusal leaves that

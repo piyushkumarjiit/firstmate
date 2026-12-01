@@ -348,7 +348,13 @@ pass "R: the relaunch re-created the endpoint inside the projected workspace and
 # T: teardown is quiet and leaves nothing behind.
 env FM_HOME="$SPAWN_HOME" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-teardown.sh" dtab --force > "$TMP/td.out" 2> "$TMP/td.err" \
   || { cat "$TMP/td.err" >&2; fail "T: teardown failed"; }
-grep -qi 'warning' "$TMP/td.err" && fail "T: teardown warned: $(cat "$TMP/td.err")"
+# The disposable spawn home never starts a watcher, so fm-guard legitimately
+# announces supervision being off on teardown's stderr (the WATCHER DOWN
+# banner). That supervision notice belongs to the fixture, not to teardown's
+# own cleanup, so drop its banner lines and keep failing on every other
+# warning.
+T_WARN=$(grep -viE '^(●|WARNING: watcher still down)' "$TMP/td.err" | grep -i 'warning' || true)
+[ -z "$T_WARN" ] || fail "T: teardown warned: $T_WARN"
 H workspace get "$SPAWN_WS" >/dev/null 2>&1 && fail "T: the projected workspace survived teardown"
 [ ! -e "$SPAWN_HOME/state/dtab.herdr-presentation" ] || fail "T: the presentation journal was not retired"
 pass "T: teardown is quiet, removes the workspace, and retires the journal"
