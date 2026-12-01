@@ -46,13 +46,6 @@ def load_config(config_dir: Path) -> dict[str, Any]:
         "logging": True,
         "sample_interval_seconds": 300,
         "window_seconds": DEFAULT_WINDOW_SECONDS,
-        "escalation_enabled": False,
-        "thresholds": {
-            "input_tokens_per_window": None,
-            "output_tokens_per_window": None,
-            "no_progress_windows": 3,
-            "task_token_budget": None,
-        },
         "repetition": {
             "window_seconds": DEFAULT_REPEAT_WINDOW_SECONDS,
             "repeat_limit": DEFAULT_REPEAT_LIMIT,
@@ -442,7 +435,7 @@ def sample_litellm(
     task: str,
     spawn_gen: str,
     state: dict[str, Any],
-) -> bool:
+) -> tuple[bool, bool]:
     log_path_str = os.environ.get("FM_LITELLM_SPEND_LOG", "").strip() or (cfg.get("litellm_spend_log") or "")
     url_str = os.environ.get("FM_LITELLM_SPEND_URL", "").strip() or (cfg.get("litellm_spend_url") or "")
 
@@ -450,17 +443,12 @@ def sample_litellm(
     if log_path_str:
         log_path = Path(log_path_str)
         if not log_path.is_file():
-            return False
+            return False, False
         try:
             lines, new_off, ino = read_bounded_lines(log_path, state)
         except OSError:
-            return False
-        if state.get("file_path") != str(log_path) or state.get("file_ino") != ino:
-            state["input_tokens"] = 0
-            state["output_tokens"] = 0
-            state["cache_read_tokens"] = 0
-            state["cache_creation_tokens"] = 0
-            state["cost_usd"] = 0.0
+            return False, False
+        changed = state.get("file_path") != str(log_path) or state.get("file_ino") != ino
         state["file_path"] = str(log_path)
         state["file_ino"] = ino
         state["file_offset"] = new_off
@@ -472,7 +460,7 @@ def sample_litellm(
             if isinstance(obj, dict) and litellm_match_task(obj, task, spawn_gen):
                 entries.append(obj)
         if not entries and not state.get("litellm_matched"):
-            return False
+            return False, changed
         if entries:
             state["litellm_matched"] = True
         for obj in entries:
@@ -488,7 +476,7 @@ def sample_litellm(
                     state["cost_usd"] = round(float(state.get("cost_usd") or 0.0) + float(val), 6)
                 except (TypeError, ValueError):
                     pass
-        return True
+        return True, changed
 
     if url_str:
         req = urllib.request.Request(url_str)
@@ -499,7 +487,7 @@ def sample_litellm(
             with urllib.request.urlopen(req, timeout=2) as resp:
                 body = resp.read(MAX_READ_BYTES).decode("utf-8", errors="replace")
         except (urllib.error.URLError, TimeoutError, OSError):
-            return False
+            return False, False
         matched_in = 0
         matched_out = 0
         matched_cost = 0.0
@@ -526,15 +514,15 @@ def sample_litellm(
                     except (TypeError, ValueError):
                         pass
         if not found_any:
-            return False
+            return False, False
         state["input_tokens"] = matched_in
         state["output_tokens"] = matched_out
         state["cache_read_tokens"] = 0
         state["cache_creation_tokens"] = 0
         state["cost_usd"] = round(matched_cost, 6)
-        return True
+        return True, False
 
-    return False
+    return False, False
 
 
 def collect_progress(
@@ -542,6 +530,7 @@ def collect_progress(
     task: str,
     meta: dict[str, str],
     prev_state: dict[str, Any],
+    baseline: bool,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     worktree = meta.get("worktree", "").strip()
     head_sha: str | None = None
@@ -605,16 +594,27 @@ def collect_progress(
             test_result = "failed"
     test_changed = test_result is not None and test_result != prev_state.get("last_test_result")
 
-    made_progress = bool(new_commits > 0 or status_delta > 0 or test_changed)
-    progress = {
-        "head_sha": head_sha,
-        "new_commits": new_commits,
-        "status_lines": status_lines,
-        "status_delta_lines": status_delta,
-        "test_result": test_result,
-        "test_changed": test_changed,
-        "made_progress": made_progress,
-    }
+    if baseline:
+        progress = {
+            "head_sha": head_sha,
+            "new_commits": None,
+            "status_lines": status_lines,
+            "status_delta_lines": None,
+            "test_result": test_result,
+            "test_changed": None,
+            "made_progress": None,
+        }
+    else:
+        made_progress = bool(new_commits > 0 or status_delta > 0 or test_changed)
+        progress = {
+            "head_sha": head_sha,
+            "new_commits": new_commits,
+            "status_lines": status_lines,
+            "status_delta_lines": status_delta,
+            "test_result": test_result,
+            "test_changed": test_changed,
+            "made_progress": made_progress,
+        }
     updates = {
         "last_head_sha": head_sha,
         "last_status_lines": status_lines,
@@ -698,9 +698,12 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
     prev_ts = tstate.get("last_ts")
     prev_in = tstate.get("last_input_tokens")
     prev_out = tstate.get("last_output_tokens")
+    prev_cr = tstate.get("last_cache_read_tokens")
+    prev_cc = tstate.get("last_cache_creation_tokens")
 
     source_kind = "none"
     measured = False
+    source_changed = False
 
     if harness == "claude":
         transcript = find_claude_transcript(meta)
@@ -708,10 +711,7 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
             try:
                 lines, new_off, ino = read_bounded_lines(transcript, tstate)
                 if tstate.get("file_path") != str(transcript) or tstate.get("file_ino") != ino:
-                    tstate["input_tokens"] = 0
-                    tstate["output_tokens"] = 0
-                    tstate["cache_read_tokens"] = 0
-                    tstate["cache_creation_tokens"] = 0
+                    source_changed = True
                     tstate.pop("last_claude_usage", None)
                 tstate["file_path"] = str(transcript)
                 tstate["file_ino"] = ino
@@ -727,11 +727,7 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
             try:
                 lines, new_off, ino = read_bounded_lines(session, tstate)
                 if tstate.get("file_path") != str(session) or tstate.get("file_ino") != ino:
-                    tstate["input_tokens"] = 0
-                    tstate["output_tokens"] = 0
-                    tstate["cache_read_tokens"] = 0
-                    tstate["cache_creation_tokens"] = 0
-                    tstate["cost_usd"] = 0.0
+                    source_changed = True
                 tstate["file_path"] = str(session)
                 tstate["file_ino"] = ino
                 tstate["file_offset"] = new_off
@@ -741,10 +737,14 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
             except OSError:
                 measured = False
 
-    if not measured and sample_litellm(cfg, task, spawn_gen, tstate):
-        source_kind = "litellm-spend-log"
-        measured = True
+    if not measured:
+        litellm_matched, litellm_changed = sample_litellm(cfg, task, spawn_gen, tstate)
+        if litellm_matched:
+            source_kind = "litellm-spend-log"
+            measured = True
+            source_changed = litellm_changed
 
+    baseline = prev_ts is None or source_changed
     window_seconds = int(cfg["window_seconds"])
     if measured:
         cur_in = int(tstate.get("input_tokens") or 0)
@@ -752,6 +752,7 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
         cur_cr = int(tstate.get("cache_read_tokens") or 0)
         cur_cc = int(tstate.get("cache_creation_tokens") or 0)
         cur_tot = cur_in + cur_out
+        cur_tot_incl = cur_in + cur_out + cur_cr + cur_cc
         cost_usd = tstate.get("cost_usd")
         usage_obj: dict[str, Any] = {
             "status": "measured",
@@ -761,34 +762,60 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
             "cache_read_tokens": cur_cr,
             "cache_creation_tokens": cur_cc,
             "total_tokens": cur_tot,
+            "total_tokens_including_cache": cur_tot_incl,
             "cost_usd": cost_usd,
         }
-        if isinstance(prev_ts, int) and now > prev_ts and isinstance(prev_in, int) and isinstance(prev_out, int):
+        if (
+            not baseline
+            and isinstance(prev_ts, int)
+            and now > prev_ts
+            and isinstance(prev_in, int)
+            and isinstance(prev_out, int)
+            and isinstance(prev_cr, int)
+            and isinstance(prev_cc, int)
+        ):
             dt = now - prev_ts
             d_in = max(0, cur_in - prev_in)
             d_out = max(0, cur_out - prev_out)
+            d_cr = max(0, cur_cr - prev_cr)
+            d_cc = max(0, cur_cc - prev_cc)
             d_tot = d_in + d_out
+            d_tot_incl = d_in + d_out + d_cr + d_cc
             rate_obj: dict[str, Any] = {
                 "window_seconds": window_seconds,
                 "input_per_window": round(d_in * window_seconds / dt, 2),
                 "output_per_window": round(d_out * window_seconds / dt, 2),
+                "cache_read_per_window": round(d_cr * window_seconds / dt, 2),
+                "cache_creation_per_window": round(d_cc * window_seconds / dt, 2),
                 "total_per_window": round(d_tot * window_seconds / dt, 2),
+                "total_including_cache_per_window": round(d_tot_incl * window_seconds / dt, 2),
                 "delta_seconds": dt,
                 "delta_input": d_in,
                 "delta_output": d_out,
+                "delta_cache_read": d_cr,
+                "delta_cache_creation": d_cc,
+                "delta_total_including_cache": d_tot_incl,
             }
         else:
             rate_obj = {
                 "window_seconds": window_seconds,
                 "input_per_window": None,
                 "output_per_window": None,
+                "cache_read_per_window": None,
+                "cache_creation_per_window": None,
                 "total_per_window": None,
+                "total_including_cache_per_window": None,
                 "delta_seconds": None,
                 "delta_input": None,
                 "delta_output": None,
+                "delta_cache_read": None,
+                "delta_cache_creation": None,
+                "delta_total_including_cache": None,
             }
         tstate["last_input_tokens"] = cur_in
         tstate["last_output_tokens"] = cur_out
+        tstate["last_cache_read_tokens"] = cur_cr
+        tstate["last_cache_creation_tokens"] = cur_cc
     else:
         usage_obj = {
             "status": "unmeasured",
@@ -798,19 +825,26 @@ def sample_task(state_dir: Path, cfg: dict[str, Any], meta_path: Path, now: int)
             "cache_read_tokens": None,
             "cache_creation_tokens": None,
             "total_tokens": None,
+            "total_tokens_including_cache": None,
             "cost_usd": None,
         }
         rate_obj = {
             "window_seconds": window_seconds,
             "input_per_window": None,
             "output_per_window": None,
+            "cache_read_per_window": None,
+            "cache_creation_per_window": None,
             "total_per_window": None,
+            "total_including_cache_per_window": None,
             "delta_seconds": None,
             "delta_input": None,
             "delta_output": None,
+            "delta_cache_read": None,
+            "delta_cache_creation": None,
+            "delta_total_including_cache": None,
         }
 
-    progress_obj, progress_updates = collect_progress(state_dir, task, meta, tstate)
+    progress_obj, progress_updates = collect_progress(state_dir, task, meta, tstate, baseline)
     tstate.update(progress_updates)
     tstate["last_ts"] = now
 

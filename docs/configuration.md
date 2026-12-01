@@ -251,22 +251,17 @@ For each live task (excluding persistent secondmates, whose own homes sample the
 - A LiteLLM gateway spend log file or endpoint when configured and reachable (`litellm_spend_log` / `FM_LITELLM_SPEND_LOG`, or `litellm_spend_url` / `FM_LITELLM_SPEND_URL`).
 
 When a harness has no readable usage source (such as `agy`), the sample records `usage.status` as `"unmeasured"` and leaves token and rate fields as `null`, never `0`.
+A first sample or a source-file change establishes a baseline: rate deltas and `progress.made_progress` are `null` instead of a no-increase verdict, and cumulative token counters carry across the change.
+Usage records input, output, cache-read, and cache-creation tokens, plus `total_tokens` (input plus output) and `total_tokens_including_cache`; the rate object has matching per-window fields for each counter and for `total_including_cache_per_window`.
 Each sample also records progress evidence (`progress.new_commits`, `progress.status_delta_lines`, `progress.test_result`, `progress.test_changed`, `progress.made_progress`) and repeated identical Bash commands or tool errors within the repetition window (`repetition.repeated_commands`, `repetition.repeated_errors`).
 
-Optional `config/token-rate.json` configures the sampling window and reserves escalation knobs (defaulted off) for a later step:
+Optional `config/token-rate.json` configures sampling, repetition detection, and optional LiteLLM spend sources:
 
 ```json
 {
   "logging": true,
   "sample_interval_seconds": 300,
   "window_seconds": 600,
-  "escalation_enabled": false,
-  "thresholds": {
-    "input_tokens_per_window": null,
-    "output_tokens_per_window": null,
-    "no_progress_windows": 3,
-    "task_token_budget": null
-  },
   "repetition": {
     "window_seconds": 900,
     "repeat_limit": 5
@@ -281,11 +276,6 @@ Optional `config/token-rate.json` configures the sampling window and reserves es
 | `logging` | `true` | Enables or disables `state/token-rate.jsonl` sampling. |
 | `sample_interval_seconds` | `300` | Seconds between watcher samples (`10..86400`). |
 | `window_seconds` | `600` | Window size in seconds for computed token rates (`60..86400`). |
-| `escalation_enabled` | `false` | Reserved for future `needs-decision` escalation; must remain off in log-only mode. |
-| `thresholds.input_tokens_per_window` | `null` | Reserved input-token-per-window escalation threshold (`null` means off). |
-| `thresholds.output_tokens_per_window` | `null` | Reserved output-token-per-window escalation threshold (`null` means off). |
-| `thresholds.no_progress_windows` | `3` | Reserved consecutive no-progress windows before escalation when escalation is enabled. |
-| `thresholds.task_token_budget` | `null` | Reserved per-task cumulative token ceiling (`null` means off). |
 | `repetition.window_seconds` | `900` | Sliding window in seconds for repeated Bash commands and tool errors (`60..86400`). |
 | `repetition.repeat_limit` | `5` | Minimum identical occurrences in the window to flag in `repetition` (`2..100`). |
 | `litellm_spend_log` | `null` | Optional path to a readable LiteLLM spend JSONL log. |
@@ -2103,7 +2093,6 @@ This section is the single owner of the canonical schema and its per-field seman
 | Top-level `preferred_provider` | Optional provider-family preference, applied after eligibility checks under `quota-array-dispatch`. |
 | Top-level `shared_quota` | Optional; see "Shared-quota opt-out" below. |
 | Top-level `roles` | Optional object with optional `review` and `fix` non-empty arrays of `{harness, model, account?}` objects; see "Pipeline roles" below. |
-| Top-level or rule `token_budget` | Optional positive integer or `null` (defaulted off); reserved per-task token ceiling for future escalation under [Token-rate and repetition logging](#token-rate-and-repetition-logging-configtoken-ratejson). |
 
 **agy pool accounts**
 

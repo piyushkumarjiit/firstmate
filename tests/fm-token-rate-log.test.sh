@@ -106,13 +106,6 @@ cat > "$CONFIG/token-rate.json" <<EOF
   "logging": true,
   "sample_interval_seconds": 300,
   "window_seconds": 600,
-  "escalation_enabled": false,
-  "thresholds": {
-    "input_tokens_per_window": null,
-    "output_tokens_per_window": null,
-    "no_progress_windows": 3,
-    "task_token_budget": null
-  },
   "repetition": {
     "window_seconds": 900,
     "repeat_limit": 5
@@ -130,8 +123,8 @@ python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$
 
 # Advance Claude transcript, git commit, and status line, then sample 5 min later
 cat >> "$CLAUDE_TRANSCRIPT" <<'EOF'
-{"type":"assistant","timestamp":"2026-11-30T10:08:00Z","message":{"id":"msg-2","usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"text","text":"second"}]}}
-{"type":"assistant","timestamp":"2026-11-30T10:08:01Z","message":{"id":"msg-2","usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"tool-1","name":"bash","input":{"command":"pytest -q"}}]}}
+{"type":"assistant","timestamp":"2026-11-30T10:08:00Z","message":{"id":"msg-2","usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":300,"cache_creation_input_tokens":40},"content":[{"type":"text","text":"second"}]}}
+{"type":"assistant","timestamp":"2026-11-30T10:08:01Z","message":{"id":"msg-2","usage":{"input_tokens":3000,"output_tokens":600,"cache_read_input_tokens":300,"cache_creation_input_tokens":40},"content":[{"type":"tool_use","id":"tool-1","name":"bash","input":{"command":"pytest -q"}}]}}
 EOF
 printf 'changed\n' >> "$WT_CLAUDE/file.txt"
 git -C "$WT_CLAUDE" add file.txt
@@ -157,12 +150,33 @@ c0, c1 = claude_rows
 assert c0["usage"]["status"] == "measured"
 assert c0["usage"]["source"] == "claude-transcript"
 assert c0["usage"]["input_tokens"] == 1000
+assert c0["usage"]["output_tokens"] == 200
+assert c0["usage"]["cache_read_tokens"] == 50
+assert c0["usage"]["cache_creation_tokens"] == 10
+assert c0["usage"]["total_tokens"] == 1200
+assert c0["usage"]["total_tokens_including_cache"] == 1260
 assert c0["rate"]["input_per_window"] is None
+assert c0["rate"]["total_including_cache_per_window"] is None
+assert c0["progress"]["new_commits"] is None
+assert c0["progress"]["status_delta_lines"] is None
+assert c0["progress"]["test_changed"] is None
+assert c0["progress"]["made_progress"] is None
 
 assert c1["usage"]["input_tokens"] == 4000
 assert c1["usage"]["output_tokens"] == 800
+assert c1["usage"]["cache_read_tokens"] == 350
+assert c1["usage"]["cache_creation_tokens"] == 50
+assert c1["usage"]["total_tokens"] == 4800
+assert c1["usage"]["total_tokens_including_cache"] == 5200
 assert c1["rate"]["input_per_window"] == 6000.0
 assert c1["rate"]["output_per_window"] == 1200.0
+assert c1["rate"]["cache_read_per_window"] == 600.0
+assert c1["rate"]["cache_creation_per_window"] == 80.0
+assert c1["rate"]["total_per_window"] == 7200.0
+assert c1["rate"]["total_including_cache_per_window"] == 7880.0
+assert c1["rate"]["delta_cache_read"] == 300
+assert c1["rate"]["delta_cache_creation"] == 40
+assert c1["rate"]["delta_total_including_cache"] == 3940
 assert c1["progress"]["new_commits"] == 1
 assert c1["progress"]["status_delta_lines"] == 1
 assert c1["progress"]["test_result"] == "passed"
@@ -176,6 +190,8 @@ assert p0["usage"]["status"] == "measured"
 assert p0["usage"]["source"] == "pi-session"
 assert p0["usage"]["input_tokens"] == 500
 assert p0["usage"]["output_tokens"] == 100
+assert p0["usage"]["total_tokens_including_cache"] == 600
+assert p0["progress"]["made_progress"] is None
 assert p0["repetition"]["has_repetition"] is True
 assert p0["repetition"]["repeated_commands"][0]["count"] == 5
 assert p0["repetition"]["repeated_errors"][0]["count"] == 5
@@ -187,13 +203,20 @@ for a in agy_rows:
     assert a["usage"]["input_tokens"] is None
     assert a["usage"]["output_tokens"] is None
     assert a["usage"]["total_tokens"] is None
+    assert a["usage"]["total_tokens_including_cache"] is None
     assert a["rate"]["input_per_window"] is None
+    assert a["rate"]["cache_read_per_window"] is None
+    assert a["rate"]["total_including_cache_per_window"] is None
+assert agy_rows[0]["progress"]["made_progress"] is None
 
 codex_rows = [r for r in rows if r["task"] == "task-codex"]
 assert codex_rows[0]["usage"]["status"] == "measured"
 assert codex_rows[0]["usage"]["source"] == "litellm-spend-log"
 assert codex_rows[0]["usage"]["input_tokens"] == 2500
 assert codex_rows[0]["usage"]["output_tokens"] == 450
+assert codex_rows[0]["usage"]["total_tokens"] == 2950
+assert codex_rows[0]["usage"]["total_tokens_including_cache"] == 2950
+assert codex_rows[0]["rate"]["total_including_cache_per_window"] is None
 PY
 pass "Claude, Pi, LiteLLM, unmeasured agy, progress, and repetition logging verified"
 
@@ -217,10 +240,72 @@ assert pi_rows[-1]["repetition"]["has_repetition"] is False
 claude_rows = [r for r in rows if r["task"] == "task-claude"]
 assert claude_rows[-1]["usage"]["input_tokens"] == 4000
 assert claude_rows[-1]["usage"]["output_tokens"] == 800
+assert claude_rows[-1]["usage"]["cache_read_tokens"] == 350
+assert claude_rows[-1]["usage"]["cache_creation_tokens"] == 50
+assert claude_rows[-1]["usage"]["total_tokens_including_cache"] == 5200
+assert claude_rows[-1]["rate"]["total_including_cache_per_window"] == 0.0
+assert claude_rows[-1]["progress"]["made_progress"] is False
 PY
 pass "Repetition window expiry and repeated-message dedupe verified"
 
-# 7. Verify fm_token_rate_tick never emits wakes and logging:false is respected
+# 7. Verify a transcript change records a baseline without resetting cumulative counters
+CLAUDE_TRANSCRIPT_2="$CLAUDE_ROOT/$CLAUDE_SLUG/sess-2.jsonl"
+rm -f "$CLAUDE_TRANSCRIPT"
+cat > "$CLAUDE_TRANSCRIPT_2" <<'EOF'
+{"type":"assistant","timestamp":"2026-11-30T10:20:00Z","message":{"id":"msg-3","usage":{"input_tokens":500,"output_tokens":100,"cache_read_input_tokens":20,"cache_creation_input_tokens":5},"content":[{"type":"text","text":"new session"}]}}
+EOF
+T3=$((T2 + 300))
+FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
+FM_PI_SESSION_ROOT="$PI_ROOT" \
+python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$CONFIG" --now "$T3"
+
+T4=$((T3 + 300))
+FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
+FM_PI_SESSION_ROOT="$PI_ROOT" \
+python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$CONFIG" --now "$T4"
+
+python3 - "$STATE/token-rate.jsonl" <<'PY' || fail "transcript-change baseline assertions failed"
+import json
+import sys
+
+rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+claude_rows = [r for r in rows if r["task"] == "task-claude"]
+changed, settled = claude_rows[-2], claude_rows[-1]
+assert changed["usage"]["input_tokens"] == 4500
+assert changed["usage"]["output_tokens"] == 900
+assert changed["usage"]["cache_read_tokens"] == 370
+assert changed["usage"]["cache_creation_tokens"] == 55
+assert changed["usage"]["total_tokens"] == 5400
+assert changed["usage"]["total_tokens_including_cache"] == 5825
+assert changed["rate"]["input_per_window"] is None
+assert changed["rate"]["total_including_cache_per_window"] is None
+assert changed["progress"]["new_commits"] is None
+assert changed["progress"]["status_delta_lines"] is None
+assert changed["progress"]["test_changed"] is None
+assert changed["progress"]["made_progress"] is None
+assert settled["usage"]["input_tokens"] == 4500
+assert settled["rate"]["input_per_window"] == 0.0
+assert settled["rate"]["total_including_cache_per_window"] == 0.0
+assert settled["progress"]["made_progress"] is False
+PY
+pass "Transcript-change baseline and cumulative counters verified"
+
+# 8. Verify the token-rate log rotates instead of growing without bound
+python3 - "$STATE/token-rate.jsonl" <<'PY'
+import sys
+
+with open(sys.argv[1], "wb") as fh:
+    fh.truncate(40 * 1024 * 1024)
+PY
+T5=$((T4 + 300))
+FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
+FM_PI_SESSION_ROOT="$PI_ROOT" \
+python3 "$ROOT/bin/fm-token-rate-sample.py" --state-dir "$STATE" --config-dir "$CONFIG" --now "$T5"
+[ -s "$STATE/token-rate.jsonl.1" ] || fail "oversized token-rate.jsonl was not rotated"
+[ -s "$STATE/token-rate.jsonl" ] || fail "token-rate.jsonl was not recreated after rotation"
+pass "Token-rate log rotation verified"
+
+# 9. Verify fm_token_rate_tick never emits wakes and logging:false is respected
 # shellcheck source=bin/fm-token-rate-lib.sh
 . "$ROOT/bin/fm-token-rate-lib.sh"
 FM_CLAUDE_TRANSCRIPT_ROOT="$CLAUDE_ROOT" \
@@ -234,41 +319,3 @@ fm_token_rate_tick "$STATE" "$CONFIG" "$ROOT/bin"
 lines_after=$(wc -l < "$STATE/token-rate.jsonl")
 [ "$lines_before" -eq "$lines_after" ] || fail "logging:false must not append records"
 pass "fm_token_rate_tick emits no wakes and honors logging:false"
-
-# 8. Verify bootstrap validation of optional token_budget in crew-dispatch.json
-BOOT_HOME="$TMP/boot-home"
-mkdir -p "$BOOT_HOME/config" "$BOOT_HOME/state" "$BOOT_HOME/data"
-cat > "$BOOT_HOME/config/crew-dispatch.json" <<'EOF'
-{
-  "token_budget": 10000000,
-  "rules": [
-    {
-      "when": "indexing task",
-      "token_budget": 5000000,
-      "use": { "harness": "pi", "model": "deepseek-v4.1-flash" }
-    }
-  ]
-}
-EOF
-boot_out=$(FM_HOME="$BOOT_HOME" FM_BOOTSTRAP_DETECT_ONLY=1 bash "$ROOT/bin/fm-bootstrap.sh" 2>&1 || true)
-case "$boot_out" in
-  *"CREW_DISPATCH: invalid"*) fail "valid token_budget rejected: $boot_out" ;;
-esac
-
-cat > "$BOOT_HOME/config/crew-dispatch.json" <<'EOF'
-{
-  "rules": [
-    {
-      "when": "bad budget",
-      "token_budget": -10,
-      "use": { "harness": "pi" }
-    }
-  ]
-}
-EOF
-boot_bad=$(FM_HOME="$BOOT_HOME" FM_BOOTSTRAP_DETECT_ONLY=1 bash "$ROOT/bin/fm-bootstrap.sh" 2>&1 || true)
-case "$boot_bad" in
-  *"CREW_DISPATCH: invalid"*"token_budget"*) ;;
-  *) fail "invalid token_budget was not rejected: $boot_bad" ;;
-esac
-pass "crew-dispatch.json token_budget validation verified"

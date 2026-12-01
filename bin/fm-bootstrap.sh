@@ -1279,8 +1279,6 @@ crew_dispatch_validate() {
     elif $typed and ([(.rules // [])[]? | select(has("floor") and floor_bad(.floor; true))] | length > 0) then "rule floor needs scope, min_percent 0..100, and provider matching ^[a-z0-9]+(-[a-z0-9]+)*\\z"
     elif $typed and ([(.rules // [])[]? | select(has("min_confidence") and ((.min_confidence | type) != "number" or .min_confidence < 0 or .min_confidence > 1))] | length > 0) then "min_confidence must be a number from 0 through 1 when present"
     elif [(.rules // [])[]? | select(has("select") and ((.select? | type) != "string" or (.select | length) == 0))] | length > 0 then "select must be a non-empty string"
-    elif [(.rules // [])[]? | select(has("token_budget") and .token_budget != null and ((.token_budget | type) != "number" or (.token_budget <= 0) or ((.token_budget | floor) != .token_budget)))] | length > 0 then "rule token_budget must be null or a positive integer when present"
-    elif has("token_budget") and .token_budget != null and ((.token_budget | type) != "number" or (.token_budget <= 0) or ((.token_budget | floor) != .token_budget)) then "token_budget must be null or a positive integer when present"
     elif [(.rules // [])[]? | .select? // empty | select(. != "quota-balanced")] | length > 0 then
       "unknown select: " + ([ (.rules // [])[]? | .select? // empty | select(. != "quota-balanced") ] | unique | join(", "))
     elif has("shared_quota") and (.shared_quota | type) != "boolean" then "shared_quota must be true or false when present"
