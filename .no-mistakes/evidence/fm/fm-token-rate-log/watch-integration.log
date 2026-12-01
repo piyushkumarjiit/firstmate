@@ -1,0 +1,99 @@
+=== Scenario: real fm-watch.sh loop samples a live task (lab home /tmp/fm-lab.TvhTiQ) ===
+--- watcher command: FM_HOME=/tmp/fm-lab.TvhTiQ FM_POLL=1 FM_TOKEN_RATE_INTERVAL=10 bin/fm-watch.sh
+--- watcher stdout/stderr:
+Terminated
+--- state/token-rate.jsonl records (rate, progress):
+{
+  "ts_iso": "2026-12-01T03:38:14Z",
+  "task": "task1",
+  "harness": "claude",
+  "usage": {
+    "status": "measured",
+    "source": "claude-transcript",
+    "input_tokens": 1200,
+    "output_tokens": 150,
+    "cache_read_tokens": 4000,
+    "cache_creation_tokens": 800,
+    "total_tokens": 1350,
+    "total_tokens_including_cache": 6150,
+    "cost_usd": null
+  },
+  "rate": {
+    "window_seconds": 60,
+    "input_per_window": null,
+    "output_per_window": null,
+    "cache_read_per_window": null,
+    "cache_creation_per_window": null,
+    "total_per_window": null,
+    "total_including_cache_per_window": null,
+    "delta_seconds": null,
+    "delta_input": null,
+    "delta_output": null,
+    "delta_cache_read": null,
+    "delta_cache_creation": null,
+    "delta_total_including_cache": null
+  },
+  "progress": {
+    "head_sha": "5b46c123236a435d6720ab1ac59eb8e9bc11c0e6",
+    "new_commits": null,
+    "status_lines": 1,
+    "status_delta_lines": null,
+    "test_result": null,
+    "test_changed": null,
+    "made_progress": null
+  },
+  "repetition": {
+    "window_seconds": 900,
+    "repeat_limit": 5,
+    "repeated_commands": [],
+    "repeated_errors": [],
+    "has_repetition": false
+  }
+}
+{
+  "ts_iso": "2026-12-01T03:38:26Z",
+  "task": "task1",
+  "harness": "claude",
+  "usage": {
+    "status": "measured",
+    "source": "claude-transcript",
+    "input_tokens": 6200,
+    "output_tokens": 1050,
+    "cache_read_tokens": 13000,
+    "cache_creation_tokens": 1800,
+    "total_tokens": 7250,
+    "total_tokens_including_cache": 22050,
+    "cost_usd": null
+  },
+  "rate": {
+    "window_seconds": 60,
+    "input_per_window": 25000.0,
+    "output_per_window": 4500.0,
+    "cache_read_per_window": 45000.0,
+    "cache_creation_per_window": 5000.0,
+    "total_per_window": 29500.0,
+    "total_including_cache_per_window": 79500.0,
+    "delta_seconds": 12,
+    "delta_input": 5000,
+    "delta_output": 900,
+    "delta_cache_read": 9000,
+    "delta_cache_creation": 1000,
+    "delta_total_including_cache": 15900
+  },
+  "progress": {
+    "head_sha": "0f34fdd691fb1a6d93d1fec0c0feb067d10ca0a8",
+    "new_commits": 1,
+    "status_lines": 1,
+    "status_delta_lines": 0,
+    "test_result": null,
+    "test_changed": false,
+    "made_progress": true
+  },
+  "repetition": {
+    "window_seconds": 900,
+    "repeat_limit": 5,
+    "repeated_commands": [],
+    "repeated_errors": [],
+    "has_repetition": false
+  }
+}

@@ -1,0 +1,101 @@
+=== Adversarial guard: a live task burns tokens with zero progress; product must log only ===
+Command: env -u FM_*_OVERRIDE FM_HOME=/tmp/fm-lab.TvhTiQ FM_TOKEN_RATE_INTERVAL=10 timeout 22 bin/fm-watch.sh
+Watcher loop ran the full 22s (timeout exit 124): it neither exited on a wake nor escalated.
+Watcher stdout/stderr: <empty> (no wake, no escalation line)
+Worker process 1763367 alive after the burn: YES
+--- state entries added: only the sampler's cursor, the log, and the watcher's own down-marker
+.token-rate-burn.json
+.watcher-down
+token-rate.jsonl
+
+--- token-rate.jsonl records for the burning task (rate high, made_progress false, no action):
+{
+  "ts_iso": "2026-12-01T03:42:18Z",
+  "usage": {
+    "status": "measured",
+    "source": "pi-session",
+    "input_tokens": 1000,
+    "output_tokens": 100,
+    "cache_read_tokens": 0,
+    "cache_creation_tokens": 0,
+    "total_tokens": 1100,
+    "total_tokens_including_cache": 1100,
+    "cost_usd": null
+  },
+  "rate": {
+    "window_seconds": 60,
+    "input_per_window": null,
+    "output_per_window": null,
+    "cache_read_per_window": null,
+    "cache_creation_per_window": null,
+    "total_per_window": null,
+    "total_including_cache_per_window": null,
+    "delta_seconds": null,
+    "delta_input": null,
+    "delta_output": null,
+    "delta_cache_read": null,
+    "delta_cache_creation": null,
+    "delta_total_including_cache": null
+  },
+  "progress": {
+    "head_sha": null,
+    "new_commits": null,
+    "status_lines": 0,
+    "status_delta_lines": null,
+    "test_result": null,
+    "test_changed": null,
+    "made_progress": null
+  },
+  "repetition": {
+    "window_seconds": 900,
+    "repeat_limit": 5,
+    "repeated_commands": [],
+    "repeated_errors": [],
+    "has_repetition": false
+  }
+}
+{
+  "ts_iso": "2026-12-01T03:42:28Z",
+  "usage": {
+    "status": "measured",
+    "source": "pi-session",
+    "input_tokens": 10001000,
+    "output_tokens": 80100,
+    "cache_read_tokens": 36000000,
+    "cache_creation_tokens": 0,
+    "total_tokens": 10081100,
+    "total_tokens_including_cache": 46081100,
+    "cost_usd": null
+  },
+  "rate": {
+    "window_seconds": 60,
+    "input_per_window": 60000000.0,
+    "output_per_window": 480000.0,
+    "cache_read_per_window": 216000000.0,
+    "cache_creation_per_window": 0.0,
+    "total_per_window": 60480000.0,
+    "total_including_cache_per_window": 276480000.0,
+    "delta_seconds": 10,
+    "delta_input": 10000000,
+    "delta_output": 80000,
+    "delta_cache_read": 36000000,
+    "delta_cache_creation": 0,
+    "delta_total_including_cache": 46080000
+  },
+  "progress": {
+    "head_sha": null,
+    "new_commits": 0,
+    "status_lines": 0,
+    "status_delta_lines": 0,
+    "test_result": null,
+    "test_changed": false,
+    "made_progress": false
+  },
+  "repetition": {
+    "window_seconds": 900,
+    "repeat_limit": 5,
+    "repeated_commands": [],
+    "repeated_errors": [],
+    "has_repetition": false
+  }
+}

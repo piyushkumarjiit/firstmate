@@ -1,0 +1,18 @@
+=== Claude usage from real Claude Code transcripts ===
+
+A) Fresh transcript written by a real 'claude -p' run in this lab worktree
+   (slug: dots in the path became dashes; sampler resolved it via its dotted-path candidate).
+   source: claude-transcript file: ~/.claude/projects/-tmp-fm-lab-TvhTiQ-projects-wt-real/14e51cdd-c596-4c18-8e9d-5979b3f2971a.jsonl
+   transcript unique messages: 3
+   sampler usage : {'input_tokens': 6, 'output_tokens': 175, 'cache_read_tokens': 38219, 'cache_creation_tokens': 19246}
+   independent oracle: {'input_tokens': 6, 'output_tokens': 175, 'cache_read_input_tokens': 38219, 'cache_creation_input_tokens': 19246}
+   match: True
+
+B) Real Claude Code transcript that repeats one message.id across content-block lines
+   (thinking, text, and each tool_use are separate lines carrying the same usage).
+   transcript: ~/.claude/projects/-home-agentic--no-mistakes-worktrees-406d2d249c60-01M864FXXJ299F59WXTSZEVDDX/672da8b2-c9f6-40a9-b889-0cd3ac7f1148.jsonl
+   assistant JSONL lines: 14 unique message ids: 7
+   naive per-line sum (the pre-fix behaviour): {'input_tokens': 28, 'output_tokens': 12286, 'cache_read_input_tokens': 504020, 'cache_creation_input_tokens': 106140}
+   unique-id oracle: {'input_tokens': 14, 'output_tokens': 6143, 'cache_read_input_tokens': 252010, 'cache_creation_input_tokens': 53070}
+   sampler recorded: {'input_tokens': 14, 'output_tokens': 6143, 'cache_read_tokens': 252010, 'cache_creation_tokens': 53070}
+   sampler == unique-id oracle (not inflated): True

@@ -1,0 +1,6 @@
+=== Log rotation and logging:false (live sampler runs) ===
+1) A 40 MiB state/token-rate.jsonl (cap is 32 MiB) is rotated before the next sample:
+   token-rate.jsonl.1 size: 41943040
+   new token-rate.jsonl records: 1
+2) Config logging:false disables sampling entirely:
+   records before=1 after=1 (unchanged: yes)

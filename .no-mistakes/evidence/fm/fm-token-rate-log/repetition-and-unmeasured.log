@@ -1,0 +1,14 @@
+=== Repetition and unmeasured-harness logging (live sampler run) ===
+Fixture: rep5 = 5 identical 'pytest -q' commands each with an identical 'exit code 1';
+         rep4 = 4 identical 'npm test' commands (one below repeat_limit 5);
+         agy  = harness with no readable usage source.
+Config: repetition.repeat_limit=5, window_seconds=900
+
+task=agy usage.status=unmeasured usage.input_tokens=None repetition.has_repetition=False
+  usage: {"status": "unmeasured", "source": "none", "input_tokens": null, "output_tokens": null, "cache_read_tokens": null, "cache_creation_tokens": null, "total_tokens": null, "total_tokens_including_cache": null, "cost_usd": null}
+task=rep4 usage.status=measured usage.input_tokens=40 repetition.has_repetition=False
+  usage: {"status": "measured", "source": "pi-session", "input_tokens": 40, "output_tokens": 8, "cache_read_tokens": 0, "cache_creation_tokens": 0, "total_tokens": 48, "total_tokens_including_cache": 48, "cost_usd": null}
+task=rep5 usage.status=measured usage.input_tokens=500 repetition.has_repetition=True
+  repeated_commands: [{"command_hash": "c3b206874e8a7a23", "command_preview": "pytest -q", "count": 5}]
+  repeated_errors  : [{"error_hash": "cef04dbb09f8bab3", "tool": "bash", "preview": "pytest -q -> exit code 1", "count": 5}]
+  usage: {"status": "measured", "source": "pi-session", "input_tokens": 500, "output_tokens": 100, "cache_read_tokens": 0, "cache_creation_tokens": 0, "total_tokens": 600, "total_tokens_including_cache": 600, "cost_usd": null}
