@@ -1,0 +1,8 @@
+brief rule verb: paused
+candidate status line written from the delivered rule: paused [at=1796097199]: full test suite and benchmark until 2026-12-01T05:53Z
+PASS real classifier recognizes the rule-shaped line as a declared wait
+classifier recheck epoch: 1796104380
+OS date oracle epoch:    1796104380
+PASS firstmate rechecks at the declared UTC time
+PASS custom-verb rule line recognized with FM_CLASSIFY_PAUSED_VERB=waiting
+PASS custom verb keeps the declared-time recheck (1796104380)

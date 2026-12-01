@@ -1,0 +1,9 @@
+=== pool
+-rw-rw-r-- 1 agentic agentic 30 Nov 30 22:19 /tmp/fm-worker.3435IZ/pool/check.finished
+-rw-rw-r-- 1 agentic agentic 29 Nov 30 22:04 /tmp/fm-worker.3435IZ/pool/check.started
+=== ship
+-rw-rw-r-- 1 agentic agentic 29 Nov 30 22:05 /tmp/fm-worker.3435IZ/ship/check.started
+=== wnt
+-rw-rw-r-- 1 agentic agentic 29 Nov 30 22:11 /tmp/fm-worker.3435IZ/wnt/check.started
+=== scout
+-rw-rw-r-- 1 agentic agentic 29 Nov 30 22:17 /tmp/fm-worker.3435IZ/scout/check.started

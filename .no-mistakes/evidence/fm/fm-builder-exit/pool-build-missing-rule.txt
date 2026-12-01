@@ -1,0 +1,11 @@
+# Pool-build ship brief: long-command rule absent
+
+Generated with: FM_HOME=/tmp/fm-lab.B6ohZb bin/fm-brief.sh ship-pooldirect2 proj --mode no-mistakes --pool-build
+Brief: ~/.no-mistakes/evidence/01M8QRZ9WQ3Q5XSCVZXP4J4B1A/ship-pooldirect2.brief.md
+
+## Matching rule lines (none expected)
+<none>
+
+## Pool-builder status vocabulary and local-check obligation
+22:   States: working, needs-decision with [key=], blocked, done. A `working:` line is nonterminal: keep going.
+34:Before committing, run the project's own linters and tests that can run locally (such as `make check`, `just check`, lint, or unit tests) and fix every issue they report, then commit.

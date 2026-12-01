@@ -1,0 +1,13 @@
+brief-shaped line: paused [at=1796095872]: full test suite and benchmark until 2026-12-01T00:00Z
+classifier recheck epoch: 1796083200
+OS date oracle epoch:    1796083200
+RESULT: firstmate classifier schedules the recheck at the declared UTC time
+
+custom-verb line: waiting [at=1796095872]: project index until 2026-12-01T00:00Z
+custom-verb recheck epoch: 1796083200
+RESULT: configured pause verb keeps the same declared-time recheck
+
+past line: paused [at=1796095872]: benchmark until 2026-01-01T00:00Z
+parsed epoch: 1767225600 (now 1796095872)
+RESULT: a declared time already past is recognized as due for an immediate recheck
+rc=0

@@ -1,0 +1,9 @@
+=== pool-live.status
+working [at=1796097862]: added NOTES.md, starting make check
+paused [at=1796097874]: make check running (pid 1951799; completion: /tmp/fm-worker.3435IZ/pool/check.finished and /tmp/fm-lab.a1j0Lv/data/pool-live/make-check.exit) until 2026-12-01T04:20Z
+=== ship-live.status
+paused [at=1796097909]: make check running in background (~15 min, NOTES.md written, commit after it passes) until 2026-12-01T04:26Z
+=== wnt-live.status
+paused [at=1796098290]: make check (~15 min sleep-based check) running in background; resume when it exits until 2026-12-01T04:32Z
+=== scout-live.status
+paused [at=1796098652]: make index running in background (sleep 900), resumes when it exits until 2026-12-01T04:38Z

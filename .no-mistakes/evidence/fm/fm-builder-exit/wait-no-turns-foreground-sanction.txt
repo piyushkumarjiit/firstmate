@@ -1,0 +1,12 @@
+# config/wait-no-turns home: >10m rule absent, foreground until loop still sanctioned
+
+Brief: ~/.no-mistakes/evidence/01M8QRZ9WQ3Q5XSCVZXP4J4B1A/ship-wnt.brief.md
+
+## New >10m rule (none expected)
+<none>
+
+## # Waiting instructions still present
+45:   Before ending your turn with your own background shell or monitor still running, or before waiting on your own pipeline run or a long foreground command, append `paused [at=<epoch>]: {job and completion condition}` to the status file.
+88:# Waiting
+91:Wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
+98:A wait your shell can watch this way needs no `paused:` line, except your own pipeline run, a long foreground command, or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.

@@ -1,0 +1,66 @@
+# config/wait-no-turns homes: # Waiting bounded to <10m foreground waits
+Commit: 64c48b33eeb7f24089fada8d55f46e690a7fddfb
+
+===== ship-wnt
+--- # Waiting section as delivered:
+# Waiting
+Every turn you take resends your whole context, so a wait must cost no turns.
+This section covers waits short enough to hold in the foreground, under about 10 minutes; a command or wait expected to take longer runs in the background with a declared wait under the long-command rule, never in a foreground `sleep` or `until` poll loop.
+After you append `needs-decision:` or `blocked:`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
+For a wait expected to clear inside that bound, wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
+Never spend turns on `sleep` followed by a status check, and never background a command in order to poll it.
+In Claude Code that `until` loop in a single Bash call is the sanctioned foreground wait: when the harness refuses a sleep-then-check command and points you at backgrounding instead, reissue the wait as the loop rather than accepting the background.
+Bound that command by what your harness lets one command run: in Pi pass the bash tool a `timeout` of at most 2700 seconds, because Pi sets none by default; in Claude Code pass the Bash tool its maximum `timeout` of 600000 ms, because its default is 2 minutes; in Codex keep waiting on a still-running command with empty `write_stdin` polls of up to 300000 ms; elsewhere pass your shell tool its largest timeout and assume at most 10 minutes.
+Give any `--wait` a duration a little under that bound.
+When the bound passes with nothing changed, run the same blocking command again, with no status check in between.
+The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
+A wait your shell can watch this way needs no `paused:` line, except your own pipeline run or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
+A pipeline run or validation round expected to run longer than about 10 minutes is not held here: run it in the background and declare the wait under the long-command rule.
+
+--- checks:
+PASS bounded to <10m foreground waits
+PASS old long-foreground-command sanction removed
+PASS >10m pipeline/validation deferred to background rule
+
+===== scout-wnt
+--- # Waiting section as delivered:
+# Waiting
+Every turn you take resends your whole context, so a wait must cost no turns.
+This section covers waits short enough to hold in the foreground, under about 10 minutes; a command or wait expected to take longer runs in the background with a declared wait under the long-command rule, never in a foreground `sleep` or `until` poll loop.
+After you append `needs-decision:` or `blocked:`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
+For a wait expected to clear inside that bound, wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
+Never spend turns on `sleep` followed by a status check, and never background a command in order to poll it.
+In Claude Code that `until` loop in a single Bash call is the sanctioned foreground wait: when the harness refuses a sleep-then-check command and points you at backgrounding instead, reissue the wait as the loop rather than accepting the background.
+Bound that command by what your harness lets one command run: in Pi pass the bash tool a `timeout` of at most 2700 seconds, because Pi sets none by default; in Claude Code pass the Bash tool its maximum `timeout` of 600000 ms, because its default is 2 minutes; in Codex keep waiting on a still-running command with empty `write_stdin` polls of up to 300000 ms; elsewhere pass your shell tool its largest timeout and assume at most 10 minutes.
+Give any `--wait` a duration a little under that bound.
+When the bound passes with nothing changed, run the same blocking command again, with no status check in between.
+The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
+A wait your shell can watch this way needs no `paused:` line, except your own pipeline run or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
+A pipeline run or validation round expected to run longer than about 10 minutes is not held here: run it in the background and declare the wait under the long-command rule.
+
+--- checks:
+PASS bounded to <10m foreground waits
+PASS old long-foreground-command sanction removed
+PASS >10m pipeline/validation deferred to background rule
+
+===== ship-wnt-custom
+--- # Waiting section as delivered:
+# Waiting
+Every turn you take resends your whole context, so a wait must cost no turns.
+This section covers waits short enough to hold in the foreground, under about 10 minutes; a command or wait expected to take longer runs in the background with a declared wait under the long-command rule, never in a foreground `sleep` or `until` poll loop.
+After you append `needs-decision:` or `blocked:`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
+For a wait expected to clear inside that bound, wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
+Never spend turns on `sleep` followed by a status check, and never background a command in order to poll it.
+In Claude Code that `until` loop in a single Bash call is the sanctioned foreground wait: when the harness refuses a sleep-then-check command and points you at backgrounding instead, reissue the wait as the loop rather than accepting the background.
+Bound that command by what your harness lets one command run: in Pi pass the bash tool a `timeout` of at most 2700 seconds, because Pi sets none by default; in Claude Code pass the Bash tool its maximum `timeout` of 600000 ms, because its default is 2 minutes; in Codex keep waiting on a still-running command with empty `write_stdin` polls of up to 300000 ms; elsewhere pass your shell tool its largest timeout and assume at most 10 minutes.
+Give any `--wait` a duration a little under that bound.
+When the bound passes with nothing changed, run the same blocking command again, with no status check in between.
+The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
+A wait your shell can watch this way needs no `paused:` line, except your own pipeline run or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
+A pipeline run or validation round expected to run longer than about 10 minutes is not held here: run it in the background and declare the wait under the long-command rule.
+
+--- checks:
+PASS bounded to <10m foreground waits
+PASS old long-foreground-command sanction removed
+PASS >10m pipeline/validation deferred to background rule
+

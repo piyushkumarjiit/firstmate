@@ -1,0 +1,9 @@
+### test_live_paused_until_controls_recheck_time
+ok - a live paused worker stays absorbed until its declared time, then rechecks
+rc=0
+### test_paused_until_near_future_is_quiet_before_the_cadence
+ok - a declared wait naming a near-future until time stays quiet until that time
+rc=0
+### test_paused_until_that_passed_is_rechecked_before_the_cadence
+ok - a declared wait whose until time has passed is rechecked at once, then held to the cadence
+rc=0

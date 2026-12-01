@@ -1,0 +1,29 @@
+# Generated brief evidence
+
+Lab home: /tmp/fm-lab.B6ohZb (removed after this run)
+Commit: 3f97c96c228c2451c13fe1fdbd6616d57bc57762
+
+===== ship-default
+50:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== scout-default
+41:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-customverb
+49:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `waiting [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-localonly2
+49:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-directpr2
+49:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-pooldirect2
+<rule absent>
+
+===== ship-wnt
+<rule absent>
+
+===== scout-wnt
+<rule absent>
+

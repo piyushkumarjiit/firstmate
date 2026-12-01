@@ -1,0 +1,33 @@
+# Generated-prompt evidence: >10m background long-command rule
+
+Commit: 64c48b33eeb7f24089fada8d55f46e690a7fddfb
+Lab home (default): /tmp/fm-lab.5hwfKF  (removed after run)
+Lab home (config/wait-no-turns): /tmp/fm-lab.eRElX6  (removed after run)
+
+===== ship-default
+50:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== scout-default
+41:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-direct
+49:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-local
+49:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-pool
+23:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-wnt
+50:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== scout-wnt
+41:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-wnt-pool
+23:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
+===== ship-wnt-custom
+49:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `waiting [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+
