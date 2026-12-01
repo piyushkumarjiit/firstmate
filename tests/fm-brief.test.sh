@@ -1864,6 +1864,7 @@ test_ship_and_scout_include_long_command_rule() {
   assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "no-mistakes ship brief must forbid foreground sleep/until poll loops"
   assert_grep "paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>" "$brief" "no-mistakes ship brief must use paused: ... until <UTC>"
   assert_grep "end your turn so firstmate rechecks at the declared time" "$brief" "no-mistakes ship brief must instruct ending the turn"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "no-mistakes ship brief must exempt validation pipeline waits"
 
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" long-scout-1 proj --scout >/dev/null 2>&1
   brief="$home/data/long-scout-1/brief.md"
@@ -1871,11 +1872,27 @@ test_ship_and_scout_include_long_command_rule() {
   # shellcheck disable=SC2016  # literal backticks in the brief text
   assert_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "scout brief must forbid foreground sleep/until poll loops"
   assert_grep "paused [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>" "$brief" "scout brief must use paused: ... until <UTC>"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "scout brief must exempt validation pipeline waits"
 
   FM_HOME="$home" FM_CLASSIFY_PAUSED_VERB=waiting "$ROOT/bin/fm-brief.sh" long-custom-1 proj --mode direct-PR >/dev/null 2>&1
   brief="$home/data/long-custom-1/brief.md"
   assert_grep "waiting [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>" "$brief" "long-command rule must honor custom pause verb"
 
-  pass "fm-brief.sh: ship and scout briefs include >10m background long-command rule"
+  : > "$home/config/wait-no-turns"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" long-wnt-ship-1 proj --mode no-mistakes >/dev/null 2>&1
+  brief="$home/data/long-wnt-ship-1/brief.md"
+  assert_no_grep "more than about 10 minutes" "$brief" "wait-no-turns ship brief must not emit >10m background long-command rule"
+  # shellcheck disable=SC2016  # literal backticks in the brief text
+  assert_no_grep 'never a foreground `sleep` or `until` poll loop' "$brief" "wait-no-turns ship brief must not contradict # Waiting"
+  assert_grep "# Waiting" "$brief" "wait-no-turns ship brief must keep # Waiting"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "wait-no-turns ship brief must exempt validation pipeline waits"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" long-wnt-scout-1 proj --scout >/dev/null 2>&1
+  brief="$home/data/long-wnt-scout-1/brief.md"
+  assert_no_grep "more than about 10 minutes" "$brief" "wait-no-turns scout brief must not emit >10m background long-command rule"
+  assert_grep "# Waiting" "$brief" "wait-no-turns scout brief must keep # Waiting"
+  assert_grep "Your own validation pipeline wait follows the existing pipeline instructions, not a background long-command rule." "$brief" "wait-no-turns scout brief must exempt validation pipeline waits"
+
+  pass "fm-brief.sh: ship and scout briefs handle >10m long-command rule across wait-no-turns variants"
 }
 test_ship_and_scout_include_long_command_rule
