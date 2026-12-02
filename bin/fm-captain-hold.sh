@@ -1231,7 +1231,7 @@ command_hold() {
   fi
   if [ -e "$CONFIG/ntfy" ]; then
     FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
-      "$SCRIPT_DIR/fm-notify.sh" hook captain-hold "$id" "$reason" "$until" "$security_destructive" "$origin" || true
+      "$SCRIPT_DIR/fm-notify.sh" hook captain-hold "$id" "$reason" "$until" "$security_destructive" "$origin" "$occurrence" || true
   fi
   printf '%s\n' "$id"
 }

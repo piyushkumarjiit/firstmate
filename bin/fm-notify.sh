@@ -539,9 +539,9 @@ cmd_hook() {
             *PERMANENTLY-WEDGED*)
               local proj
               proj=$(fm_notify_resolve_project "$key")
-              fm_notify_dispatch "wedge_alarm" "[$FM_NTFY_LABEL] Supervisor stalled" \
-                "$proj is permanently wedged and needs attention. Action: Open Firstmate session to inspect." \
-                5 "rotating_light,warning" "" "$key" "wedge_alarm:permanent:$key" 0 0 1 "$proj" "Permanently wedged"
+              fm_notify_dispatch "wedge_alarm" "[$FM_NTFY_LABEL] Task stuck: $proj" \
+                "$proj has a stuck task that needs attention. Action: Open Firstmate session to inspect." \
+                4 "warning" "" "$key" "wedge_alarm:permanent:$key" 0 0 1 "$proj" "Task stuck"
               ;;
             *) return 0 ;;
           esac
@@ -592,7 +592,7 @@ cmd_hook() {
       esac
       ;;
     captain-hold)
-      local id=${1:-} reason=${2:-} until=${3:-} sec_flag=${4:-0} origin=${5:-}
+      local id=${1:-} reason=${2:-} until=${3:-} sec_flag=${4:-0} origin=${5:-} occurrence=${6:-}
       if [ -n "$until" ]; then
         local today
         today=$(date -u '+%Y-%m-%d')
@@ -608,7 +608,7 @@ cmd_hook() {
       local proj plain dkey
       proj=$(fm_notify_resolve_project "$id" "$origin")
       plain=$(fm_notify_plain_summary "$reason")
-      dkey="decision:$id"
+      dkey="decision:$id:${occurrence:-1}"
       fm_notify_dispatch "$cls" "[$FM_NTFY_LABEL] $title_prefix: $proj" \
         "$proj: $plain. Action: Reply in Firstmate session." \
         "" "" "" "$id" "$dkey" 0 0 1 "$proj" "$plain"

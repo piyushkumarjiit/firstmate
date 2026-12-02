@@ -160,7 +160,7 @@ FM_AFK_CONTRACT_VERSION=2
 # Older record versions this script still reads (never writes).
 FM_AFK_CONTRACT_READABLE_VERSIONS="1 2"
 FM_AFK_CONTRACT_REACH_ANNOUNCED='No phone channel is configured; anything that needs you waits for your return.'
-FM_AFK_CONTRACT_REACH_ANNOUNCED_NTFY='ntfy phone paging is active for urgent items; anything else waits for your return.'
+FM_AFK_CONTRACT_REACH_ANNOUNCED_NTFY='ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone.'
 FM_AFK_CONTRACT_SPEND_DEFAULT=4
 FM_AFK_CONTRACT_QUIET_HOLDS_NOTHING='you are present, so nothing waits for your return: every action you ask for, a local landing or a merge included, proceeds now under ordinary attended authority, and quiet mode changes only which updates reach this conversation.'
 # Generous against the longest legitimate holder, a merge waiting on the forge,
@@ -459,11 +459,18 @@ fm_afk_contract_render_readback() {  # <path>
   else
     expected=$(fm_afk_contract_read_field "$path" expected_return)
     spend=$(fm_afk_contract_read_field "$path" spend_max_concurrent_workers)
+    local reach_ch reach_ann
+    reach_ch=$(fm_afk_contract_read_field "$path" reach_channels)
+    reach_ann=$(fm_afk_contract_read_field "$path" reach_announced)
     printf 'Away posture (recorded):\n'
     printf '  entered: %s\n' "$(fm_afk_contract_read_field "$path" entered)"
     printf '  expected return: %s\n' "$( [ "$expected" = - ] && printf 'not given' || printf '%s' "$expected")"
     printf '  spend cap: %s concurrent workers\n' "$spend"
-    printf '  reach: hold-for-return only. %s\n' "$(fm_afk_contract_read_field "$path" reach_announced)"
+    if [ "$reach_ch" = ntfy ]; then
+      printf '  reach: %s\n' "$reach_ann"
+    else
+      printf '  reach: hold-for-return only. %s\n' "$reach_ann"
+    fi
   fi
   words=$(fm_afk_contract_read_words "$path"; rc=$?; printf x; exit "$rc") || return 1
   words=${words%x}
@@ -491,9 +498,14 @@ fm_afk_contract_render_announcement() {  # <path>
   else
     mandate_text='No away instructions were recorded; the away session acts on standing authority only, and anything that needs you waits for your return.'
   fi
-  printf 'Away posture recorded at %s: hold-for-return only. %s %s Destructive, irreversible, and security-sensitive actions are never pre-authorizable, whatever the words say. Expected return: %s. Spend cap: %s concurrent workers.\n' \
+  local reach_ch reach_ann reach_prefix='hold-for-return only. '
+  reach_ch=$(fm_afk_contract_read_field "$path" reach_channels)
+  reach_ann=$(fm_afk_contract_read_field "$path" reach_announced)
+  [ "$reach_ch" != ntfy ] || reach_prefix=''
+  printf 'Away posture recorded at %s: %s%s %s Destructive, irreversible, and security-sensitive actions are never pre-authorizable, whatever the words say. Expected return: %s. Spend cap: %s concurrent workers.\n' \
     "$(fm_afk_contract_read_field "$path" confirmed)" \
-    "$(fm_afk_contract_read_field "$path" reach_announced)" \
+    "$reach_prefix" \
+    "$reach_ann" \
     "$mandate_text" \
     "$( [ "$expected" = - ] && printf 'not given' || printf '%s' "$expected")" \
     "$(fm_afk_contract_read_field "$path" spend_max_concurrent_workers)"

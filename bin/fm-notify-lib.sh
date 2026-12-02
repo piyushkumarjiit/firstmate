@@ -437,7 +437,7 @@ fm_notify_class_defaults() {
 fm_notify_dedupe_cooldown() {
   case "$1" in
     review_ready) printf '1800\n' ;;
-    decision_needed) printf '86400\n' ;;
+    decision_needed) printf '2592000\n' ;;
     credential_needed) printf '900\n' ;;
     wedge_alarm|security_destructive) printf '300\n' ;;
     *) printf '300\n' ;;
@@ -445,20 +445,25 @@ fm_notify_dedupe_cooldown() {
 }
 
 # Returns 0 if allowed to send, 1 if deduped within cooldown (unless an urgent
-# priority-5 escalation outranks it). decision_needed holds its record for the
-# full retained window so an open decision pages once, not once per reminder.
+# priority-5 escalation outranks it). decision:* keys are retained for 30 days
+# so an open decision (same id+occurrence) never re-pages across reminders.
 fm_notify_dedupe_check_locked() {
   local dedupe_key=$1 priority=$2 cls=$3 now=$4
-  local file="$STATE/.ntfy-dedupe.tsv" cooldown cutoff tmp found_prio=-1
+  local file="$STATE/.ntfy-dedupe.tsv" cooldown cutoff decision_cutoff row_cutoff tmp found_prio=-1
   [ -n "$dedupe_key" ] || return 0
   cooldown=$(fm_notify_dedupe_cooldown "$cls")
   cutoff=$((now - 86400))
+  decision_cutoff=$((now - 2592000))
   [ -f "$file" ] || return 0
 
   tmp=$(mktemp "$STATE/.ntfy-dedupe.XXXXXX") || return 0
   while IFS=$'\t' read -r ts key prio || [ -n "$ts" ]; do
     case "$ts" in ''|*[!0-9]*) continue ;; esac
-    [ "$ts" -ge "$cutoff" ] || continue
+    case "$key" in
+      decision:*) row_cutoff=$decision_cutoff ;;
+      *) row_cutoff=$cutoff ;;
+    esac
+    [ "$ts" -ge "$row_cutoff" ] || continue
     printf '%s\t%s\t%s\n' "$ts" "$key" "$prio" >> "$tmp"
     if [ "$key" = "$dedupe_key" ] && [ $((now - ts)) -lt "$cooldown" ]; then
       case "$prio" in
