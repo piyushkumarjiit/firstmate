@@ -520,6 +520,19 @@ sys.stdout.write(json.dumps(row, separators=(",", ":")) + "\n")
 ' "$epoch" "$cls" "$project" "$summary" "$click" >> "$file"
 }
 
+fm_notify_batch_drop_first_locked() {
+  local n=$1 file="$STATE/.ntfy-batch.jsonl" tmp
+  case "$n" in ''|*[!0-9]*|0) return 0 ;; esac
+  [ -s "$file" ] || return 0
+  tmp=$(mktemp "$STATE/.ntfy-batch.XXXXXX") || return 1
+  if tail -n +$((n + 1)) "$file" > "$tmp"; then
+    mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
 fm_notify_audit_log_locked() {
   local epoch=$1 outcome=$2 http_status=$3 attempts=$4 cls=$5 priority=$6 posture=$7 task=$8 dedupe_key=$9 title=${10} server_host=${11}
   local log_file="$STATE/ntfy-log.jsonl" iso line_count tmp

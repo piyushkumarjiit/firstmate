@@ -478,7 +478,6 @@ batch_secs = int(sys.argv[3])
 if now - oldest < batch_secs:
     sys.exit(2)
 head = rows[:10]
-tail = rows[10:]
 items = []
 for r in head:
     proj = (r.get("project") or "").strip()
@@ -489,11 +488,7 @@ for r in head:
         items.append(summ)
 print(len(head))
 print("; ".join(items))
-if int(sys.argv[4]) == 0:
-    with open(sys.argv[1], "w", encoding="utf-8") as f:
-        for r in tail:
-            f.write(json.dumps(r, separators=(",", ":")) + "\n")
-' "$batch_file" "$now" "$FM_NTFY_BATCH_SECS" "$dry_run" 2>/dev/null) || {
+' "$batch_file" "$now" "$FM_NTFY_BATCH_SECS" 2>/dev/null) || {
     local py_rc=$?
     fm_notify_lock_release "$lock"
     [ "$py_rc" -eq 2 ] && return 0
@@ -524,7 +519,13 @@ if int(sys.argv[4]) == 0:
   fm_notify_rate_record_locked "$now"
   fm_notify_lock_release "$lock"
 
-  fm_notify_deliver_and_log "$now" "away_waiting" "$title" "$body" 2 "inbox_tray" "" "$posture" "" ""
+  local rc=0
+  fm_notify_deliver_and_log "$now" "away_waiting" "$title" "$body" 2 "inbox_tray" "" "$posture" "" "" || rc=$?
+  if [ "$rc" -eq 0 ] && fm_notify_lock_acquire "$lock"; then
+    fm_notify_batch_drop_first_locked "$count" || true
+    fm_notify_lock_release "$lock"
+  fi
+  return "$rc"
 }
 
 cmd_hook() {
@@ -562,18 +563,21 @@ cmd_hook() {
               "GitHub CLI authentication is needed before Firstmate can continue. Action: Run gh auth login in Firstmate." \
               4 "key,lock" "" "startup-network" "credential:github" 0 0 1 "GitHub" "GitHub login needed"
           elif case "$key:$payload" in open-decision:*|*:*"open decision overdue:"*) true ;; *) false ;; esac; then
-            local d_task="" proj plain
+            local d_task="" d_key="" proj plain
             if case "$key" in open-decision:*) true ;; *) false ;; esac; then
               d_task=${key#open-decision:}
-              d_task=${d_task%%:*}
+              case "$d_task" in
+                *:*) d_key=${d_task#*:}; d_task=${d_task%%:*} ;;
+              esac
             else
               d_task=$(printf '%s' "$payload" | sed -n 's/.*open decision overdue: \([^ ]*\).*/\1/p')
+              d_key=$(printf '%s' "$payload" | sed -n 's/.* key=\([^ ]*\).*/\1/p')
             fi
             proj=$(fm_notify_resolve_project "$d_task")
             plain=$(fm_notify_plain_summary "$payload")
             fm_notify_dispatch "decision_needed" "[$FM_NTFY_LABEL] Decision needed: $proj" \
               "$proj has an overdue decision waiting for you. Action: Reply in Firstmate session." \
-              "" "question" "" "$d_task" "decision:${d_task:-overdue}" 0 0 1 "$proj" "Overdue decision ($plain)"
+              "" "question" "" "$d_task" "decision:${d_task:-overdue}:${d_key:-overdue}" 0 0 1 "$proj" "Overdue decision ($plain)"
           elif case "$payload" in *"secondmate wake-loop stalled:"*) true ;; *) false ;; esac; then
             local mate
             mate=$(printf '%s' "$payload" | sed -n 's/.*mate=\([^ ]*\).*/\1/p')
@@ -610,7 +614,7 @@ cmd_hook() {
       local proj plain dkey
       proj=$(fm_notify_resolve_project "$id" "$origin")
       plain=$(fm_notify_plain_summary "$reason")
-      dkey="decision:${origin:-$id}"
+      dkey="decision:$id"
       fm_notify_dispatch "$cls" "[$FM_NTFY_LABEL] $title_prefix: $proj" \
         "$proj: $plain. Action: Reply in Firstmate session." \
         "" "" "" "$id" "$dkey" 0 0 1 "$proj" "$plain"

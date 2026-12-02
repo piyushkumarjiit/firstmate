@@ -206,28 +206,44 @@ test_cross_hook_dedupe() {
   write_ntfy_cfg "$h/config" "posture_policy=always"
   printf 'project=shelfr\n' > "$h/state/t1.meta"
 
-  # Decision reaching Hook B (captain-hold), Hook D (branch-captain), and Hook A (open-decision) pages ONCE
+  # The same decision reaching Hook B (captain-hold) and Hook D (branch-captain) pages ONCE
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10000 \
     "$ROOT/bin/fm-notify.sh" hook captain-hold t1 "Pick database engine" "" 0
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10010 \
     "$ROOT/bin/fm-notify.sh" hook branch-captain t1 1 "Held for captain: pick database engine"
-  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10020 \
-    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t1:db" "check: open decision overdue: t1 key=db age=600s"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10015 \
+    "$ROOT/bin/fm-notify.sh" hook captain-hold t1 "Pick database engine" "" 0
 
   count=$(wc -l < "$mock_log" | tr -d ' ')
-  [ "$count" -eq 1 ] || fail "decision across 3 hooks should page once, got $count"
+  [ "$count" -eq 1 ] || fail "one decision across captain-hold and branch-captain should page once, got $count"
+
+  # Two distinct decisions for one origin task are two decisions and each pages once
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10020 \
+    "$ROOT/bin/fm-notify.sh" hook captain-hold t1-decision-db "Pick database engine" "" 0 t1
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10030 \
+    "$ROOT/bin/fm-notify.sh" hook captain-hold t1-decision-cache "Pick cache engine" "" 0 t1
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 3 ] || fail "two decisions held for one origin should each page, got $count"
+
+  # Two overdue decisions on one task are distinct decisions and each pages once
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10040 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db age=600s"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10050 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:cache" "check: open decision overdue: t2 key=cache age=600s"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 5 ] || fail "two overdue decisions on one task should each page, got $count"
 
   # Priority escalation (P3 -> P5) bypasses cooldown
-  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10030 \
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10060 \
     "$ROOT/bin/fm-notify.sh" hook captain-hold t1 "Destructive migration approval" "" 1
   count=$(wc -l < "$mock_log" | tr -d ' ')
-  [ "$count" -eq 2 ] || fail "priority escalation to P5 should bypass cooldown"
+  [ "$count" -eq 6 ] || fail "priority escalation to P5 should bypass cooldown"
 
   # PR reaching Hook C (pr-ready) and Hook D (branch-captain with same URL) pages ONCE
   : > "$mock_log"
-  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10040 \
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10070 \
     "$ROOT/bin/fm-notify.sh" hook pr-ready t1 "https://github.com/org/shelfr/pull/42" "off"
-  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10050 \
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10080 \
     "$ROOT/bin/fm-notify.sh" hook branch-captain t1 2 "PR ready at https://github.com/org/shelfr/pull/42"
   count=$(wc -l < "$mock_log" | tr -d ' ')
   [ "$count" -eq 1 ] || fail "PR across pr-ready and branch-captain should page once, got $count"
@@ -276,6 +292,25 @@ test_noise_control_and_posture() {
     "$ROOT/bin/fm-notify.sh" flush-batch
   grep -q '"class":"away_waiting"' "$mock_log" && [ ! -s "$h/state/.ntfy-batch.jsonl" ] \
     || fail "flush-batch should emit summary and clear queue"
+
+  # A rate-limited flush must keep its queued items for a later attempt
+  : > "$mock_log"
+  rm -f "$h/state/.ntfy-batch.jsonl" "$h/state/.ntfy-rate.log" "$h/state/.ntfy-dedupe.tsv"
+  write_ntfy_cfg "$h/config" "posture_policy=always" "quiet_hours=22:00-07:00" "tz=UTC" "batch_secs=300" "rate_max_per_hour=1"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796176800 \
+    "$ROOT/bin/fm-notify.sh" hook pr-ready t1 "https://github.com/o/r/pull/11" "off"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796176810 \
+    "$ROOT/bin/fm-notify.sh" hook captain-hold t2 "Pick option" "" 0
+  [ -s "$h/state/.ntfy-batch.jsonl" ] || fail "quiet hours should queue the summary items"
+  printf '%s\n' 1796198390 > "$h/state/.ntfy-rate.log"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796198400 \
+    "$ROOT/bin/fm-notify.sh" flush-batch
+  [ -s "$h/state/.ntfy-batch.jsonl" ] || fail "a rate-limited flush must not drop queued items"
+  rm -f "$h/state/.ntfy-rate.log"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796202000 \
+    "$ROOT/bin/fm-notify.sh" flush-batch
+  grep -q '"class":"away_waiting"' "$mock_log" && [ ! -s "$h/state/.ntfy-batch.jsonl" ] \
+    || fail "the delayed flush should deliver the retained items and clear the queue"
 
   # Rate limit: max 2/hour
   : > "$mock_log"
@@ -424,6 +459,22 @@ SH
     wedge_alarm_notify "away-mode wedged" "$h/state/.subsuper-inject-wedged"
   ) || fail "wedge_alarm_notify failed"
   grep -q '^ntfy|away-mode wedged$' "$alarm_log" || fail "wedge_alarm_notify did not fire ntfy channel"
+
+  # The default ntfy fallback runs bin/fm-notify.sh itself (no notifier seam), so a
+  # broken hook invocation must surface here instead of crashing the daemon later.
+  local mock_log="$h/wedge-mock.jsonl"
+  : > "$mock_log"
+  (
+    export FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_CONFIG_OVERRIDE="$h/config"
+    export FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log"
+    # shellcheck source=bin/fm-supervise-daemon.sh
+    . "$ROOT/bin/fm-supervise-daemon.sh"
+    FM_WEDGE_ALARM_EXEC='' FM_WEDGE_ALARM_CHANNEL="ntfy" \
+      wedge_alarm_notify "away-mode escalations WEDGED 900s undelivered - see $h/state/.subsuper-inject-wedged" \
+        "$h/state/.subsuper-inject-wedged"
+  ) || fail "wedge_alarm_notify ntfy fallback failed"
+  grep -q '"class":"wedge_alarm"' "$mock_log" \
+    || fail "wedge_alarm_notify ntfy fallback did not page"
 
   pass "AFK contract, secondmate non-inheritance, CLI status/dry-run, and wedge-alarm verified"
 }

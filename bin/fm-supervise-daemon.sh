@@ -1236,7 +1236,7 @@ wedge_alarm_via_ntfy() {  # <summary>
   local summary=$1 cfg="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" st="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
   [ -e "$cfg/ntfy" ] || return 0
   FM_STATE_OVERRIDE="$st" FM_CONFIG_OVERRIDE="$cfg" \
-    "$SCRIPT_DIR/fm-notify.sh" hook wedge-alarm "$summary" daemon || true
+    "$FM_DAEMON_DIR/fm-notify.sh" hook wedge-alarm "$summary" daemon || true
 }
 
 wedge_alarm_emit() {  # <channel> <summary>
