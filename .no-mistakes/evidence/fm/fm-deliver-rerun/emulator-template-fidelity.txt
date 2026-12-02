@@ -1,0 +1,43 @@
+# Emulator-template fidelity check
+# real = no-mistakes axi status captured through bin/fm-deliver.sh status in a throwaway NM_HOME (S9)
+# template = the lab's emulated status with values normalized back to placeholders
+
+diff (real values normalized vs template):
+--- /tmp/real.norm	2026-12-02 16:04:50.974397732 -0600
++++ /tmp/fm-lab.UbnYlK/status-template.toon	2026-12-02 16:04:50.953397258 -0600
+@@ -1,5 +1,5 @@
+ run:
+-  id: "__RUN__"
++  id: "01M8WCASVAXFYQJ9HQVV5BN8HD"
+   branch: __BRANCH__
+   status: failed
+   head: __SHORT__
+@@ -11,11 +11,11 @@
+   state: custody_returned
+   changed: false
+   local:
+-    branch: fm/s9_real
++    branch: fm/probe
+     head: __HEAD__
+     clean: true
+   pipeline:
+-    run: "__RUN__"
++    run: "01M8WCASVAXFYQJ9HQVV5BN8HD"
+     status: failed
+     phase: ""
+     submitted_head: __SUBMITTED__
+@@ -26,7 +26,7 @@
+   target:
+     kind: ""
+     remote: origin
+-    url: /tmp/fm-lab.3NJ3oL/origin.git
++    url: /tmp/nmprobe-origin.git
+     ref: ""
+   remote:
+     observed_head: ""
+diff exit=0
+
+Reading: the only differences are lab-specific *values* (run id, local branch name, gate
+remote url), which fm-deliver never reads for this decision. Every field the change reads -
+top-level `branch`/`status`/`head_sha`, `branch_sync.state`, `next_action.code`/`command`,
+`pipeline.current_head`, `local.head` - is byte-identical in shape to the real CLI capture.

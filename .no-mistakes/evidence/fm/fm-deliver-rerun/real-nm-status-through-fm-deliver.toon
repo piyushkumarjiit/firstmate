@@ -1,0 +1,42 @@
+run:
+  id: "01M8WCKMY8KCV8D236VKMC6RPW"
+  branch: fm/s9_real
+  status: failed
+  head: 315a571e
+  head_sha: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+  verification_plan: none
+  findings: none
+  steps[0]:
+branch_sync:
+  state: custody_returned
+  changed: false
+  local:
+    branch: fm/s9_real
+    head: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+    clean: true
+  pipeline:
+    run: "01M8WCKMY8KCV8D236VKMC6RPW"
+    status: failed
+    phase: ""
+    submitted_head: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+    current_head: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+    pushed_head: ""
+    pushed_at: 0
+    push_generation: 0
+  target:
+    kind: ""
+    remote: origin
+    url: /tmp/fm-lab.3NJ3oL/origin.git
+    ref: ""
+  remote:
+    observed_head: ""
+    freshness: pipeline_push
+    observed_at: 0
+  relation: equal
+  safety: custody_returned
+  pr_state: none
+  next_action:
+    code: run_pipeline
+    command: "no-mistakes axi run --intent \"<what the user set out to accomplish>\""
+outcome: failed
+error: "cannot evaluate disable_project_settings: failed to fetch or resolve trusted default branch \"main\" (refusing to run without reading the trusted config)"

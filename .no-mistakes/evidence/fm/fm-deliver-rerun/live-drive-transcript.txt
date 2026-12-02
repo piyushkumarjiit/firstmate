@@ -1,0 +1,221 @@
+# Live drive of bin/fm-deliver.sh (change under test: fm/fm-deliver-rerun)
+
+What ran: the real, unmodified bin/fm-deliver.sh from the run worktree, invoked as
+  FM_HOME=<disposable lab> FM_STATE_OVERRIDE=... FM_DATA_OVERRIDE=... FM_MAIN_USER=$(id -un)
+  FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off bin/fm-deliver.sh <task> run|ready
+against disposable fm-lab homes under $TMPDIR (all removed at the end of this turn), each
+holding a real git worktree on branch fm/<task> with real worker and review-fix commits.
+
+Boundary note (so nobody over-reads this): the only stubbed dependency is the external
+`no-mistakes` CLI. Its `axi status` output is byte-identical to a real `no-mistakes v1.106.1`
+capture (see emulator-template-fidelity.txt); only branch/sha values are substituted. The
+recovered-custody state itself was also produced by the REAL CLI in S9
+(real-nm-axi-status-recovered.toon, real-nm-status-through-fm-deliver.toon).
+
+S9 uses no stub at all: real `no-mistakes init` in a throwaway NM_HOME, real `axi run`,
+real `bin/fm-deliver.sh <task> sync --recover`, real `bin/fm-deliver.sh <task> status`.
+
+Note on S4: no `no-mistakes` call is logged there because the ancestry refusal happens
+before the CLI is consulted, which is the point of that check.
+
+
+================================================================================
+S1 run on a custody-returned recovered pipeline head (worker sha A -> pipeline fix head B)
+worker 'done: committed' = 1cc6dec90f4ca5b82154ecd4d08960f180f3813d
+worktree HEAD after pipeline fix rounds = 5377322c849d6c2512855790a9650bbac26ddf0c (strict descendant: yes)
+tree clean, axi status: state=custody_returned next_action.code=run_pipeline
+exit=0
+[fm-deliver] Proceeding on recovered pipeline head 5377322c849d6c2512855790a9650bbac26ddf0c (descends from worker committed SHA 1cc6dec90f4ca5b82154ecd4d08960f180f3813d)
+[fm-deliver] Running axi run in foreground...
+no-mistakes calls:
+no-mistakes axi status
+no-mistakes axi run --intent Implement the feature safely --skip push,pr,ci
+no-mistakes axi status
+status file:
+done [at=1000]: committed 1cc6dec90f4ca5b82154ecd4d08960f180f3813d
+blocked [at=1796249032]: outcome failed
+
+================================================================================
+S2 run on the exact worker committed sha (pre-change happy path, must be unchanged)
+worker committed = HEAD = cb6d43e185063d4e9fe13ac7784f663fea61b179
+exit=0
+[fm-deliver] Running axi run in foreground...
+no-mistakes calls:
+no-mistakes axi run --intent Implement the feature safely --skip push,pr,ci
+no-mistakes axi status
+
+================================================================================
+S3 adversarial: local hand commit on top of the recovered head (not a pipeline head) must be refused
+worker committed = 64385eb363921259ff8658a12e06aeb39916b36b, pipeline head = ebf72dedc098bc9bad8c4cad87b8072575193256, worktree HEAD = 2fe7d5d11ab8b7ba8d0a54f7136b8ed73e5f85bb (clean descendant)
+exit=1
+error: worktree HEAD '2fe7d5d11ab8b7ba8d0a54f7136b8ed73e5f85bb' does not match worker committed SHA '64385eb363921259ff8658a12e06aeb39916b36b' (not a recovered pipeline head)
+no-mistakes calls:
+no-mistakes axi status
+
+================================================================================
+S4 adversarial: HEAD on an unrelated history must be refused even when axi status names it
+worker committed = 7a1d6fda22975df0ef8e7cfe593e49ca3d52bb72, worktree HEAD = e98b2c29dfee3a0004b72fd6e4f67c53f643c56a (no ancestry: not an ancestor)
+exit=1
+error: worktree HEAD 'e98b2c29dfee3a0004b72fd6e4f67c53f643c56a' does not match worker committed SHA '7a1d6fda22975df0ef8e7cfe593e49ca3d52bb72' (not a descendant)
+no-mistakes calls:
+cat: /tmp/fm-lab.mqGegp/nm-invocations.log: No such file or directory
+
+================================================================================
+S5 adversarial: pipeline still owns custody (state=pipeline_owned, next_action=recover_custody) must be refused
+worker committed = 7a1d6fda22975df0ef8e7cfe593e49ca3d52bb72, HEAD = pipeline head = 78182ed4f3ee65270019db0b0214647e86872f9f, custody NOT returned
+exit=1
+error: worktree HEAD '78182ed4f3ee65270019db0b0214647e86872f9f' does not match worker committed SHA '7a1d6fda22975df0ef8e7cfe593e49ca3d52bb72' (not a recovered pipeline head)
+no-mistakes calls:
+no-mistakes axi status
+
+================================================================================
+S6 blocker recorded at the worker committed sha still guards the recovered head (needs FM_DELIVER_RETRY=1)
+recorded blocker: head=6f10399ac19e21230e0e92884bf034166f81f5d9 kind=quota (the transient 429 run)
+exit=1
+[fm-deliver] Proceeding on recovered pipeline head f789dfaf252c8222982ac4cd82694988519814a0 (descends from worker committed SHA 6f10399ac19e21230e0e92884bf034166f81f5d9)
+error: the last run stopped on a non-code failure (quota); fix the cause and rerun with FM_DELIVER_RETRY=1 bin/fm-deliver.sh s6_block run rather than restarting from scratch
+no-mistakes calls:
+no-mistakes axi status
+--- retry with FM_DELIVER_RETRY=1
+exit=0
+[fm-deliver] Proceeding on recovered pipeline head f789dfaf252c8222982ac4cd82694988519814a0 (descends from worker committed SHA 6f10399ac19e21230e0e92884bf034166f81f5d9)
+[fm-deliver] Running axi run in foreground...
+no-mistakes calls:
+no-mistakes axi status
+no-mistakes axi status
+no-mistakes axi run --intent Implement the feature safely --skip push,pr,ci
+no-mistakes axi status
+blocker file after retry: cleared
+
+================================================================================
+S7 adversarial: blocker recorded at an intermediate pipeline head still guards the recovered head
+worker committed = 28957bc912dee4ba5372a78216a2f6e2f6145e7b, intermediate pipeline head = c81888f2feb7a0e38565b374b1c5c0a7a6dac3a7, HEAD = 3d8e5abdd086c59f9bc895bd08be075bf714fb3c; blocker recorded at c81888f2feb7a0e38565b374b1c5c0a7a6dac3a7
+exit=1
+[fm-deliver] Proceeding on recovered pipeline head 3d8e5abdd086c59f9bc895bd08be075bf714fb3c (descends from worker committed SHA 28957bc912dee4ba5372a78216a2f6e2f6145e7b)
+error: the last run stopped on a non-code failure (push-auth); fix the cause and rerun with FM_DELIVER_RETRY=1 bin/fm-deliver.sh s7_mid run rather than restarting from scratch
+no-mistakes calls:
+no-mistakes axi status
+
+================================================================================
+S8 ready stays strict: a recovered pipeline head is still refused by 'ready'
+exit=1
+error: worktree HEAD '5806ddbdfe8b66238fd3e1bd294e89c94ae54bc1' does not match worker committed SHA '0aa844dec241e9614d5dbb712116344d8cebfaf2'
+================================================================================
+S9 real no-mistakes CLI integration: real failed run, real 'sync --recover' custody return, real 'status'
+real no-mistakes: no-mistakes version v1.106.1 (5732d1e) 2026-10-31T05:16:02Z
+worker committed = 315a571ee11529fb693bf47f4451c5cc7c01aa12
+--- no-mistakes init in a throwaway NM_HOME=/tmp/fm-lab.3NJ3oL/nm
+_  _ ____    _  _ _ ____ ___ ____ _  _ ____ ____
+|\ | |  |    |\/| | [__   |  |__| |_/  |___ [__ 
+| \| |__|    |  | | ___]  |  |  | | \_ |___ ___]
+
+  ✓ Gate initialized
+
+    repo  /tmp/fm-lab.3NJ3oL/wt
+    gate  no-mistakes → /tmp/fm-lab.3NJ3oL/nm/repos/6d061404516f.git
+  remote  /tmp/fm-lab.3NJ3oL/origin.git
+   skill  skipped: --skip-user-skill
+
+  Push through the gate with:
+  git push no-mistakes <branch>
+init exit=0
+--- real axi run (all agent steps skipped; expected to stop on the lab's non-code setup failure)
+run: failed
+run:
+  id: "01M8WCKMY8KCV8D236VKMC6RPW"
+  branch: fm/s9_real
+  status: failed
+  head: 315a571e
+  head_sha: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+  verification_plan: none
+  findings: none
+  steps[0]:
+branch_sync:
+  state: pipeline_owned
+  changed: false
+  local:
+    branch: fm/s9_real
+    head: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+    clean: true
+  pipeline:
+    run: "01M8WCKMY8KCV8D236VKMC6RPW"
+    status: failed
+    phase: pre_push
+    submitted_head: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+    current_head: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+    pushed_head: ""
+    pushed_at: 0
+    push_generation: 0
+  target:
+    kind: ""
+    remote: origin
+    url: /tmp/fm-lab.3NJ3oL/origin.git
+    ref: ""
+  remote:
+    observed_head: ""
+    freshness: pipeline_push
+    observed_at: 0
+  relation: equal
+  safety: blocked_pipeline_owned_recoverable
+  pr_state: none
+  note: the run finished failed with unpublished pipeline commits preserved in the local gate; recover custody before any local follow-up commit
+  next_action:
+    code: recover_custody
+    command: no-mistakes axi sync --recover
+outcome: failed
+error: "cannot evaluate disable_project_settings: failed to fetch or resolve trusted default branch \"main\" (refusing to run without reading the trusted config)"
+help[2]: "Commit post-pipeline follow-up work on top of the existing branch so every pipeline fix commit remains present. Never abort-and-restart, reset, or replace the branch in a way that drops prior gate-fix commits.","Before a post-pipeline local commit or fresh run, follow the exact structured `branch_sync.next_action.command`. A `sync` action may be a strict fast-forward or a content-equivalent diverged advance that anchors the pre-sync head before moving the branch with reset semantics. A `recover_custody` action may be ordinary `no-mistakes axi sync --recover` when unpublished pipeline commits are preserved in the local gate, or exact `no-mistakes axi sync --recover --keep-local` when a bound archive preserves a divergent later head while custody returns at the reported required head, or when that preserved head is unavailable and you are explicitly discarding the missing commits; never substitute one recovery command for the other. A `recover_remote_rewritten` action is exact `no-mistakes axi sync --recover` after a terminal run whose push target was force-rewritten outside the pipeline: it anchors the superseded pipeline head and rebinds only the recorded push binding to the re-verified live head, and refuses anything it cannot verify. An `adopt_published` action is exact `no-mistakes axi sync --adopt-published`: it verifies the configured push target already has the exact rebased local head, then updates only the stale gate lane. A `user_owned` state means cancellation released the branch before changing the submitted head: the exact branch and head are yours, immediately usable, and no sync action is needed. Process blocked or pipeline-owned states instead of improvising reset, stash, merge, rebase, force, or branch replacement."
+axi run exit=1
+--- real axi status next_action before recovery
+branch_sync:
+  state: pipeline_owned
+  changed: false
+  local:
+    branch: fm/s9_real
+--- bin/fm-deliver.sh s9_real sync --recover (real CLI)
+sync --recover exit=0
+branch_sync:
+  state: custody_returned
+  changed: false
+  recovered: true
+  local:
+    branch: fm/s9_real
+--- bin/fm-deliver.sh s9_real status (real CLI through fm-deliver)
+status exit=0
+branch_sync.state: custody_returned
+next_action.code: run_pipeline
+pipeline.current_head: 315a571ee11529fb693bf47f4451c5cc7c01aa12
+local.head:          315a571ee11529fb693bf47f4451c5cc7c01aa12
+(real CLI output saved as evidence real-nm-status-through-fm-deliver.toon)
+  ✓ daemon stopped
+
+================================================================================
+S10 end-to-end transient-failure story: run fails on push-auth after the pipeline adds review-fix commits, records the run-start head, then one command restarts on the recovered head
+worker 'done: committed' = 5d250ae26f215a309ba7323514b8dc383ec9a838 (HEAD, clean)
+--- first run (accepted on the exact worker sha), pipeline then adds fixes and hits a push-auth failure
+exit=0
+[fm-deliver] Running axi run in foreground...
+worktree HEAD now: d7478d50af9ddff88b27c5b344ab14de9f7f59d4  (pipeline fix commits)
+recorded blocker:
+head=5d250ae26f215a309ba7323514b8dc383ec9a838
+kind=push-auth
+axi status now reports custody_returned at the new head (as real 'sync --recover' does)
+no-mistakes calls:
+no-mistakes axi run --intent Implement the feature safely --skip push,pr,ci
+no-mistakes axi status
+--- restart without the retry flag must now be refused
+exit=1
+[fm-deliver] Proceeding on recovered pipeline head d7478d50af9ddff88b27c5b344ab14de9f7f59d4 (descends from worker committed SHA 5d250ae26f215a309ba7323514b8dc383ec9a838)
+error: the last run stopped on a non-code failure (push-auth); fix the cause and rerun with FM_DELIVER_RETRY=1 bin/fm-deliver.sh s10_e2e run rather than restarting from scratch
+--- the cause is fixed (push credentials repaired), then the one command the refusal names
+exit=0
+[fm-deliver] Proceeding on recovered pipeline head d7478d50af9ddff88b27c5b344ab14de9f7f59d4 (descends from worker committed SHA 5d250ae26f215a309ba7323514b8dc383ec9a838)
+[fm-deliver] Running axi run in foreground...
+no-mistakes calls (whole scenario):
+no-mistakes axi run --intent Implement the feature safely --skip push,pr,ci
+no-mistakes axi status
+no-mistakes axi status
+no-mistakes axi status
+no-mistakes axi run --intent Implement the feature safely --skip push,pr,ci
+no-mistakes axi status
+blocker file after retry: cleared

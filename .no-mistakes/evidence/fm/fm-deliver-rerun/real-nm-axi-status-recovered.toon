@@ -1,0 +1,42 @@
+run:
+  id: "01M8WCASVAXFYQJ9HQVV5BN8HD"
+  branch: fm/probe
+  status: failed
+  head: d68c459e
+  head_sha: d68c459e4564f4133025bd51573b6770d9f6f0bc
+  verification_plan: none
+  findings: none
+  steps[0]:
+branch_sync:
+  state: custody_returned
+  changed: false
+  local:
+    branch: fm/probe
+    head: d68c459e4564f4133025bd51573b6770d9f6f0bc
+    clean: true
+  pipeline:
+    run: "01M8WCASVAXFYQJ9HQVV5BN8HD"
+    status: failed
+    phase: ""
+    submitted_head: d68c459e4564f4133025bd51573b6770d9f6f0bc
+    current_head: d68c459e4564f4133025bd51573b6770d9f6f0bc
+    pushed_head: ""
+    pushed_at: 0
+    push_generation: 0
+  target:
+    kind: ""
+    remote: origin
+    url: /tmp/nmprobe-origin.git
+    ref: ""
+  remote:
+    observed_head: ""
+    freshness: pipeline_push
+    observed_at: 0
+  relation: equal
+  safety: custody_returned
+  pr_state: none
+  next_action:
+    code: run_pipeline
+    command: "no-mistakes axi run --intent \"<what the user set out to accomplish>\""
+outcome: failed
+error: "cannot evaluate disable_project_settings: failed to fetch or resolve trusted default branch \"main\" (refusing to run without reading the trusted config)"
