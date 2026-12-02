@@ -34,6 +34,14 @@ write_ntfy_cfg() {
   chmod 600 "$f"
 }
 
+mock_last_field() {  # <log> <title|body>
+  python3 -c '
+import json, sys
+lines = [l for l in open(sys.argv[1], encoding="utf-8").read().splitlines() if l.strip()]
+print(json.loads(lines[-1])[sys.argv[2]])
+' "$1" "$2"
+}
+
 # 1. Default-off & opt-in
 test_default_off() {
   local h mock_log rc=0
@@ -198,7 +206,55 @@ test_redaction_and_strict() {
   pass "redaction, 512-byte cap, plain English, and strict mode verified"
 }
 
-# 5. Cross-hook deduplication (Requirement D) & priority escalation
+# 5. Plain-English page text (Requirement C) for digest and alarm paths
+test_plain_english_pages() {
+  local h mock_log count title body
+  h=$(make_home plain)
+  mock_log="$h/mock.jsonl"
+  printf 'project=/tmp/shelfr\n' > "$h/state/t2.meta"
+  printf 'window=win-abc\nproject=/tmp/payouts\n' > "$h/state/w9.meta"
+
+  # An overdue decision queued for the morning digest names the project, not the
+  # internal task id, decision key, or age.
+  write_ntfy_cfg "$h/config" "posture_policy=always" "quiet_hours=22:00-07:00" "tz=UTC" "batch_secs=300"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796176800 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:billing" \
+    "check: open decision overdue: t2 key=billing age=3600s"
+  [ -s "$h/state/.ntfy-batch.jsonl" ] || fail "quiet hours should queue the overdue decision"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796198400 \
+    "$ROOT/bin/fm-notify.sh" flush-batch || fail "flush-batch failed"
+  body=$(mock_last_field "$mock_log" body)
+  if printf '%s' "$body" | grep -qE 't2|billing|key=|age=|open decision'; then
+    fail "morning summary leaked internal decision text: $body"
+  fi
+  printf '%s' "$body" | grep -q 'shelfr' || fail "morning summary should name the project: $body"
+
+  # The wedge alarm states the captain-facing outcome, never the daemon summary,
+  # marker path, or undelivered age.
+  : > "$mock_log"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" \
+    "$ROOT/bin/fm-notify.sh" hook wedge-alarm daemon
+  body=$(mock_last_field "$mock_log" body)
+  if printf '%s' "$body" | grep -qE 'WEDGED|undelivered|900s|subsuper-inject-wedged'; then
+    fail "wedge alarm leaked the daemon summary: $body"
+  fi
+  # A permanently-wedged task is named by its project, even though the wake key
+  # is the worker window target.
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" \
+    "$ROOT/bin/fm-notify.sh" hook wake stale win-abc "stale: PERMANENTLY-WEDGED: FM_WEDGE_MAX_ESCALATIONS=3 reached"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 2 ] || fail "expected wedge alarm plus permanently-wedged page, got $count"
+  title=$(mock_last_field "$mock_log" title)
+  body=$(mock_last_field "$mock_log" body)
+  if printf '%s %s' "$title" "$body" | grep -q 'win-abc'; then
+    fail "permanently-wedged page leaked the window target: $title / $body"
+  fi
+  printf '%s' "$body" | grep -q 'payouts' || fail "permanently-wedged page should name the project: $body"
+
+  pass "digest and alarm pages use plain captain-facing wording"
+}
+
+# 6. Cross-hook deduplication (Requirement D) & priority escalation
 test_cross_hook_dedupe() {
   local h mock_log count
   h=$(make_home dedupe)
@@ -206,16 +262,25 @@ test_cross_hook_dedupe() {
   write_ntfy_cfg "$h/config" "posture_policy=always"
   printf 'project=shelfr\n' > "$h/state/t1.meta"
 
-  # The same decision reaching Hook B (captain-hold) and Hook D (branch-captain) pages ONCE
+  # The same decision re-reported by Hook B pages once
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10000 \
     "$ROOT/bin/fm-notify.sh" hook captain-hold t1 "Pick database engine" "" 0
-  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10010 \
-    "$ROOT/bin/fm-notify.sh" hook branch-captain t1 1 "Held for captain: pick database engine"
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10015 \
     "$ROOT/bin/fm-notify.sh" hook captain-hold t1 "Pick database engine" "" 0
-
   count=$(wc -l < "$mock_log" | tr -d ' ')
-  [ "$count" -eq 1 ] || fail "one decision across captain-hold and branch-captain should page once, got $count"
+  [ "$count" -eq 1 ] || fail "re-notifying one decision should page once, got $count"
+
+  # Two distinct branch-captain verdicts for one task are distinct decisions and each page once
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10010 \
+    "$ROOT/bin/fm-notify.sh" hook branch-captain t1 1 "Held for captain: pick database engine"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10012 \
+    "$ROOT/bin/fm-notify.sh" hook branch-captain t1 1 "Held for captain: pick database engine"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 2 ] || fail "one branch verdict should page once, got $count"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10014 \
+    "$ROOT/bin/fm-notify.sh" hook branch-captain t1 2 "Held for captain: choose rollout order"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 3 ] || fail "two distinct verdicts for one task should each page, got $count"
 
   # Two distinct decisions for one origin task are two decisions and each pages once
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10020 \
@@ -223,7 +288,7 @@ test_cross_hook_dedupe() {
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10030 \
     "$ROOT/bin/fm-notify.sh" hook captain-hold t1-decision-cache "Pick cache engine" "" 0 t1
   count=$(wc -l < "$mock_log" | tr -d ' ')
-  [ "$count" -eq 3 ] || fail "two decisions held for one origin should each page, got $count"
+  [ "$count" -eq 5 ] || fail "two decisions held for one origin should each page, got $count"
 
   # Two overdue decisions on one task are distinct decisions and each pages once
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10040 \
@@ -231,13 +296,19 @@ test_cross_hook_dedupe() {
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10050 \
     "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:cache" "check: open decision overdue: t2 key=cache age=600s"
   count=$(wc -l < "$mock_log" | tr -d ' ')
-  [ "$count" -eq 5 ] || fail "two overdue decisions on one task should each page, got $count"
+  [ "$count" -eq 7 ] || fail "two overdue decisions on one task should each page, got $count"
 
   # Priority escalation (P3 -> P5) bypasses cooldown
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10060 \
     "$ROOT/bin/fm-notify.sh" hook captain-hold t1 "Destructive migration approval" "" 1
   count=$(wc -l < "$mock_log" | tr -d ' ')
-  [ "$count" -eq 6 ] || fail "priority escalation to P5 should bypass cooldown"
+  [ "$count" -eq 8 ] || fail "priority escalation to P5 should bypass cooldown"
+
+  # An overdue reminder must not page again for a decision that already paged and is still open
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=17240 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db age=7800s"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 8 ] || fail "an open decision should not re-page on an overdue reminder, got $count"
 
   # PR reaching Hook C (pr-ready) and Hook D (branch-captain with same URL) pages ONCE
   : > "$mock_log"
@@ -294,7 +365,7 @@ test_noise_control_and_posture() {
 
   # P5 breaks through quiet hours
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796176820 \
-    "$ROOT/bin/fm-notify.sh" hook wedge-alarm "Daemon stalled" daemon
+    "$ROOT/bin/fm-notify.sh" hook wedge-alarm daemon
   count=$(wc -l < "$mock_log" | tr -d ' ')
   [ "$count" -eq 1 ] || fail "P5 must send immediately during quiet hours"
 
@@ -507,6 +578,11 @@ SH
   ) || fail "wedge_alarm_notify ntfy fallback failed"
   grep -q '"class":"wedge_alarm"' "$mock_log" \
     || fail "wedge_alarm_notify ntfy fallback did not page"
+  local alarm_body
+  alarm_body=$(mock_last_field "$mock_log" body)
+  if printf '%s' "$alarm_body" | grep -qE 'WEDGED|undelivered|900s|subsuper-inject-wedged'; then
+    fail "wedge_alarm_notify ntfy fallback leaked the daemon summary: $alarm_body"
+  fi
 
   pass "AFK contract, secondmate non-inheritance, CLI status/dry-run, and wedge-alarm verified"
 }
@@ -516,6 +592,7 @@ fm_test_run \
   test_config_validation \
   test_filtering_and_priority \
   test_redaction_and_strict \
+  test_plain_english_pages \
   test_cross_hook_dedupe \
   test_noise_control_and_posture \
   test_http_reliability \

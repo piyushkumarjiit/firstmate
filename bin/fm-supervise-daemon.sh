@@ -1232,11 +1232,11 @@ wedge_alarm_via_command() {  # <cmd> <summary>
   return 1
 }
 
-wedge_alarm_via_ntfy() {  # <summary>
-  local summary=$1 cfg="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" st="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+wedge_alarm_via_ntfy() {  # <summary ignored; the notifier pages fixed captain wording>
+  local cfg="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" st="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
   [ -e "$cfg/ntfy" ] || return 0
   FM_STATE_OVERRIDE="$st" FM_CONFIG_OVERRIDE="$cfg" \
-    "$FM_DAEMON_DIR/fm-notify.sh" hook wedge-alarm "$summary" daemon || true
+    "$FM_DAEMON_DIR/fm-notify.sh" hook wedge-alarm daemon || true
 }
 
 wedge_alarm_emit() {  # <channel> <summary>

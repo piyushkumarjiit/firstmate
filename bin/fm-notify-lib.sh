@@ -331,10 +331,26 @@ else:
 }
 
 fm_notify_resolve_project() {
-  local task_id=${1:-} origin=${2:-} meta="" proj=""
+  local task_id=${1:-} origin=${2:-} meta="" proj="" m line
   if [ -n "$task_id" ] && [ -f "$STATE/$task_id.meta" ]; then
     meta="$STATE/$task_id.meta"
-  elif [ -n "$origin" ] && [ -f "$STATE/$origin.meta" ]; then
+  elif [ -n "$task_id" ]; then
+    for m in "$STATE"/*.meta; do
+      [ -f "$m" ] || continue
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          window=*|terminal=*|t3_thread_id=*)
+            if [ "${line#*=}" = "$task_id" ]; then
+              meta=$m
+              break
+            fi
+            ;;
+        esac
+      done < "$m"
+      [ -z "$meta" ] || break
+    done
+  fi
+  if [ -z "$meta" ] && [ -n "$origin" ] && [ -f "$STATE/$origin.meta" ]; then
     meta="$STATE/$origin.meta"
   fi
   if [ -n "$meta" ]; then
@@ -393,12 +409,6 @@ fm_notify_class_defaults() {
       FM_CLS_STRICT_TITLE="Login needed"
       FM_CLS_STRICT_BODY="Authentication needed - check Firstmate session"
       ;;
-    failure_blocker)
-      FM_CLS_PRIORITY=4
-      FM_CLS_TAGS="x,warning"
-      FM_CLS_STRICT_TITLE="Attention needed"
-      FM_CLS_STRICT_BODY="Blocker or failure - check Firstmate session"
-      ;;
     decision_needed)
       if [ "$posture" = "away" ]; then
         FM_CLS_PRIORITY=4
@@ -426,14 +436,17 @@ fm_notify_class_defaults() {
 
 fm_notify_dedupe_cooldown() {
   case "$1" in
-    review_ready|decision_needed) printf '1800\n' ;;
-    failure_blocker|credential_needed) printf '900\n' ;;
+    review_ready) printf '1800\n' ;;
+    decision_needed) printf '86400\n' ;;
+    credential_needed) printf '900\n' ;;
     wedge_alarm|security_destructive) printf '300\n' ;;
     *) printf '300\n' ;;
   esac
 }
 
-# Returns 0 if allowed to send, 1 if deduped within cooldown (unless an urgent priority-5 escalation outranks it).
+# Returns 0 if allowed to send, 1 if deduped within cooldown (unless an urgent
+# priority-5 escalation outranks it). decision_needed holds its record for the
+# full retained window so an open decision pages once, not once per reminder.
 fm_notify_dedupe_check_locked() {
   local dedupe_key=$1 priority=$2 cls=$3 now=$4
   local file="$STATE/.ntfy-dedupe.tsv" cooldown cutoff tmp found_prio=-1
