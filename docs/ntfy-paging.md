@@ -68,6 +68,9 @@ Run `bin/fm-notify.sh test --priority 5` to verify urgent DND behavior if you en
 - **`posture_policy=away_and_urgent` (default):** Priority 4 and 5 events page anytime; priority 3 events (`review_ready`, routine `decision_needed`) page only while `/afk` is active.
   Other options are `always` (all classes anytime) and `away_only` (suppress all paging while present or in `/quiet`).
 - **`quiet_hours=22:00-07:00` and `quiet_allow_high=false`:** Only priority 5 pages break through quiet hours; everything lower, including the priority 4 stuck-task page, queues and arrives in one summary after quiet hours end.
+  Set `quiet_allow_high=true` to let priority 4 through, and `tz` (for example `America/New_York`) to read the window in that zone instead of the host's local time.
+- **`rate_max_per_hour=12` and `rate_max_per_day=80`:** Cap pages below priority 5 per hour and per day; an alert still goes out unless 200 pages went out in the last day.
+  A page over the cap is dropped, and at most one `Paging throttled` notice an hour says so.
 - **`immediate_review=true`:** Pages `review_ready` as soon as it arrives instead of holding it for the batch digest; the default `false` batches it with the rest.
 - **`redact_mode=standard` (default):** Sends the project name, a scrubbed one-line summary (capped at 512 bytes), and the canonical PR URL.
   Set `redact_mode=strict` on client-isolated homes to send only the generic event class and home label with no project names or URLs.
