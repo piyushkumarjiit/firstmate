@@ -990,9 +990,7 @@ handle_gate_or_outcome() {
       local now
       now=$(date +%s)
       if classify_blocker "$status_toon" "$dlog" "$log_offset"; then
-        local block_head
-        block_head=$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)
-        printf 'head=%s\nkind=%s\n' "${block_head:-$ACTUAL_SHA}" "$BLOCKER_KIND" > "$BLOCKER_FILE"
+        printf 'head=%s\nkind=%s\n' "$ACTUAL_SHA" "$BLOCKER_KIND" > "$BLOCKER_FILE"
         echo "blocked [at=$now]: $BLOCKER_TEXT; run not restarted" >> "$stat_file"
         echo "[fm-deliver] Non-code failure ($BLOCKER_KIND); not restarting the run" >> "$dlog"
         report_herdr_deliver_state blocked "$BLOCKER_KIND" || true
