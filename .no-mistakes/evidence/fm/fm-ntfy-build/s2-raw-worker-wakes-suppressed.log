@@ -1,0 +1,7 @@
+== S2 (adversarial): raw worker status wakes and routine stale wakes must never page ==
+phone pages (0):
+state files: batch=0 rate=0 dedupe=0
+audit rows before=2 after=2
+PASS  eight raw worker/stale/heartbeat wakes produced zero phone pages
+PASS  the wake path appended no ntfy audit row for raw worker events
+PASS  no batch rows were queued for raw worker events

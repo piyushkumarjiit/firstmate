@@ -1,0 +1,26 @@
+== S3 (adversarial, intent B): priority 5 only from an explicit signal ==
+-- keyword-heavy hold with no explicit signal --
+t3
+hold rc=0
+phone pages (1):
+  1. P4 [[FM] Decision needed: payouts] click=- body='payouts: Please force drop prod and delete the old database during migration?. Action: Reply in Firstmate session.'
+PASS  delete/drop/prod/force words alone do not reach priority 5
+PASS  keyword-heavy hold stays a decision_needed class
+-- same hold raised with the explicit --security-destructive flag --
+t4
+hold rc=0
+phone pages (2):
+  1. P4 [[FM] Decision needed: payouts] click=- body='payouts: Please force drop prod and delete the old database during migration?. Action: Reply in Firstmate session.'
+  2. P5 [[FM] Security approval: payouts] click=- body='payouts: Approve the destructive database migration. Action: Reply in Firstmate session.'
+PASS  explicit --security-destructive pages at priority 5
+PASS  explicit signal uses security approval wording
+PASS  security page carries the shield/warning tags
+-- away-mode wedge alarm via the supervise daemon Hook E path --
+wedge rc=0
+phone pages (3):
+  1. P4 [[FM] Decision needed: payouts] click=- body='payouts: Please force drop prod and delete the old database during migration?. Action: Reply in Firstmate session.'
+  2. P5 [[FM] Security approval: payouts] click=- body='payouts: Approve the destructive database migration. Action: Reply in Firstmate session.'
+  3. P5 [[FM] Supervisor stalled] click=- body='Firstmate could not hand off away-mode updates, so supervision is stalled. Action: Open Firstmate session to inspect.'
+PASS  wedge alarm pages at priority 5
+PASS  wedge alarm uses fixed plain captain wording
+PASS  wedge alarm leaks no daemon summary, marker path, or age

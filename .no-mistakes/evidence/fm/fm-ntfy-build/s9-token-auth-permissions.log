@@ -1,0 +1,28 @@
+== S9 (adversarial, spec Q1): optional token auth; group/world-readable secrets are refused ==
+sent (HTTP 200)
+test rc=0
+phone pages (1):
+  1. P3 [[FM] Test notification] click=- body='Test page from Firstmate (priority 3).'
+PASS  the configured token is sent as a bearer credential
+PASS  the publish goes to the configured topic path
+-- a group/world-readable token file must be refused --
+fm-notify test: config/ntfy-token permissions too open (must be 0600)
+test rc=2
+PASS  a world-readable token file blocks paging
+-- the topic and token never reach the audit log --
+PASS  audit log contains no topic or token
+-- status --
+enabled: true
+server: 127.0.0.1:42951
+posture: away
+posture_policy: away_and_urgent
+redact_mode: standard
+batch_count: 0
+sent_1h: 0
+sent_24h: 0
+recent_logs:
+{"epoch":1796237534,"iso":"2026-12-02T18:52:14Z","outcome":"sent","http_status":200,"attempts":1,"class":"review_ready","priority":3,"posture":"away","task":"t10","dedupe_key":"pr:9425a431","title":"[FM] Review ready: client-portal","server":"127.0.0.1:42951"}
+{"epoch":1796237561,"iso":"2026-12-02T18:52:41Z","outcome":"sent","http_status":200,"attempts":1,"class":"review_ready","priority":3,"posture":"away","task":"t10","dedupe_key":"pr:68beb014","title":"[ClientA] Review ready","server":"127.0.0.1:42951"}
+{"epoch":1796237562,"iso":"2026-12-02T18:52:42Z","outcome":"suppressed_posture","http_status":0,"attempts":0,"class":"review_ready","priority":3,"posture":"present","task":"t10","dedupe_key":"pr:b329a6fe","title":"[FM] Review ready: client-portal","server":"127.0.0.1:42951"}
+{"epoch":1796237564,"iso":"2026-12-02T18:52:44Z","outcome":"sent","http_status":200,"attempts":1,"class":"review_ready","priority":3,"posture":"away","task":"t10","dedupe_key":"pr:9425a431","title":"[FM] Review ready: client-portal","server":"127.0.0.1:42951"}
+{"epoch":1796237578,"iso":"2026-12-02T18:52:58Z","outcome":"sent","http_status":200,"attempts":1,"class":"review_ready","priority":3,"posture":"away","task":"test","dedupe_key":"","title":"[FM] Test notification","server":"127.0.0.1:42951"}

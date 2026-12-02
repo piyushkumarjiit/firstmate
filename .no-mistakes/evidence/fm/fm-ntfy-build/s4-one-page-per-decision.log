@@ -1,0 +1,30 @@
+== S4 (intent D): one page per decision/PR across hooks ==
+-- a PR that reaches Hook C (pr-ready) and Hook D (branch-captain) --
+phone pages (1):
+  1. P3 [[FM] Review ready: baymap] click=https://github.com/org/baymap/pull/42 body='baymap: Pull request #42 is ready for review. Action: Open PR to review or merge.'
+PASS  one PR across pr-ready and branch-captain pages exactly once
+-- the same PR reaching the hooks in the opposite order --
+phone pages (1):
+  1. P4 [[FM] Decision needed: baymap] click=https://github.com/org/baymap/pull/43 body='baymap: PR ready at https://github.com/org/baymap/pull/43. Action: Reply in Firstmate session.'
+PASS  one PR across branch-captain then pr-ready still pages once
+-- two different captain verdicts for the same task --
+phone pages (2):
+  1. P4 [[FM] Decision needed: baymap] click=- body='baymap: Held for captain: pick the database engine. Action: Reply in Firstmate session.'
+  2. P4 [[FM] Decision needed: baymap] click=- body='baymap: Held for captain: choose the rollout order. Action: Reply in Firstmate session.'
+PASS  each distinct verdict pages once and repeats stay quiet
+PASS  the second verdict is actually on the phone
+-- one open overdue decision re-emitted by the wake path --
+phone pages (1):
+  1. P4 [[FM] Decision needed: baymap] click=- body='baymap has an overdue decision waiting for you. Action: Reply in Firstmate session.'
+PASS  three overdue reminders for one open decision page once
+-- the decision is answered and the same key is opened later --
+phone pages (2):
+  1. P4 [[FM] Decision needed: baymap] click=- body='baymap has an overdue decision waiting for you. Action: Reply in Firstmate session.'
+  2. P4 [[FM] Decision needed: baymap] click=- body='baymap has an overdue decision waiting for you. Action: Reply in Firstmate session.'
+PASS  a new decision reusing the key pages again
+PASS  no page ever leaks the task id, decision key, or age
+-- the same captain-hold occurrence re-reported --
+phone pages (2):
+  1. P4 [[FM] Decision needed: baymap] click=- body='baymap: Approve the rollout. Action: Reply in Firstmate session.'
+  2. P4 [[FM] Decision needed: baymap] click=- body='baymap: Approve the rollout. Action: Reply in Firstmate session.'
+PASS  one hold occurrence pages once while a new occurrence pages

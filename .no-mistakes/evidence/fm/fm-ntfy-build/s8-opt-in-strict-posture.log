@@ -1,0 +1,32 @@
+== S8: paging is default-off, client strict mode hides detail, /afk turns routine paging on ==
+-- a home with no config/ntfy --
+fm-notify test: config/ntfy absent
+test rc=2
+t10
+hold rc=0
+PASS  an unconfigured home pages nothing (opt-in default off)
+-- kill switch on a configured home --
+PASS  FM_NTFY_DISABLED=1 sends nothing even when configured
+-- client strict mode --
+phone pages (1):
+  1. P3 [[ClientA] Review ready] click=- body='Pull request ready for review - check Firstmate session'
+PASS  strict mode pages the generic class under the client label
+PASS  strict mode body carries no project or PR URL
+PASS  strict mode sends no click-through URL
+-- posture: present vs /afk, through the real fm-afk-contract --
+phone pages (0):
+PASS  routine PR-ready is suppressed while present
+Away posture recorded at 2026-12-02T18:52:44Z: ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone. Your away instructions are recorded verbatim; the away session will carry them out where it can, and anything it is unsure of, or that needs you, waits for your return. Destructive, irreversible, and security-sensitive actions are never pre-authorizable, whatever the words say. Expected return: not given. Spend cap: 11 concurrent workers.
+Away posture (recorded):
+  entered: 2026-12-02T18:52:44Z
+  expected return: not given
+  spend cap: 11 concurrent workers
+  reach: ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone.
+  your words (verbatim):
+    Back Monday
+PASS  /afk contract records ntfy as the reach channel
+PASS  /afk announcement tells the captain paging reaches the phone
+phone pages (1):
+  1. P3 [[FM] Review ready: client-portal] click=https://github.com/org/client-portal/pull/79 body='client-portal: Pull request #79 is ready for review. Action: Open PR to review or merge.'
+PASS  the same routine PR-ready pages once /afk is active
+PASS  the away PR page names the project and PR number

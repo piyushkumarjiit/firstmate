@@ -1,0 +1,17 @@
+== S7 (intent A): the four allowed wake-path captain events page, plain English ==
+-- startup reports NEEDS_GH_AUTH --
+-- secondmate wake loop stalled --
+-- secondmate auto-relaunch failed --
+-- permanently wedged task, keyed by its tmux window --
+phone pages (4):
+  1. P4 [[FM] Login needed: GitHub] click=- body='GitHub CLI authentication is needed before Firstmate can continue. Action: Run gh auth login in Firstmate.'
+  2. P5 [[FM] Supervisor stalled] click=- body='Secondmate m1 wake loop is stalled and needs attention. Action: Open Firstmate session to inspect.'
+  3. P5 [[FM] Supervisor stalled] click=- body='Secondmate m1 failed to auto-relaunch. Action: Open Firstmate session to inspect.'
+  4. P4 [[FM] Task stuck: payouts] click=- body='payouts has a stuck task that needs attention. Action: Open Firstmate session to inspect.'
+PASS  all four captain wake-path events reach the phone
+PASS  NEEDS_GH_AUTH pages priority 4 login wording
+PASS  stalled secondmate pages priority 5 supervisor wording
+PASS  failed auto-relaunch pages priority 5 supervisor wording
+PASS  permanently wedged task is named by its project, not the window id
+PASS  permanently wedged page is priority 4 and not a supervisor-stalled claim
+PASS  no page leaks window ids, marker text, or internal verbs

@@ -1,0 +1,26 @@
+== S6 (branch fix): a rate-limited flush keeps queued items; an admitted failed flush spends one slot ==
+state files: batch=2 rate=0 dedupe=2
+-- hourly cap already reached when quiet hours end --
+flush rc=0
+phone pages (0):
+state files: batch=2 rate=12 dedupe=2
+PASS  a locally rate-limited flush sends nothing
+PASS  a locally rate-limited flush keeps all queued rows for later
+-- next hour: the flush is admitted but delivery fails (HTTP 500) --
+flush rc=1
+http attempts seen by the emulator: 3
+phone pages (3):
+  1. P2 [[FM] Summary (2 waiting)] click=- body='baymap: PR #61 ready for review; baymap: Pick the queue backend'
+  2. P2 [[FM] Summary (2 waiting)] click=- body='baymap: PR #61 ready for review; baymap: Pick the queue backend'
+  3. P2 [[FM] Summary (2 waiting)] click=- body='baymap: PR #61 ready for review; baymap: Pick the queue backend'
+state files: batch=0 rate=1 dedupe=2
+PASS  an admitted flush attempts delivery three times then gives up
+PASS  an admitted flush drops its rows even when delivery fails
+PASS  one failed flush attempt spends exactly one rate slot
+second flush rc=0
+PASS  a cleared queue does not retry and spends no further rate slot
+-- audit --
+{"epoch":1796237458,"iso":"2026-12-02T18:50:58Z","outcome":"suppressed_quiet","http_status":0,"attempts":0,"class":"review_ready","priority":3,"posture":"away","task":"t9","dedupe_key":"pr:96b45ebc","title":"[FM] Review ready: baymap","server":"127.0.0.1:42951"}
+{"epoch":1796237460,"iso":"2026-12-02T18:51:00Z","outcome":"suppressed_quiet","http_status":0,"attempts":0,"class":"decision_needed","priority":4,"posture":"away","task":"t9","dedupe_key":"decision:t9:1","title":"[FM] Decision needed: baymap","server":"127.0.0.1:42951"}
+{"epoch":1796237461,"iso":"2026-12-02T18:51:01Z","outcome":"rate_limited_local","http_status":0,"attempts":0,"class":"away_waiting","priority":2,"posture":"away","task":"","dedupe_key":"","title":"[FM] Summary (2 waiting)","server":"127.0.0.1:42951"}
+{"epoch":1796237462,"iso":"2026-12-02T18:51:02Z","outcome":"failed_http","http_status":500,"attempts":3,"class":"away_waiting","priority":2,"posture":"away","task":"","dedupe_key":"","title":"[FM] Summary (2 waiting)","server":"127.0.0.1:42951"}

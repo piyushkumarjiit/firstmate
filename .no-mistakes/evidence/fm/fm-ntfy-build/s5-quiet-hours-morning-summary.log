@@ -1,0 +1,24 @@
+== S5 (spec Q3 + intent C): quiet hours queue routine pages into one plain morning summary ==
+quiet window 00:00-23:59 UTC, now 18:50Z
+-- a routine away decision and a PR-ready during quiet hours --
+t7
+hold rc=0
+phone pages (0):
+state files: batch=2 rate=0 dedupe=2
+PASS  routine P4 decision during quiet hours is queued, not paged
+PASS  both routine items are queued for the digest
+-- an urgent security-destructive ask during quiet hours --
+phone pages (1):
+  1. P5 [[FM] Security approval: ledger] click=- body='ledger: Approve the destructive migration. Action: Reply in Firstmate session.'
+PASS  priority 5 breaks through quiet hours
+PASS  the quiet-hours breakthrough is the security approval
+-- quiet hours end; the watcher flushes the digest --
+flush rc=0
+phone pages (1):
+  1. P2 [[FM] Summary (2 waiting)] click=- body='baymap: Pick the cache engine; ledger: PR #55 ready for review'
+state files: batch=0 rate=2 dedupe=3
+PASS  the morning digest is one summary page at priority 2
+PASS  the digest carries the awaiting item count
+PASS  the digest names both projects in plain English
+PASS  the digest leaks no task id or internal status text
+PASS  the flush drained the queue

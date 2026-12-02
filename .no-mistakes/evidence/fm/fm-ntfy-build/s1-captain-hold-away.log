@@ -1,0 +1,19 @@
+== S1: captain hold raised through the real fm-captain-hold CLI while /afk ==
+t1
+hold rc=0
+t2
+hold rc=0
+phone pages (2):
+  1. P4 [[FM] Decision needed: baymap] click=- body='baymap: Choose the database engine before launch. Action: Reply in Firstmate session.'
+  2. P4 [[FM] Decision needed: ledger] click=- body='ledger: Approve rotating the deploy key (token=[REDACTED] [REDACTED]). Action: Reply in Firstmate session.'
+state files: batch=0 rate=2 dedupe=2
+-- audit --
+{"epoch":1796237260,"iso":"2026-12-02T18:47:40Z","outcome":"sent","http_status":200,"attempts":1,"class":"decision_needed","priority":4,"posture":"away","task":"t1","dedupe_key":"decision:t1:1","title":"[FM] Decision needed: baymap","server":"127.0.0.1:42951"}
+{"epoch":1796237265,"iso":"2026-12-02T18:47:45Z","outcome":"sent","http_status":200,"attempts":1,"class":"decision_needed","priority":4,"posture":"away","task":"t2","dedupe_key":"decision:t2:1","title":"[FM] Decision needed: ledger","server":"127.0.0.1:42951"}
+PASS  two captain holds while /afk produced two phone pages
+PASS  first page names the project in plain English
+PASS  away decision pages at priority 4
+PASS  page body is captain-facing wording
+PASS  page leaks no task id or raw wake type
+PASS  secrets in the hold reason are scrubbed on the phone
+PASS  second hold names its own project
