@@ -558,7 +558,7 @@ cmd_hook() {
               "GitHub CLI authentication is needed before Firstmate can continue. Action: Run gh auth login in Firstmate." \
               4 "key,lock" "" "startup-network" "credential:github" 0 0 1 "GitHub" "GitHub login needed"
           elif case "$key:$payload" in open-decision:*|*:*"open decision overdue:"*) true ;; *) false ;; esac; then
-            local d_task="" d_key="" proj
+            local d_task="" d_key="" d_opened="" proj
             if case "$key" in open-decision:*) true ;; *) false ;; esac; then
               d_task=${key#open-decision:}
               case "$d_task" in
@@ -568,10 +568,11 @@ cmd_hook() {
               d_task=$(printf '%s' "$payload" | sed -n 's/.*open decision overdue: \([^ ]*\).*/\1/p')
               d_key=$(printf '%s' "$payload" | sed -n 's/.* key=\([^ ]*\).*/\1/p')
             fi
+            d_opened=$(printf '%s' "$payload" | sed -n 's/.* opened=\([0-9][0-9]*\).*/\1/p')
             proj=$(fm_notify_resolve_project "$d_task")
             fm_notify_dispatch "decision_needed" "[$FM_NTFY_LABEL] Decision needed: $proj" \
               "$proj has an overdue decision waiting for you. Action: Reply in Firstmate session." \
-              "" "question" "" "$d_task" "decision:${d_task:-overdue}:${d_key:-overdue}" 0 0 1 "$proj" "Decision is overdue"
+              "" "question" "" "$d_task" "decision:${d_task:-overdue}:${d_key:-overdue}:${d_opened:-unknown}" 0 0 1 "$proj" "Decision is overdue"
           elif case "$payload" in *"secondmate wake-loop stalled:"*) true ;; *) false ;; esac; then
             local mate
             mate=$(printf '%s' "$payload" | sed -n 's/.*mate=\([^ ]*\).*/\1/p')

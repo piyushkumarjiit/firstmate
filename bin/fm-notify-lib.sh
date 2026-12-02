@@ -446,7 +446,7 @@ fm_notify_dedupe_cooldown() {
 
 # Returns 0 if allowed to send, 1 if deduped within cooldown (unless an urgent
 # priority-5 escalation outranks it). decision:* keys are retained for 30 days
-# so an open decision (same id+occurrence) never re-pages across reminders.
+# so one decision (same identity) never re-pages across reminders.
 fm_notify_dedupe_check_locked() {
   local dedupe_key=$1 priority=$2 cls=$3 now=$4
   local file="$STATE/.ntfy-dedupe.tsv" cooldown cutoff decision_cutoff row_cutoff tmp found_prio=-1

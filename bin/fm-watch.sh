@@ -123,7 +123,7 @@
 #                          steering-inbox recovery; bin/fm-task-inbox-lib.sh owns
 #                          delivery-attempt, busy-deferral, and unavailable-endpoint policy
 #   check: <script>: <out> authenticated check output, always actionable
-#   check: open decision overdue: <task> key=<key> age=<seconds>s
+#   check: open decision overdue: <task> key=<key> opened=<epoch> age=<seconds>s
 #                          opt-in config/open-decision-reminders record-age
 #                          backstop, independent of pane and branch state;
 #                          open_decision_reminder_tick owns its bounded repeats
@@ -3007,7 +3007,7 @@ $open
 EOF
   done
   if [ -n "$due_task" ]; then
-    reason="check: open decision overdue: $due_task key=$due_key age=$((now - due_opened))s"
+    reason="check: open decision overdue: $due_task key=$due_key opened=$due_opened age=$((now - due_opened))s"
     fm_wake_append check "open-decision:$due_task:$due_key" "$reason" || return 1
     rows=$(printf '%s' "$rows" | awk -F '\t' -v OFS='\t' -v task="$due_task" -v key="$due_key" \
       -v now="$now" -v delay="$due_delay" '{ if (($1 "") == (task "") && ($2 "") == (key "")) { $4=now; $5=delay } print }') || return 1

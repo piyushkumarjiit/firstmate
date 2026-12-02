@@ -43,7 +43,7 @@ test_oldest_and_backoff() {
   [ "$(count_wakes)" = 0 ] || fail "not-yet-overdue key queued a reminder"
   open_decision_reminder_tick 1200
   [ "$(count_wakes)" = 1 ] || fail "oldest overdue key did not queue exactly one wake"
-  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: z-worker key=older age=200s' ] \
+  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: z-worker key=older opened=1000 age=200s' ] \
     || fail "reminder did not select the oldest durable record: $OPEN_DECISION_REMINDER"
   open_decision_reminder_tick 1200
   [ "$(count_wakes)" = 2 ] || fail "another overdue key inherited the oldest key's backoff"
@@ -82,12 +82,12 @@ assert_distinct_reminder_identities() {  # <older-task> <older-key> <newer-task>
     open_decision_reminder_tick "$now"
     count=$((count + 1))
     [ "$(count_wakes)" = "$count" ] || fail "older numeric-looking identity did not become due"
-    [ "$OPEN_DECISION_REMINDER" = "check: open decision overdue: $older_task key=$older_key age=$((now - 1000))s" ] \
+    [ "$OPEN_DECISION_REMINDER" = "check: open decision overdue: $older_task key=$older_key opened=1000 age=$((now - 1000))s" ] \
       || fail "older numeric-looking identity was not selected: $OPEN_DECISION_REMINDER"
     open_decision_reminder_tick "$((now + 1))"
     count=$((count + 1))
     [ "$(count_wakes)" = "$count" ] || fail "distinct numeric-looking identity inherited another identity's backoff"
-    [ "$OPEN_DECISION_REMINDER" = "check: open decision overdue: $newer_task key=$newer_key age=$((now + 1 - 1050))s" ] \
+    [ "$OPEN_DECISION_REMINDER" = "check: open decision overdue: $newer_task key=$newer_key opened=1050 age=$((now + 1 - 1050))s" ] \
       || fail "newer numeric-looking identity was not selected: $OPEN_DECISION_REMINDER"
     open_decision_reminder_tick "$((now + 1))"
     [ "$(count_wakes)" = "$count" ] || fail "numeric-looking identity repeated without waiting"
@@ -172,7 +172,7 @@ test_relayed_captain_hold_until_rearms() {
   [ "$(count_wakes)" = 0 ] || fail "a dated relayed hold reminded before its date: $(cat "$FM_WAKE_QUEUE")"
   open_decision_reminder_tick 86400
   [ "$(count_wakes)" = 1 ] || fail "a dated relayed hold did not re-arm on its date"
-  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: dated key=captain-hold-api-1 age=85400s' ] \
+  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: dated key=captain-hold-api-1 opened=1000 age=85400s' ] \
     || fail "the re-armed reminder named the wrong key: $OPEN_DECISION_REMINDER"
   open_decision_reminder_tick 86400
   [ "$(count_wakes)" = 1 ] || fail "an [until=] date written in note prose re-armed a relayed hold"
@@ -197,13 +197,13 @@ test_unchanged_republish_keeps_backoff() {
   [ "$(count_wakes)" = 2 ] || fail "an unchanged republish restarted the backoff at the threshold"
   open_decision_reminder_tick 1500
   [ "$(count_wakes)" = 3 ] || fail "the preserved backoff did not expire"
-  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: worker key=api age=500s' ] \
+  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: worker key=api opened=1000 age=500s' ] \
     || fail "an unchanged republish lost the decision's first opened time: $OPEN_DECISION_REMINDER"
   # The next delay is now 400s, so only a new episode fires at 1700.
   printf 'needs-decision [at=1600] [key=api]: choose differently\n' >> "$STATE/worker.status"
   open_decision_reminder_tick 1700
   [ "$(count_wakes)" = 4 ] || fail "a changed note inherited the previous episode's backoff"
-  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: worker key=api age=100s' ] \
+  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: worker key=api opened=1600 age=100s' ] \
     || fail "a changed note did not start a new episode: $OPEN_DECISION_REMINDER"
   open_decision_reminder_tick 1800
   [ "$(count_wakes)" = 5 ] || fail "the new episode did not repeat"
@@ -211,7 +211,7 @@ test_unchanged_republish_keeps_backoff() {
   printf 'blocked [at=1810] [key=api]: choose differently\n' >> "$STATE/worker.status"
   open_decision_reminder_tick 1910
   [ "$(count_wakes)" = 6 ] || fail "a changed verb inherited the previous episode's backoff"
-  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: worker key=api age=100s' ] \
+  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: worker key=api opened=1810 age=100s' ] \
     || fail "a changed verb did not start a new episode: $OPEN_DECISION_REMINDER"
   pass "an unchanged republish keeps its backoff while a changed verb or note restarts it"
 }
@@ -237,7 +237,7 @@ test_resolved_same_text_reopen_starts_fresh() {
   [ "$(count_wakes)" = 2 ] || fail "a reopened key reminded before the threshold"
   restarted_tick 5100
   [ "$(count_wakes)" = 3 ] || fail "a reopened key did not remind at the threshold"
-  tail -1 "$FM_WAKE_QUEUE" | grep -F 'worker key=api age=100s' >/dev/null \
+  tail -1 "$FM_WAKE_QUEUE" | grep -F 'worker key=api opened=5000 age=100s' >/dev/null \
     || fail "the reopen's age was not measured from its own time: $(tail -1 "$FM_WAKE_QUEUE")"
   restarted_tick 5199
   [ "$(count_wakes)" = 3 ] || fail "the reopened episode repeated before its reset first delay"
@@ -258,7 +258,7 @@ test_republish_updates_until_date() {
   printf 'needs-decision [key=captain-hold-api-1] [until=1970-01-02] [at=50000]: captain hold api: choose\n' >> "$STATE/mate.status"
   open_decision_reminder_tick 86400
   [ "$(count_wakes)" = 1 ] || fail "a republished earlier [until=] date did not re-arm the hold"
-  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: mate key=captain-hold-api-1 age=85400s' ] \
+  [ "$OPEN_DECISION_REMINDER" = 'check: open decision overdue: mate key=captain-hold-api-1 opened=1000 age=85400s' ] \
     || fail "the republish lost its first opened time: $OPEN_DECISION_REMINDER"
   pass "a republish keeps its opened time and takes the newest deferral date"
 }
@@ -334,7 +334,7 @@ test_watcher_loop() {
     fail "real watcher failed to wake on an overdue record"
   fi
   wait "$pid" || fail "real watcher exited unsuccessfully: $(cat "$dir/err")"
-  grep -F 'check: open decision overdue: worker key=api age=' "$dir/out" >/dev/null \
+  grep -F 'check: open decision overdue: worker key=api opened=1000 age=' "$dir/out" >/dev/null \
     || fail "real watcher did not print the reminder wake"
   [ "$(wc -l < "$dir/state/.wake-queue" | tr -d ' ')" = 1 ] \
     || fail "real watcher did not durably queue exactly one reminder"

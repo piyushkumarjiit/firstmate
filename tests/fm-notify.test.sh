@@ -140,7 +140,7 @@ test_filtering_and_priority() {
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" \
     "$ROOT/bin/fm-notify.sh" hook wake check "secondmate" "check: secondmate m1 auto-relaunch failed after crash: exit 1"
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" \
-    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t1:k1" "check: open decision overdue: t1 key=k1 age=3600s"
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t1:k1" "check: open decision overdue: t1 key=k1 opened=1000 age=3600s"
 
   count=$(wc -l < "$mock_log" | tr -d ' ')
   [ "$count" -eq 4 ] || fail "expected 4 captain wake-path pages, got $count"
@@ -219,7 +219,7 @@ test_plain_english_pages() {
   write_ntfy_cfg "$h/config" "posture_policy=always" "quiet_hours=22:00-07:00" "tz=UTC" "batch_secs=300"
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796176800 \
     "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:billing" \
-    "check: open decision overdue: t2 key=billing age=3600s"
+    "check: open decision overdue: t2 key=billing opened=1796173200 age=3600s"
   [ -s "$h/state/.ntfy-batch.jsonl" ] || fail "quiet hours should queue the overdue decision"
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796198400 \
     "$ROOT/bin/fm-notify.sh" flush-batch || fail "flush-batch failed"
@@ -303,9 +303,9 @@ test_cross_hook_dedupe() {
 
   # Two overdue decisions on one task are distinct decisions and each pages once
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10040 \
-    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db age=600s"
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db opened=1000 age=9040s"
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10050 \
-    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:cache" "check: open decision overdue: t2 key=cache age=600s"
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:cache" "check: open decision overdue: t2 key=cache opened=1000 age=9050s"
   count=$(wc -l < "$mock_log" | tr -d ' ')
   [ "$count" -eq 8 ] || fail "two overdue decisions on one task should each page, got $count"
 
@@ -318,9 +318,9 @@ test_cross_hook_dedupe() {
   # An overdue reminder must not page again for a decision that already paged and is still open,
   # even well past 24h (retained for 30 days).
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=17240 \
-    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db age=7800s"
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db opened=1000 age=16240s"
   FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=200000 \
-    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db age=190000s"
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" "check: open decision overdue: t2 key=db opened=1000 age=199000s"
   count=$(wc -l < "$mock_log" | tr -d ' ')
   [ "$count" -eq 9 ] || fail "an open decision should not re-page on an overdue reminder, got $count"
 
@@ -346,6 +346,55 @@ test_cross_hook_dedupe() {
   [ "$count" -eq 1 ] || fail "one PR away should page once, got $count"
 
   pass "cross-hook deduplication and priority escalation verified"
+}
+
+# D: one page per decision. The overdue hook's dedupe identity is the decision's
+# opening, so repeat reminders for one open decision stay quiet while a later
+# decision that reuses the same task and key is a new decision and pages.
+test_overdue_decision_identity() {
+  local h mock_log count
+  h=$(make_home overdue-identity)
+  mock_log="$h/mock.jsonl"
+  write_ntfy_cfg "$h/config" "posture_policy=always"
+  printf 'project=shelfr\n' > "$h/state/t2.meta"
+
+  # First reminder for an unkeyed worker decision (the fold's `default` key).
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10040 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:default" \
+    "check: open decision overdue: t2 key=default opened=1000 age=9040s"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 1 ] || fail "the first overdue decision did not page, got $count"
+
+  # Later reminders for that still-open decision reuse the same opening.
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=17240 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:default" \
+    "check: open decision overdue: t2 key=default opened=1000 age=16240s"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=200000 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:default" \
+    "check: open decision overdue: t2 key=default opened=1000 age=199000s"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 1 ] || fail "an open decision re-paged on later reminders, got $count"
+
+  # The decision is answered, and days later the same task raises a new unkeyed
+  # decision that lands on the same `default` key with a new opening time.
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=173000 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:default" \
+    "check: open decision overdue: t2 key=default opened=172800 age=200s"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 2 ] || fail "a new decision on the reused default key never paged, got $count"
+
+  # An explicit key the worker reuses after a resolution is likewise a new
+  # decision: its opening differs, so it pages.
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=173100 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" \
+    "check: open decision overdue: t2 key=db opened=172800 age=300s"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=260000 \
+    "$ROOT/bin/fm-notify.sh" hook wake check "open-decision:t2:db" \
+    "check: open decision overdue: t2 key=db opened=259900 age=100s"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 4 ] || fail "a reused explicit key never paged for its new decision, got $count"
+
+  pass "overdue decision identity is its opening, so new decisions still page"
 }
 
 # 6. Rate limiting, quiet hours, batching, and posture matrix
@@ -625,6 +674,7 @@ fm_test_run \
   test_redaction_and_strict \
   test_plain_english_pages \
   test_cross_hook_dedupe \
+  test_overdue_decision_identity \
   test_noise_control_and_posture \
   test_http_reliability \
   test_integrations
