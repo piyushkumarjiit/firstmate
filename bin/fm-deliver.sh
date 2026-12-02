@@ -5,6 +5,17 @@ set -euo pipefail
 # fm-deliver.sh
 # Tracked runner with no LLM for no-mistakes validation of pool-built ships.
 # Runs as the main account.
+#
+# Preconditions for `run`: worktree is on the recorded branch with a clean
+# tree, and HEAD either matches the worker's `done: committed <sha>` or
+# strictly descends from it as a custody-returned pipeline head proven by
+# `no-mistakes axi status` (e.g. after `sync --recover` following a transient
+# failure on a run that added review/fix commits).
+#
+# A classified non-code failure is recorded per head, and `run` refuses a
+# worktree HEAD whose history still contains that recorded head, from the
+# worker's committed SHA up to HEAD, until FM_DELIVER_RETRY=1 acknowledges the
+# cause was fixed.
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -30,7 +41,12 @@ Usage: bin/fm-deliver.sh <task-id> run|respond|status|sync|ready|autostart [args
 
 Subcommands:
   run                Start no-mistakes axi run in background for task worktree
-                     (a finished builder=pool agy builder is first exited once through
+                     (accepts HEAD == worker committed SHA, or a clean strict
+                     descendant HEAD proven by no-mistakes axi status to be a
+                     recovered pipeline head with custody returned; a recorded
+                     non-code-failure blocker for any head between the worker
+                     committed SHA and HEAD still requires FM_DELIVER_RETRY=1;
+                     a finished builder=pool agy builder is first exited once through
                      fm-control to free its FM_AGY_MAX_ACTIVE slot; on Herdr
                      its "deliver: <task>" tab then reports the delivery state
                      and its exited pane is closed by fm-pool-builder-close.sh;
@@ -152,10 +168,53 @@ fi
 ACTUAL_SHA=$(git -C "$WORKTREE" rev-parse HEAD 2>/dev/null || true)
 EXPECTED_SHA=$(git -C "$WORKTREE" rev-parse "$COMMITTED_SHA" 2>/dev/null || true)
 
-if [[ "$SUBCMD" == "run" || "$SUBCMD" == "ready" ]]; then
+# Returns 0 when worktree HEAD is a custody-returned pipeline head from an
+# earlier no-mistakes run on this branch, proven from `no-mistakes axi status`.
+verify_recovered_pipeline_head() {
+  local nm_status run_branch sync_state next_code pipeline_head resolved_pipeline_head local_head resolved_local_head
+  nm_status=$(fm_nm_run_checked "$WORKTREE" 15 axi status || true)
+  grep -q '^run:' <<<"$nm_status" || return 1
+  run_branch=$(fm_nm_strip_quotes "$(fm_nm_field "$nm_status" branch)")
+  [[ -z "$run_branch" || "$run_branch" == "$ACTUAL_BRANCH" ]] || return 1
+  ! fm_nm_run_is_active "$nm_status" || return 1
+  sync_state=$(fm_nm_branch_sync_state "$nm_status")
+  [[ -n "$sync_state" && "$sync_state" != "pipeline_owned" ]] || return 1
+  next_code=$(fm_nm_branch_sync_nested "$nm_status" next_action code)
+  case "$next_code" in
+    recover_custody|continue_active_run) return 1 ;;
+  esac
+  pipeline_head=$(fm_nm_branch_sync_nested "$nm_status" pipeline current_head)
+  [[ -n "$pipeline_head" ]] || pipeline_head=$(fm_nm_strip_quotes "$(fm_nm_field "$nm_status" head_sha)")
+  [[ -n "$pipeline_head" ]] || return 1
+  resolved_pipeline_head=$(fm_nm_resolve_commit "$WORKTREE" "$pipeline_head")
+  [[ -n "$resolved_pipeline_head" && "$resolved_pipeline_head" == "$ACTUAL_SHA" ]] || return 1
+  local_head=$(fm_nm_branch_sync_nested "$nm_status" local head)
+  if [[ -n "$local_head" ]]; then
+    resolved_local_head=$(fm_nm_resolve_commit "$WORKTREE" "$local_head")
+    [[ -n "$resolved_local_head" && "$resolved_local_head" == "$ACTUAL_SHA" ]] || return 1
+  fi
+  return 0
+}
+
+if [[ "$SUBCMD" == "ready" ]]; then
   if [[ -z "$EXPECTED_SHA" || "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
     echo "error: worktree HEAD '$ACTUAL_SHA' does not match worker committed SHA '$COMMITTED_SHA'" >&2
     exit 1
+  fi
+elif [[ "$SUBCMD" == "run" ]]; then
+  if [[ -z "$EXPECTED_SHA" || -z "$ACTUAL_SHA" ]]; then
+    echo "error: worktree HEAD '$ACTUAL_SHA' does not match worker committed SHA '$COMMITTED_SHA'" >&2
+    exit 1
+  elif [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+    if ! git -C "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$ACTUAL_SHA" 2>/dev/null; then
+      echo "error: worktree HEAD '$ACTUAL_SHA' does not match worker committed SHA '$COMMITTED_SHA' (not a descendant)" >&2
+      exit 1
+    fi
+    if ! verify_recovered_pipeline_head; then
+      echo "error: worktree HEAD '$ACTUAL_SHA' does not match worker committed SHA '$COMMITTED_SHA' (not a recovered pipeline head)" >&2
+      exit 1
+    fi
+    echo "[fm-deliver] Proceeding on recovered pipeline head $ACTUAL_SHA (descends from worker committed SHA $EXPECTED_SHA)"
   fi
 else
   # For respond, status, sync: HEAD must equal or descend from COMMITTED_SHA
@@ -166,13 +225,16 @@ else
 fi
 
 BLOCKER_FILE="$FM_STATE/${TASK}.nm-blocker"
-# Prints the blocker kind recorded for the current HEAD, if any.
+# Prints the blocker kind recorded for a head on the path from the worker
+# committed SHA to the worktree HEAD, if any.
 recorded_blocker_for_head() {
   [[ -f "$BLOCKER_FILE" ]] || return 1
   local rec_head rec_kind
   rec_head=$(sed -n 's/^head=//p' "$BLOCKER_FILE" | head -n 1)
   rec_kind=$(sed -n 's/^kind=//p' "$BLOCKER_FILE" | head -n 1)
-  [[ -n "$rec_head" && "$rec_head" == "$ACTUAL_SHA" ]] || return 1
+  [[ -n "$rec_head" && -n "$EXPECTED_SHA" && -n "$ACTUAL_SHA" ]] || return 1
+  git -C "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$rec_head" 2>/dev/null || return 1
+  git -C "$WORKTREE" merge-base --is-ancestor "$rec_head" "$ACTUAL_SHA" 2>/dev/null || return 1
   printf '%s\n' "$rec_kind"
 }
 
@@ -1300,7 +1362,7 @@ case "$SUBCMD" in
       if [[ "${FM_DELIVER_RETRY:-0}" == 1 ]]; then
         rm -f "$BLOCKER_FILE"
       else
-        echo "error: the last run on this head stopped on a non-code failure ($blocker_kind); fix the cause and rerun with FM_DELIVER_RETRY=1 rather than restarting from scratch" >&2
+        echo "error: the last run stopped on a non-code failure ($blocker_kind); fix the cause and rerun with FM_DELIVER_RETRY=1 bin/fm-deliver.sh $TASK run rather than restarting from scratch" >&2
         exit 1
       fi
     fi
