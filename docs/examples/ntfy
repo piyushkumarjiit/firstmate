@@ -6,7 +6,8 @@
 server=https://ntfy.sh
 topic=fm-replace-with-32-hex-chars
 
-# Optional (defaults shown):
+# Optional (built-in defaults; quiet_hours is the recommended window,
+# and no quiet hours apply when that line is omitted):
 enabled=true
 label=FM
 posture_policy=away_and_urgent
