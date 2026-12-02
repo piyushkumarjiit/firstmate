@@ -248,6 +248,18 @@ test_cross_hook_dedupe() {
   count=$(wc -l < "$mock_log" | tr -d ' ')
   [ "$count" -eq 1 ] || fail "PR across pr-ready and branch-captain should page once, got $count"
 
+  # Away posture: the same PR must still page once, not escalate into a second page
+  : > "$mock_log"
+  rm -f "$h/state/.ntfy-dedupe.tsv"
+  printf 'away\n' > "$h/state/.afk"
+  write_ntfy_cfg "$h/config" "posture_policy=away_and_urgent"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10090 \
+    "$ROOT/bin/fm-notify.sh" hook pr-ready t1 "https://github.com/org/shelfr/pull/43" "off"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=10100 \
+    "$ROOT/bin/fm-notify.sh" hook branch-captain t1 3 "PR ready at https://github.com/org/shelfr/pull/43"
+  count=$(wc -l < "$mock_log" | tr -d ' ')
+  [ "$count" -eq 1 ] || fail "one PR away should page once, got $count"
+
   pass "cross-hook deduplication and priority escalation verified"
 }
 
@@ -311,6 +323,26 @@ test_noise_control_and_posture() {
     "$ROOT/bin/fm-notify.sh" flush-batch
   grep -q '"class":"away_waiting"' "$mock_log" && [ ! -s "$h/state/.ntfy-batch.jsonl" ] \
     || fail "the delayed flush should deliver the retained items and clear the queue"
+
+  # An admitted flush is attempted once: a failed send must not requeue rows or spend another rate slot
+  : > "$mock_log"
+  rm -f "$h/state/.ntfy-batch.jsonl" "$h/state/.ntfy-rate.log" "$h/state/.ntfy-dedupe.tsv"
+  write_ntfy_cfg "$h/config" "posture_policy=always" "quiet_hours=22:00-07:00" "tz=UTC" "batch_secs=300" \
+    "server=https://127.0.0.1:1" "rate_max_per_hour=2"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796176800 \
+    "$ROOT/bin/fm-notify.sh" hook pr-ready t1 "https://github.com/o/r/pull/12" "off"
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796176810 \
+    "$ROOT/bin/fm-notify.sh" hook captain-hold t2 "Pick option" "" 0
+  [ -s "$h/state/.ntfy-batch.jsonl" ] || fail "quiet hours should queue the summary items"
+  FM_HOME="$h" FM_NTFY_RETRY_BACKOFF_SECS="0 0" FM_NTFY_NOW_EPOCH=1796198400 \
+    "$ROOT/bin/fm-notify.sh" flush-batch || true
+  [ ! -s "$h/state/.ntfy-batch.jsonl" ] || fail "an admitted flush must drop its rows even when the send fails"
+  [ "$(wc -l < "$h/state/.ntfy-rate.log" | tr -d ' ')" -eq 1 ] \
+    || fail "one failed flush attempt should spend exactly one rate slot"
+  FM_HOME="$h" FM_NTFY_RETRY_BACKOFF_SECS="0 0" FM_NTFY_NOW_EPOCH=1796202000 \
+    "$ROOT/bin/fm-notify.sh" flush-batch || true
+  [ "$(wc -l < "$h/state/.ntfy-rate.log" | tr -d ' ')" -eq 1 ] \
+    || fail "a cleared queue must not spend another rate slot"
 
   # Rate limit: max 2/hour
   : > "$mock_log"

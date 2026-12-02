@@ -433,7 +433,7 @@ fm_notify_dedupe_cooldown() {
   esac
 }
 
-# Returns 0 if allowed to send, 1 if deduped within cooldown (unless priority > recorded).
+# Returns 0 if allowed to send, 1 if deduped within cooldown (unless an urgent priority-5 escalation outranks it).
 fm_notify_dedupe_check_locked() {
   local dedupe_key=$1 priority=$2 cls=$3 now=$4
   local file="$STATE/.ntfy-dedupe.tsv" cooldown cutoff tmp found_prio=-1
@@ -456,7 +456,8 @@ fm_notify_dedupe_check_locked() {
   done < "$file"
   mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
 
-  if [ "$found_prio" -ge 0 ] && [ "$priority" -le "$found_prio" ]; then
+  if [ "$found_prio" -ge 0 ]; then
+    [ "$priority" -eq 5 ] && [ "$found_prio" -lt 5 ] && return 0
     return 1
   fi
   return 0

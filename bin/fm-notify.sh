@@ -517,15 +517,10 @@ print("; ".join(items))
     return 0
   fi
   fm_notify_rate_record_locked "$now"
+  fm_notify_batch_drop_first_locked "$count" || true
   fm_notify_lock_release "$lock"
 
-  local rc=0
-  fm_notify_deliver_and_log "$now" "away_waiting" "$title" "$body" 2 "inbox_tray" "" "$posture" "" "" || rc=$?
-  if [ "$rc" -eq 0 ] && fm_notify_lock_acquire "$lock"; then
-    fm_notify_batch_drop_first_locked "$count" || true
-    fm_notify_lock_release "$lock"
-  fi
-  return "$rc"
+  fm_notify_deliver_and_log "$now" "away_waiting" "$title" "$body" 2 "inbox_tray" "" "$posture" "" ""
 }
 
 cmd_hook() {
