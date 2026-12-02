@@ -2092,58 +2092,59 @@ EOF
   pass "recovered pipeline head keeps the non-code-failure guard for the committed SHA"
 }
 
-# A run that adds review/fix commits and then stops on a non-code failure must
-# record the head it stopped on, so the next attempt on the recovered head is
-# still refused without FM_DELIVER_RETRY=1.
-test_blocker_records_failure_head() {
-  local committed_sha failed_sha recorded_head
-  committed_sha=$(setup_fixture task_rec_fail)
-  local tdir="$TMP_ROOT/task_rec_fail"
+# A blocker recorded at an intermediate pipeline head - after the worker's
+# committed SHA but before the recovered HEAD, as a quota failover's mid-run
+# `sync --recover` or a second recovery produces - must still refuse `run`
+# without FM_DELIVER_RETRY=1.
+test_run_refuses_blocker_at_intermediate_head() {
+  local committed_sha mid_sha recovered_sha
+  committed_sha=$(setup_fixture task_rec_mid)
+  local tdir="$TMP_ROOT/task_rec_mid"
   mkdir -p "$tdir/bin"
+
+  echo "first fix" > "$tdir/wt/fix1.txt"
+  git -C "$tdir/wt" add fix1.txt
+  git -C "$tdir/wt" commit -q -m "fix: first review round"
+  mid_sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "second fix" > "$tdir/wt/fix2.txt"
+  git -C "$tdir/wt" add fix2.txt
+  git -C "$tdir/wt" commit -q -m "fix: second review round"
+  recovered_sha=$(git -C "$tdir/wt" rev-parse HEAD)
 
   cat > "$tdir/bin/no-mistakes" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$tdir/nm.log"
-if [[ "\${1:-}" == "axi" && "\${2:-}" == "run" ]]; then
-  if [[ ! -f "$tdir/failed" ]]; then
-    echo "extra" > "$tdir/wt/fix.txt"
-    git -C "$tdir/wt" add fix.txt
-    git -C "$tdir/wt" commit -q -m "fix: review round"
-    touch "$tdir/failed"
-    echo "antigravity reported error: Individual quota reached. Resets in 2h0m0s." >&2
-    exit 1
-  fi
-  exit 0
-fi
 if [[ "\${1:-}" == "axi" && "\${2:-}" == "status" ]]; then
-  if [[ -f "$tdir/failed" ]]; then
-    failed_head=\$(git -C "$tdir/wt" rev-parse HEAD)
-    printf 'run:\n  id: "01FAIL"\n  branch: fm/task_rec_fail\n  status: failed\n  head_sha: %s\noutcome: failed\nbranch_sync:\n  state: synchronized\n  local:\n    head: %s\n  pipeline:\n    current_head: %s\n  next_action:\n    code: run_pipeline\n    command: "no-mistakes axi run"\n' "$committed_sha" "\$failed_head" "\$failed_head"
-  fi
+  printf 'run:\n  id: "01OLD"\n  branch: fm/task_rec_mid\n  status: failed\n  head_sha: %s\noutcome: failed\nbranch_sync:\n  state: synchronized\n  local:\n    head: %s\n  pipeline:\n    current_head: %s\n  next_action:\n    code: run_pipeline\n    command: "no-mistakes axi run"\n' "$committed_sha" "$recovered_sha" "$recovered_sha"
+  exit 0
+elif [[ "\${1:-}" == "axi" && "\${2:-}" == "run" ]]; then
+  exit 0
 fi
 exit 0
 EOF
   chmod +x "$tdir/bin/no-mistakes"
 
-  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
-    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
-    "$DELIVER" task_rec_fail run >/dev/null 2>&1 || true
-
-  failed_sha=$(git -C "$tdir/wt" rev-parse HEAD)
-  [ "$failed_sha" != "$committed_sha" ] || fail "the failed run fixture must add a fix commit"
-  recorded_head=$(sed -n 's/^head=//p' "$tdir/state/task_rec_fail.nm-blocker" | head -n 1)
-  assert_equals "$failed_sha" "$recorded_head" \
-    "the blocker must record the head the run stopped on, not the head it started from"
+  printf 'head=%s\nkind=push-auth\n' "$mid_sha" > "$tdir/state/task_rec_mid.nm-blocker"
 
   local err rc=0
   err=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
-    "$DELIVER" task_rec_fail run 2>&1) || rc=$?
-  [ "$rc" -eq 1 ] || fail "recovered head with a blocker recorded at the failure head must be refused, got $rc: $err"
-  assert_contains "$err" "quota" "refusal must name the recorded blocker"
-  [ "$(grep -c '^axi run' "$tdir/nm.log")" -eq 1 ] || fail "refused rerun must not start a second run"
+    "$DELIVER" task_rec_mid run 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "blocker recorded between the committed SHA and HEAD must be refused, got $rc: $err"
+  assert_contains "$err" "push-auth" "refusal must name the recorded blocker"
+  assert_contains "$err" "FM_DELIVER_RETRY=1 bin/fm-deliver.sh task_rec_mid run" \
+    "refusal must name the single retry command"
+  assert_no_regex '^axi run' "$tdir/nm.log" "refused rerun must not start a run"
 
-  pass "a non-code failure records the head the run stopped on"
+  rc=0
+  err=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off FM_DELIVER_RETRY=1 \
+    "$DELIVER" task_rec_mid run 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "FM_DELIVER_RETRY=1 must accept the recovered head, got $rc: $err"
+  assert_grep "axi run" "$tdir/nm.log" "FM_DELIVER_RETRY=1 must start the run on the recovered head"
+  assert_absent "$tdir/state/task_rec_mid.nm-blocker" "the retry must clear the blocker record"
+
+  pass "a blocker recorded at an intermediate head still refuses the recovered-head restart"
 }
 
 fm_test_run \
@@ -2195,4 +2196,4 @@ fm_test_run \
   test_run_refuses_non_descendant_head \
   test_run_refuses_unrecovered_or_hand_commits_and_accepts_exact_sha \
   test_run_recovered_head_keeps_blocker_guard \
-  test_blocker_records_failure_head
+  test_run_refuses_blocker_at_intermediate_head

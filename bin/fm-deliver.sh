@@ -12,9 +12,10 @@ set -euo pipefail
 # `no-mistakes axi status` (e.g. after `sync --recover` following a transient
 # failure on a run that added review/fix commits).
 #
-# A classified non-code failure is recorded per head, and `run` refuses that
-# head - the worktree HEAD, or on a recovered pipeline head also the worker's
-# committed SHA - until FM_DELIVER_RETRY=1 acknowledges the cause was fixed.
+# A classified non-code failure is recorded per head, and `run` refuses a
+# worktree HEAD whose history still contains that recorded head, from the
+# worker's committed SHA up to HEAD, until FM_DELIVER_RETRY=1 acknowledges the
+# cause was fixed.
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -43,8 +44,8 @@ Subcommands:
                      (accepts HEAD == worker committed SHA, or a clean strict
                      descendant HEAD proven by no-mistakes axi status to be a
                      recovered pipeline head with custody returned; a recorded
-                     non-code-failure blocker for that head or for the worker
-                     committed SHA still requires FM_DELIVER_RETRY=1;
+                     non-code-failure blocker for any head between the worker
+                     committed SHA and HEAD still requires FM_DELIVER_RETRY=1;
                      a finished builder=pool agy builder is first exited once through
                      fm-control to free its FM_AGY_MAX_ACTIVE slot; on Herdr
                      its "deliver: <task>" tab then reports the delivery state
@@ -224,21 +225,17 @@ else
 fi
 
 BLOCKER_FILE="$FM_STATE/${TASK}.nm-blocker"
-# Prints the blocker kind recorded for one of the given heads, if any.
-# Without arguments the worktree HEAD is the only head considered.
+# Prints the blocker kind recorded for a head on the path from the worker
+# committed SHA to the worktree HEAD, if any.
 recorded_blocker_for_head() {
   [[ -f "$BLOCKER_FILE" ]] || return 1
-  local rec_head rec_kind head
+  local rec_head rec_kind
   rec_head=$(sed -n 's/^head=//p' "$BLOCKER_FILE" | head -n 1)
   rec_kind=$(sed -n 's/^kind=//p' "$BLOCKER_FILE" | head -n 1)
-  [[ -n "$rec_head" ]] || return 1
-  [[ $# -gt 0 ]] || set -- "$ACTUAL_SHA"
-  for head in "$@"; do
-    [[ -n "$head" && "$rec_head" == "$head" ]] || continue
-    printf '%s\n' "$rec_kind"
-    return 0
-  done
-  return 1
+  [[ -n "$rec_head" && -n "$EXPECTED_SHA" && -n "$ACTUAL_SHA" ]] || return 1
+  git -C "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$rec_head" 2>/dev/null || return 1
+  git -C "$WORKTREE" merge-base --is-ancestor "$rec_head" "$ACTUAL_SHA" 2>/dev/null || return 1
+  printf '%s\n' "$rec_kind"
 }
 
 if [[ "$SUBCMD" == ready ]]; then
@@ -1363,9 +1360,7 @@ case "$SUBCMD" in
     exit "$resolve_rc"
     ;;
   run)
-    BLOCKER_HEADS=("$ACTUAL_SHA")
-    [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]] || BLOCKER_HEADS+=("$EXPECTED_SHA")
-    if blocker_kind=$(recorded_blocker_for_head "${BLOCKER_HEADS[@]}"); then
+    if blocker_kind=$(recorded_blocker_for_head); then
       if [[ "${FM_DELIVER_RETRY:-0}" == 1 ]]; then
         rm -f "$BLOCKER_FILE"
       else
