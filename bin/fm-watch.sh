@@ -123,7 +123,7 @@
 #                          steering-inbox recovery; bin/fm-task-inbox-lib.sh owns
 #                          delivery-attempt, busy-deferral, and unavailable-endpoint policy
 #   check: <script>: <out> authenticated check output, always actionable
-#   check: open decision overdue: <task> key=<key> age=<seconds>s
+#   check: open decision overdue: <task> key=<key> opened=<epoch> age=<seconds>s
 #                          opt-in config/open-decision-reminders record-age
 #                          backstop, independent of pane and branch state;
 #                          open_decision_reminder_tick owns its bounded repeats
@@ -1483,6 +1483,10 @@ _wedge_cap_terminal_append() {  # <win> <wkey> <reason> [guard [guard args...]]
     rm -f "$_queued"
   fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK" || [ "$_status" -ne 0 ] || _status=4
+  if [ "$_status" -eq 0 ] && [ -e "$CONFIG/ntfy" ]; then
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+      "$SCRIPT_DIR/fm-notify.sh" hook wake stale "$_win" "$_reason" || true
+  fi
   return "$_status"
 }
 
@@ -3003,7 +3007,7 @@ $open
 EOF
   done
   if [ -n "$due_task" ]; then
-    reason="check: open decision overdue: $due_task key=$due_key age=$((now - due_opened))s"
+    reason="check: open decision overdue: $due_task key=$due_key opened=$due_opened age=$((now - due_opened))s"
     fm_wake_append check "open-decision:$due_task:$due_key" "$reason" || return 1
     rows=$(printf '%s' "$rows" | awk -F '\t' -v OFS='\t' -v task="$due_task" -v key="$due_key" \
       -v now="$now" -v delay="$due_delay" '{ if (($1 "") == (task "") && ($2 "") == (key "")) { $4=now; $5=delay } print }') || return 1
@@ -4117,6 +4121,9 @@ while :; do
   # Opt-in fleet activity ledger (docs/fleet-ledger.md): pick up newly appended
   # status lines before this cycle can exit on a wake. Off costs one file test.
   [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" capture || true
+  # Opt-in ntfy phone paging (docs/ntfy-paging.md): flush due batched items
+  # without a separate daemon. Off or empty queue costs one file test.
+  [ ! -s "$STATE/.ntfy-batch.jsonl" ] || [ ! -e "$CONFIG/ntfy" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-notify.sh" flush-batch || true
   # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups"):
   # display-only tags and agents view, never a wake. Off costs one file test.
   [ ! -e "$CONFIG/herdr-project-groups" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync || true

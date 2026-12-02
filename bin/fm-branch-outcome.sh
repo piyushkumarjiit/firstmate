@@ -557,6 +557,10 @@ case "$CMD" in
       exit 1
     fi
     fm_lock_release "$LOCK"
+    if [ "$VERDICT" = captain ] && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/ntfy" ]; then
+      FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
+        "$SCRIPT_DIR/fm-notify.sh" hook branch-captain "$TASK" "$SEQ" "$SUMMARY" || true
+    fi
     printf '%s\n' "$SEQ"
     ;;
   unread)

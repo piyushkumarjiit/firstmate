@@ -130,7 +130,7 @@
 #                                   alarm fires (default 300; 0 disables)
 #          FM_WEDGE_ALARM_CHANNEL   override config/wedge-alarm with a single
 #                                   active-alert directive for that wedge alarm
-#                                   (off|auto|osascript|herdr|rex|command:<cmd>). An
+#                                   (off|auto|osascript|herdr|rex|ntfy|command:<cmd>). An
 #                                   absent file/var means auto: on macOS that is
 #                                   an OS-level notification, so the alarm is
 #                                   never silent. See wedge_alarm_notify below
@@ -1033,6 +1033,8 @@ escalate_flush() {  # <state>
 #   auto | default   platform default: macOS -> osascript; otherwise none
 #   osascript        macOS Notification Center banner (backend-independent)
 #   herdr            herdr UI notification (herdr notification show)
+#   rex              blocked fm-wedge program-status record + Rex desktop notification
+#   ntfy             urgent phone page via bin/fm-notify.sh when config/ntfy is set
 #   command:<cmd>    run <cmd> via `sh -c`, summary on $1 and on stdin
 # An absent config means auto, i.e. default-ON on macOS: the alarm's whole
 # purpose is to never be silent, so the reachable OS channel fires unless the
@@ -1232,6 +1234,13 @@ wedge_alarm_via_command() {  # <cmd> <summary>
   return 1
 }
 
+wedge_alarm_via_ntfy() {  # <summary ignored; the notifier pages fixed captain wording>
+  local cfg="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" st="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+  [ -e "$cfg/ntfy" ] || return 0
+  FM_STATE_OVERRIDE="$st" FM_CONFIG_OVERRIDE="$cfg" \
+    "$FM_DAEMON_DIR/fm-notify.sh" hook wedge-alarm daemon || true
+}
+
 wedge_alarm_emit() {  # <channel> <summary>
   local channel=$1 summary=$2 cmd=${3:-} rc exec_override=${FM_WEDGE_ALARM_EXEC:-} WEDGE_ALARM_EMIT_ACTIVE=1
   case "$exec_override" in
@@ -1248,6 +1257,7 @@ wedge_alarm_emit() {  # <channel> <summary>
     osascript) wedge_alarm_via_osascript "$summary" ;;
     herdr) wedge_alarm_via_herdr "$summary" ;;
     rex) wedge_alarm_via_rex "$summary" ;;
+    ntfy) wedge_alarm_via_ntfy "$summary" ;;
     command) wedge_alarm_via_command "$cmd" "$summary" ;;
   esac
 }
@@ -1258,7 +1268,7 @@ wedge_alarm_emit() {  # <channel> <summary>
 # `auto` (no OS channel on this platform) logs that the durable marker is the
 # only signal. Every notifier routes through the test-forced recorder seam.
 wedge_alarm_notify() {  # <summary> <marker>
-  local summary=$1 marker=$2 ch
+  local summary=$1 marker=$2 ch ntfy_fired=0
   local -a channels=()
   while IFS= read -r ch; do
     [ -n "$ch" ] || continue
@@ -1272,10 +1282,14 @@ wedge_alarm_notify() {  # <summary> <marker>
     case "$ch" in
       '') log "wedge alarm: no OS-level alert channel on $(uname); durable marker $marker is the only signal - set config/wedge-alarm (e.g. a command: directive)" ;;
       osascript|herdr|rex) wedge_alarm_emit "$ch" "$summary" || true ;;
+      ntfy) wedge_alarm_emit ntfy "$summary" || true; ntfy_fired=1 ;;
       command:*) wedge_alarm_emit command "$summary" "${ch#command:}" || true ;;
       *) log "wedge alarm: unrecognized active-alert channel directive (redacted); marker still written" ;;
     esac
   done
+  if [ "$ntfy_fired" -eq 0 ] && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/ntfy" ]; then
+    wedge_alarm_emit ntfy "$summary" || true
+  fi
   return 0
 }
 

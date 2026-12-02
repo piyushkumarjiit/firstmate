@@ -402,6 +402,10 @@
       "audience": "operator-example"
     },
     {
+      "path": "docs/examples/ntfy",
+      "audience": "operator-example"
+    },
+    {
       "path": "docs/examples/usage-warner",
       "audience": "operator-example"
     },
@@ -452,6 +456,10 @@
     {
       "path": "docs/jev-guards.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/ntfy-paging.md",
+      "audience": "operator-current"
     },
     {
       "path": "docs/orca-backend.md",

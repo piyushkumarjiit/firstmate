@@ -223,6 +223,7 @@ Firstmate's skills live in two separate places with different audiences:
 - [docs/voice-relay.md](docs/voice-relay.md) - the optional spoken interface: setup on both machines, measured round-trip cost, what a spoken answer may read, and what this build does not do yet.
 - [docs/fleet-ledger.md](docs/fleet-ledger.md) - the opt-in activity ledger outside tools can read to follow a home's tasks, and its record contract.
 - [docs/wedge-alarm.md](docs/wedge-alarm.md) - configure the active alert for an away-mode escalation delivery that gets stuck.
+- [docs/ntfy-paging.md](docs/ntfy-paging.md) - set up the opt-in ntfy phone paging that tells the captain about holds, ready reviews, and urgent stalls while away.
 - [docs/usage-warner.md](docs/usage-warner.md) - configure the opt-in local threshold warner for Claude usage windows.
 - [docs/agy-pool-setup.md](docs/agy-pool-setup.md) - set up Gemini (`agy`) work on separate Linux accounts: root provisioning with `bin/fm-agy-pool-provision.sh`, `bin/fm-agy-pool-setup.sh` grants, account-pool routing, role models, and the operator-side delivery boundary.
 - [docs/tmux-backend.md](docs/tmux-backend.md) - current setup and limits for the tmux reference backend.
