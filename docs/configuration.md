@@ -3239,7 +3239,7 @@ The adapter automates only the exact deterministic subset: anything needing judg
 
 This section is the single owner of the runner's operating contract.
 
-- Process-event commands resolve the state root to its physical directory before validating it and deriving paths, so a home reached through a symlinked ancestor behaves like its physical spelling while an unsafe target directory remains refused.
+- Process-event commands resolve the shared `state/` directory to its physical directory (allowing group-writable pool permissions such as `0775` while still refusing world-writable, foreign-owned, or non-directory targets) and enforce non-symlink, same-user private permissions (created mode `0700`) on every process-event-owned directory (`state/procevent/`, `state/procevent-inbox/`, `state/procevent-capture-reservations/`, and `state/when/`).
 - Registration writes one private record under `state/procevent/`, and a completed result plus its immutable adapter identity are captured under `state/procevent-inbox/` before any announcement or event can reference it.
 - By default, results are published as ordinary `check` wakes carrying the source id and committed result sequence through the existing durable wake queue, so the runner adds no second notification control plane.
 - The self-announcing adapter exception and its fail-safe ordering are defined below.

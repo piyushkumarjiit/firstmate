@@ -290,8 +290,7 @@ adapter_script() { printf '%s/bin/fm-procevent-%s.sh\n' "$FM_ROOT" "$1"; }
 
 extension_lifecycle_lock_acquire() {
   state_root_bind create || return 1
-  (umask 077; mkdir -p "$REG") || return 1
-  [ -d "$REG" ] && [ ! -L "$REG" ] || return 1
+  fm_procevent_private_dir_prepare "$STATE" "$REG" 0 >/dev/null || return 1
   fm_lock_acquire_wait "$EXTENSION_LIFECYCLE_LOCK"
 }
 
@@ -534,6 +533,7 @@ cmd_register() {
   done
   [ -f "$(adapter_script "$adapter")" ] || die "no installed adapter for: $adapter"
   state_root_bind create || die "cannot safely prepare the process-event state root"
+  fm_procevent_private_dir_prepare "$STATE" "$REG" 0 >/dev/null || die "cannot safely prepare the process-event registry"
   fm_procevent_source_lock_acquire "$id" || die "cannot lock the source"
   if [ "$(source_kind "$id" 2>/dev/null || true)" = task-owned ]; then
     owner_task=$(source_owner_task "$id")
@@ -573,7 +573,7 @@ cmd_register_task() {
   state_root_bind create || die "cannot safely prepare the process-event state root"
   fm_backend_validate_task_endpoint "$STATE/$task.meta" "$task" >/dev/null \
     || die "cannot own a board for task $task; its captured feedback would reach no endpoint"
-  (umask 077; mkdir -p "$REG") || die "cannot prepare the process-event registry"
+  fm_procevent_private_dir_prepare "$STATE" "$REG" 0 >/dev/null || die "cannot prepare the process-event registry"
   fm_procevent_source_lock_acquire "$id" || die "cannot lock the source"
   if [ -e "$(source_file "$id")" ] || [ -L "$(source_file "$id")" ]; then
     if [ "$(source_kind "$id" 2>/dev/null || true)" != task-owned ]; then
@@ -1719,6 +1719,14 @@ cmd_reconcile() {
   # report a fleet of perfectly healthy runners as `failed=` and blame nothing.
   fm_procevent_launch_confirm_seconds >/dev/null \
     || die "FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS must be whole seconds from $FM_PROCEVENT_LAUNCH_CONFIRM_MIN_SECONDS to $FM_PROCEVENT_LAUNCH_CONFIRM_MAX_SECONDS"
+  if [ -e "$REG" ] || [ -L "$REG" ]; then
+    fm_procevent_private_directory_valid "$REG" 0 || die "process-event registry is not a private directory"
+  fi
+  local inbox
+  inbox=$(fm_procevent_inbox_dir "$STATE")
+  if [ -e "$inbox" ] || [ -L "$inbox" ]; then
+    fm_procevent_private_directory_valid "$inbox" 0 || die "process-event inbox is not a private directory"
+  fi
   owner_lease_refresh
   published=$(publish_pending)
 
