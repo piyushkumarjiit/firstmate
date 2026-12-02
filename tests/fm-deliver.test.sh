@@ -1897,6 +1897,150 @@ test_nm_agy_herdr_calls_name_the_recorded_session() {
   pass "nm-agy addresses only the task's recorded Herdr session, never an ambient one"
 }
 
+test_run_accepts_recovered_pipeline_head() {
+  local committed_sha recovered_sha
+  committed_sha=$(setup_fixture task_rec_ok)
+  local tdir="$TMP_ROOT/task_rec_ok"
+  mkdir -p "$tdir/bin"
+
+  echo "pipeline fix" > "$tdir/wt/fix.txt"
+  git -C "$tdir/wt" add fix.txt
+  git -C "$tdir/wt" commit -q -m "fix: review round"
+  recovered_sha=$(git -C "$tdir/wt" rev-parse HEAD)
+
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm.log"
+if [[ "\${1:-}" == "axi" && "\${2:-}" == "status" ]]; then
+  if [[ -f "$tdir/ran" ]]; then
+    printf 'run:\n  id: "01NEW"\n  branch: fm/task_rec_ok\n  status: completed\n  head_sha: %s\noutcome: passed\nbranch_sync:\n  state: synchronized\n  local:\n    head: %s\n  pipeline:\n    current_head: %s\n  next_action:\n    command: "no-mistakes axi sync"\n' "$recovered_sha" "$recovered_sha" "$recovered_sha"
+  else
+    printf 'run:\n  id: "01OLD"\n  branch: fm/task_rec_ok\n  status: failed\n  head_sha: %s\noutcome: failed\nbranch_sync:\n  state: synchronized\n  local:\n    head: %s\n  pipeline:\n    current_head: %s\n  next_action:\n    code: run_pipeline\n    command: "no-mistakes axi run"\n' "$committed_sha" "$recovered_sha" "$recovered_sha"
+  fi
+  exit 0
+elif [[ "\${1:-}" == "axi" && "\${2:-}" == "run" ]]; then
+  touch "$tdir/ran"
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+
+  # ready/autostart must still refuse a recovered head
+  local ready_rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_rec_ok ready >/dev/null 2>&1 || ready_rc=$?
+  [ "$ready_rc" -eq 1 ] || fail "ready must still refuse a recovered pipeline head, got $ready_rc"
+
+  local out rc=0
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
+    "$DELIVER" task_rec_ok run 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "expected exit 0 on recovered pipeline head, got $rc: $out"
+  assert_contains "$out" "Proceeding on recovered pipeline head $recovered_sha (descends from worker committed SHA $committed_sha)" \
+    "run must print one-line note naming both recovered and committed SHAs"
+  assert_grep 'axi run ' "$tdir/nm.log" "run must invoke no-mistakes axi run on recovered head"
+  pass "recovered pipeline head is accepted for run while ready remains strict"
+}
+
+test_run_refuses_non_descendant_head() {
+  local committed_sha other_sha
+  committed_sha=$(setup_fixture task_non_desc)
+  local tdir="$TMP_ROOT/task_non_desc"
+  mkdir -p "$tdir/bin"
+
+  git -C "$tdir/wt" checkout -q --orphan tmp-orphan
+  echo "unrelated" > "$tdir/wt/unrelated.txt"
+  git -C "$tdir/wt" add unrelated.txt
+  git -C "$tdir/wt" commit -q -m "unrelated root"
+  git -C "$tdir/wt" branch -M "fm/task_non_desc"
+  other_sha=$(git -C "$tdir/wt" rev-parse HEAD)
+
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "axi" && "\${2:-}" == "status" ]]; then
+  printf 'run:\n  id: "01OLD"\n  branch: fm/task_non_desc\n  status: failed\n  head_sha: %s\noutcome: failed\nbranch_sync:\n  state: synchronized\n  local:\n    head: %s\n  pipeline:\n    current_head: %s\n' "$other_sha" "$other_sha" "$other_sha"
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local err rc=0
+  err=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_non_desc run 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on non-descendant head, got $rc"
+  assert_contains "$err" "does not match worker committed SHA" "error must report sha mismatch"
+  pass "non-descendant head is refused even when axi status matches HEAD"
+}
+
+test_run_refuses_unrecovered_or_hand_commits_and_accepts_exact_sha() {
+  local committed_sha hand_sha
+  committed_sha=$(setup_fixture task_hand)
+  local tdir="$TMP_ROOT/task_hand"
+  mkdir -p "$tdir/bin"
+
+  # 1. Exact committed SHA still accepted without recovered-head note
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm.log"
+if [[ "\${1:-}" == "axi" && "\${2:-}" == "status" ]]; then
+  printf 'run:\n  id: "01EXACT"\n  branch: fm/task_hand\n  status: completed\n  head_sha: %s\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n' "$committed_sha"
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local out rc=0
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
+    "$DELIVER" task_hand run 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "expected exit 0 on exact committed SHA, got $rc: $out"
+  if grep -q 'recovered pipeline head' <<<"$out"; then
+    fail "exact committed SHA must not print recovered-head note: $out"
+  fi
+  assert_grep 'axi run ' "$tdir/nm.log" "exact committed SHA must still invoke axi run"
+
+  # 2. Descendant hand commit not produced by the pipeline must be refused
+  echo "hand" > "$tdir/wt/hand.txt"
+  git -C "$tdir/wt" add hand.txt
+  git -C "$tdir/wt" commit -q -m "hand commit"
+  hand_sha=$(git -C "$tdir/wt" rev-parse HEAD)
+
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "axi" && "\${2:-}" == "status" ]]; then
+  printf 'run:\n  id: "01OLD"\n  branch: fm/task_hand\n  status: failed\n  head_sha: %s\noutcome: failed\nbranch_sync:\n  state: synchronized\n  local:\n    head: %s\n  pipeline:\n    current_head: %s\n' "$committed_sha" "$hand_sha" "$committed_sha"
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local err
+  rc=0
+  err=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_hand run 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on descendant hand commit, got $rc"
+  assert_contains "$err" "does not match worker committed SHA" "hand commit must be refused"
+
+  # 3. Descendant pipeline commit whose custody was not returned yet must be refused
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "axi" && "\${2:-}" == "status" ]]; then
+  printf 'run:\n  id: "01OLD"\n  branch: fm/task_hand\n  status: failed\n  head_sha: %s\noutcome: failed\nbranch_sync:\n  state: pipeline_owned\n  pipeline:\n    current_head: %s\n  next_action:\n    code: recover_custody\n    command: "no-mistakes axi sync --recover"\n' "$hand_sha" "$hand_sha"
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+
+  rc=0
+  err=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_hand run 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when custody is still pipeline_owned, got $rc"
+  assert_contains "$err" "does not match worker committed SHA" "unrecovered custody must be refused"
+
+  pass "descendant hand commits and unrecovered custody refused while exact SHA still accepted"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_non_main_user \
@@ -1941,4 +2085,7 @@ fm_test_run \
   test_delivery_state_follows_gate_respond_and_finish \
   test_gate_mirror_on_review_tab_resets_after_approval \
   test_run_closes_builder_only_after_delivery_tab_and_release \
-  test_nm_agy_herdr_calls_name_the_recorded_session
+  test_nm_agy_herdr_calls_name_the_recorded_session \
+  test_run_accepts_recovered_pipeline_head \
+  test_run_refuses_non_descendant_head \
+  test_run_refuses_unrecovered_or_hand_commits_and_accepts_exact_sha
