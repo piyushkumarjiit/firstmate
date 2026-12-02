@@ -1483,6 +1483,10 @@ _wedge_cap_terminal_append() {  # <win> <wkey> <reason> [guard [guard args...]]
     rm -f "$_queued"
   fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK" || [ "$_status" -ne 0 ] || _status=4
+  if [ "$_status" -eq 0 ] && [ -e "$CONFIG/ntfy" ]; then
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+      "$SCRIPT_DIR/fm-notify.sh" hook wake stale "$_win" "$_reason" || true
+  fi
   return "$_status"
 }
 
@@ -4117,6 +4121,9 @@ while :; do
   # Opt-in fleet activity ledger (docs/fleet-ledger.md): pick up newly appended
   # status lines before this cycle can exit on a wake. Off costs one file test.
   [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" capture || true
+  # Opt-in ntfy phone paging (docs/ntfy-paging.md): flush due batched items
+  # without a separate daemon. Off or empty queue costs one file test.
+  [ ! -s "$STATE/.ntfy-batch.jsonl" ] || [ ! -e "$CONFIG/ntfy" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-notify.sh" flush-batch || true
   # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups"):
   # display-only tags and agents view, never a wake. Off costs one file test.
   [ ! -e "$CONFIG/herdr-project-groups" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync || true

@@ -1232,6 +1232,13 @@ wedge_alarm_via_command() {  # <cmd> <summary>
   return 1
 }
 
+wedge_alarm_via_ntfy() {  # <summary>
+  local summary=$1 cfg="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" st="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+  [ -e "$cfg/ntfy" ] || return 0
+  FM_STATE_OVERRIDE="$st" FM_CONFIG_OVERRIDE="$cfg" \
+    "$SCRIPT_DIR/fm-notify.sh" hook wedge-alarm "$summary" daemon || true
+}
+
 wedge_alarm_emit() {  # <channel> <summary>
   local channel=$1 summary=$2 cmd=${3:-} rc exec_override=${FM_WEDGE_ALARM_EXEC:-} WEDGE_ALARM_EMIT_ACTIVE=1
   case "$exec_override" in
@@ -1248,6 +1255,7 @@ wedge_alarm_emit() {  # <channel> <summary>
     osascript) wedge_alarm_via_osascript "$summary" ;;
     herdr) wedge_alarm_via_herdr "$summary" ;;
     rex) wedge_alarm_via_rex "$summary" ;;
+    ntfy) wedge_alarm_via_ntfy "$summary" ;;
     command) wedge_alarm_via_command "$cmd" "$summary" ;;
   esac
 }
@@ -1258,7 +1266,7 @@ wedge_alarm_emit() {  # <channel> <summary>
 # `auto` (no OS channel on this platform) logs that the durable marker is the
 # only signal. Every notifier routes through the test-forced recorder seam.
 wedge_alarm_notify() {  # <summary> <marker>
-  local summary=$1 marker=$2 ch
+  local summary=$1 marker=$2 ch ntfy_fired=0
   local -a channels=()
   while IFS= read -r ch; do
     [ -n "$ch" ] || continue
@@ -1272,10 +1280,14 @@ wedge_alarm_notify() {  # <summary> <marker>
     case "$ch" in
       '') log "wedge alarm: no OS-level alert channel on $(uname); durable marker $marker is the only signal - set config/wedge-alarm (e.g. a command: directive)" ;;
       osascript|herdr|rex) wedge_alarm_emit "$ch" "$summary" || true ;;
+      ntfy) wedge_alarm_emit ntfy "$summary" || true; ntfy_fired=1 ;;
       command:*) wedge_alarm_emit command "$summary" "${ch#command:}" || true ;;
       *) log "wedge alarm: unrecognized active-alert channel directive (redacted); marker still written" ;;
     esac
   done
+  if [ "$ntfy_fired" -eq 0 ] && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/ntfy" ]; then
+    wedge_alarm_emit ntfy "$summary" || true
+  fi
   return 0
 }
 

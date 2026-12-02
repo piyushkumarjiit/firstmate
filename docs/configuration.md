@@ -735,6 +735,14 @@ An absent file means `auto`, i.e. default-on on macOS: the alarm exists precisel
 A missing or failing channel logs and falls through to the next, never crashing the daemon.
 See [`wedge-alarm.md`](wedge-alarm.md) for the current channel reference, [`verification/supervision.md`](verification/supervision.md#wedge-alarm-channels) for active evidence, and [`examples/wedge-alarm`](examples/wedge-alarm) for a copyable config.
 
+## Paging notifications (config/ntfy)
+
+The optional local, gitignored `config/ntfy` file (mode `0600`) enables default-off outbound phone paging through [ntfy](https://docs.ntfy.sh/).
+Optional `config/ntfy-token` (mode `0600`) holds a `tk_...` bearer token or `Basic ...` credential for authenticated topics or self-hosted servers.
+Only captain-level events page: captain holds (with `--security-destructive` or `[security-destructive]` for priority 5), PR ready (`yolo=off`), supervision-branch captain verdicts, away-mode wedge alarms, and wake-level auth/overdue/wedge/auto-relaunch alerts.
+Secondmates do not inherit `config/ntfy` or `config/ntfy-token` because their captain-facing outcomes mirror to the main home.
+See [`ntfy-paging.md`](ntfy-paging.md) for setup, posture/quiet-hours/redaction options, and security notes, and [`examples/ntfy`](examples/ntfy) for a copyable template.
+
 ## Trace context propagation (config/trace-context / FM_TRACE_CONTEXT)
 
 The optional local, gitignored `config/trace-context` presence flag enables default-off native W3C trace-context propagation.

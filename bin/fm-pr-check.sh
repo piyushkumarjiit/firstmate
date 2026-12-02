@@ -626,6 +626,10 @@ PR_YOLO=$(grep '^yolo=' "$META" | tail -1 | cut -d= -f2- || true)
 READY_RC=0
 if ! fm_pr_check_ready_line_waits_for_green; then
   fm_parent_channel_report "$FM_HOME" "$STATE" "$READY_LINE" || READY_RC=$?
+  if [ "${FM_PR_CHECK_MERGE:-}" != 1 ] && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/ntfy" ]; then
+    FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
+      "$SCRIPT_DIR/fm-notify.sh" hook pr-ready "$ID" "$URL" "$PR_YOLO" || true
+  fi
 fi
 case "$READY_RC" in
   0|1) ;;

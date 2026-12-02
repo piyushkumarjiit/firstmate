@@ -2743,6 +2743,10 @@ fm_wake_append() {
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
   fm_wake_append_locked "$@" || status=$?
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  if [ "$status" -eq 0 ] && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/ntfy" ]; then
+    FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
+      "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-notify.sh" hook wake "${1:-}" "${2:-}" "${3:-}" || true
+  fi
   return "$status"
 }
 
@@ -2756,6 +2760,10 @@ fm_wake_append_guarded() {
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
   fm_wake_append_locked "$kind" "$key" "$payload" "$guard" "$@" || status=$?
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  if [ "$status" -eq 0 ] && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/ntfy" ]; then
+    FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
+      "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-notify.sh" hook wake "$kind" "$key" "$payload" || true
+  fi
   return "$status"
 }
 

@@ -160,6 +160,7 @@ FM_AFK_CONTRACT_VERSION=2
 # Older record versions this script still reads (never writes).
 FM_AFK_CONTRACT_READABLE_VERSIONS="1 2"
 FM_AFK_CONTRACT_REACH_ANNOUNCED='No phone channel is configured; anything that needs you waits for your return.'
+FM_AFK_CONTRACT_REACH_ANNOUNCED_NTFY='ntfy phone paging is active for urgent items; anything else waits for your return.'
 FM_AFK_CONTRACT_SPEND_DEFAULT=4
 FM_AFK_CONTRACT_QUIET_HOLDS_NOTHING='you are present, so nothing waits for your return: every action you ask for, a local landing or a merge included, proceeds now under ordinary attended authority, and quiet mode changes only which updates reach this conversation.'
 # Generous against the longest legitimate holder, a merge waiting on the forge,
@@ -296,16 +297,33 @@ fm_afk_contract_validate_iso() {  # <ts>
   fm_utc_iso_to_epoch "$1" >/dev/null 2>&1
 }
 
+fm_afk_contract_ntfy_active() {
+  local cfg="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+  [ -e "$cfg/ntfy" ] || return 1
+  (
+    CONFIG="$cfg"
+    STATE="$FM_AFK_CONTRACT_STATE"
+    # shellcheck source=bin/fm-notify-lib.sh
+    . "$FM_AFK_CONTRACT_DIR/fm-notify-lib.sh"
+    fm_notify_load_config >/dev/null 2>&1
+  )
+}
+
 # Render a whole record on stdout.
 # Inputs: WORDS (verbatim), EXPECTED_RETURN, SPEND.
 fm_afk_contract_render_record() {  # <entered-iso> <entered-epoch> <confirmed-iso> <confirmed-epoch>
   local entered=$1 entered_epoch=$2 confirmed=$3 confirmed_epoch=$4
+  local reach_ch='none' reach_ann="$FM_AFK_CONTRACT_REACH_ANNOUNCED"
+  if fm_afk_contract_ntfy_active; then
+    reach_ch='ntfy'
+    reach_ann="$FM_AFK_CONTRACT_REACH_ANNOUNCED_NTFY"
+  fi
   printf 'version: %s\n' "$FM_AFK_CONTRACT_VERSION"
   printf 'entered: %s\n' "$entered"
   printf 'entered_epoch: %s\n' "$entered_epoch"
   printf 'expected_return: %s\n' "${EXPECTED_RETURN:--}"
-  printf 'reach_channels: none\n'
-  printf 'reach_announced: %s\n' "$FM_AFK_CONTRACT_REACH_ANNOUNCED"
+  printf 'reach_channels: %s\n' "$reach_ch"
+  printf 'reach_announced: %s\n' "$reach_ann"
   printf 'spend_max_concurrent_workers: %s\n' "${SPEND:-$FM_AFK_CONTRACT_SPEND_DEFAULT}"
   printf 'confirmed: %s\n' "$confirmed"
   printf 'confirmed_epoch: %s\n' "$confirmed_epoch"
@@ -400,7 +418,10 @@ fm_afk_contract_validate() {  # <path>
   expected=$(fm_afk_contract_read_field "$path" expected_return)
   [ "$expected" = - ] || fm_afk_contract_validate_iso "$expected" || { fm_afk_contract_log "record $path has no valid expected_return"; return 1; }
   reach=$(fm_afk_contract_read_field "$path" reach_channels)
-  [ "$reach" = none ] || { fm_afk_contract_log "record $path has no valid reach_channels"; return 1; }
+  case "$reach" in
+    none|ntfy) ;;
+    *) fm_afk_contract_log "record $path has no valid reach_channels"; return 1 ;;
+  esac
   announced=$(fm_afk_contract_read_field "$path" reach_announced)
   [ -n "$announced" ] || { fm_afk_contract_log "record $path has no reach announcement"; return 1; }
   spend=$(fm_afk_contract_read_field "$path" spend_max_concurrent_workers)
