@@ -1,0 +1,4 @@
+1..2
+ok - exit status 75 is classified by its cause: quota, conversation owner, then capacity
+ok - fm-deliver reports the pool's new 'pool at capacity' refusal as a pool-capacity blocker, no restart
+FM_TEST_COMPLETE

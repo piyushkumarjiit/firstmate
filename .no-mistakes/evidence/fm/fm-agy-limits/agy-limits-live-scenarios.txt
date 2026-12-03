@@ -1,0 +1,60 @@
+
+=== S1: a launch spreads to an idle Hydrogen account instead of packing the last-used busy one ===
+real agy processes with an account marker: 1
+PASS  launch exit status (got: 0)
+PASS  account chosen while gpro1 (last-active) is busy (got: gpro2)
+PASS  live start reading taken on the chosen account (got: gpro2)
+
+=== S1b: at the Hydrogen account limit (2), the next launch reuses a running account, never idle gpro3 ===
+PASS  launch exit status at the account limit (got: 0)
+PASS  third agent joined a running account (gpro1), not idle gpro3
+
+=== S2: the per-account limit of 3 agents refuses a 4th agent (asserted on live kernel process counts) ===
+real agy processes per account marker:
+   178181 agentic  agy             /bin/bash /tmp/agy-live-lab/s2/hold/agy lab-acct=gpro1
+   178182 agentic  agy             /bin/bash /tmp/agy-live-lab/s2/hold/agy lab-acct=gpro1
+   178183 agentic  agy             /bin/bash /tmp/agy-live-lab/s2/hold/agy lab-acct=gpro1
+   178184 agentic  agy             /bin/bash /tmp/agy-live-lab/s2/hold/agy lab-acct=gpro2
+   178185 agentic  agy             /bin/bash /tmp/agy-live-lab/s2/hold/agy lab-acct=gpro2
+   178186 agentic  agy             /bin/bash /tmp/agy-live-lab/s2/hold/agy lab-acct=gpro2
+PASS  check-capacity on a full named account (got: 75)
+PASS  refusal names the account's live load
+      found: gpro1=3/3
+PASS  check-capacity for an unnamed Hydrogen launch (got: 75)
+PASS  --user on a full account (got: 75)
+PASS  nothing started on the full account (got: 0)
+PASS  check-capacity at 2/3 on the named account (got: 0)
+
+=== S3: Hydrogen and Neon limits are independent and Hydrogen never spills onto Neon for capacity ===
+PASS  Neon launch with Hydrogen full (got: 0)
+PASS  Neon launch landed on a Neon account (got: neon1)
+PASS  Hydrogen launch with Hydrogen full (got: 75)
+PASS  Hydrogen started nothing (no Neon spill for capacity) (got: 0)
+PASS  Hydrogen refusal names the capacity detail
+      found: pool at capacity
+PASS  Neon check with both Neon accounts at 1/3 (got: 0)
+
+=== S4: limits are a config file (no hardcoded cap); --status shows them and per-account agent counts ===
+PASS  --status exit (got: 0)
+PASS  --status prints the configured limits
+      found: limits: 1 hydrogen and 2 neon accounts in use at once, 2 agents per account
+PASS  --status prints the invalid key's default (neon_accounts=zero ignored)
+      found: 2 neon
+PASS  --status row shows the live agent count
+      found: 2/2
+PASS  file limit (1 hydrogen account, 2 agents) refuses (got: 75)
+PASS  FM_AGY_MAX_ACTIVE=2 overrides the file (got: 0)
+PASS  FM_AGY_AGENTS_PER_ACCOUNT=3 overrides the file (got: 0)
+
+=== S4b: with no limits file the captain's defaults apply (2 / 2 / 3) ===
+PASS  default limits printed with no limits file
+      found: limits: 2 hydrogen and 2 neon accounts in use at once, 3 agents per account
+PASS  invalid values keep the defaults
+      found: limits: 2 hydrogen and 2 neon accounts in use at once, 3 agents per account
+
+=== S5: two launches racing for one account slot: one runs, one exits 75 (select.lock) ===
+PASS  the two racing launches' exit statuses (got: 0 75 )
+PASS  number of agent runs started (got: 1)
+
+=== driver finished ===
+RESULT: PASS

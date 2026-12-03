@@ -1,0 +1,11 @@
+limits: 2 hydrogen and 2 neon accounts in use at once, 3 agents per account (/etc/firstmate/gpro-limits.conf)
+ACCOUNT     STATUS         REMAINING        RESET_AT               CHECKED_AT                 CATALOG_TIER       AGENTS
+piyushjiit  READY          unknown          unknown                unknown                    reserved (neon)    0/3
+piyushk     READY          unknown          unknown                unknown                    reserved (neon)    0/3
+deepak      READY          unknown          unknown                unknown                    unknown            0/3
+naudhiya    READY          unknown          unknown                unknown                    standard           2/3
+soniya      READY          unknown          unknown                unknown                    unknown            0/3
+naveen      READY          unknown          unknown                unknown                    unknown            0/3
+ajeet       READY          unknown          unknown                unknown                    unknown            0/3
+sushila     READY          unknown          unknown                unknown                    unknown            0/3
+vishakha    READY          unknown          unknown                unknown                    unknown            0/3
