@@ -91,7 +91,8 @@
 #              An agy ship or scout replacement likewise passes the account
 #              pool's read-only checks before the old agent stops: a named or
 #              recorded pool account (bin/agy-pool/agy --check-account), plus
-#              --check-capacity when the prior harness was not agy;
+#              --check-capacity when the prior harness was not agy or the
+#              replacement moves to a different account;
 #              docs/agy-pool-setup.md owns the contract.
 #              A replacement omp secondmate likewise passes its per-secondmate
 #              omp profile pin (bin/fm-omp-profile-lib.sh) before the old agent
