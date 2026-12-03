@@ -3577,6 +3577,8 @@ WORKER_ACCOUNT_ROOT=${WORKER_ACCOUNT_ROOT%%$'\t'*}
 # as FM_AGY_USER, so it either runs there or refuses.
 AGY_POOL_ACCOUNT=
 if [ "$HARNESS" = agy ]; then
+  AGY_POOL_MODEL=$MODEL
+  [ "$AGY_POOL_MODEL" != default ] || AGY_POOL_MODEL=
   AGY_POOL_REQUEST=$ACCOUNT_ARG
   if [ -z "$AGY_POOL_REQUEST" ] && [ "$RELAUNCH" -eq 1 ] && [ "$RELAUNCH_PRIOR_HARNESS" = agy ]; then
     AGY_POOL_REQUEST=$(fm_meta_get "$RELAUNCH_META" account)
@@ -3586,8 +3588,6 @@ if [ "$HARNESS" = agy ]; then
       echo "error: --account '$AGY_POOL_REQUEST' names an agy account-pool account, which needs a configured pool (POOL_CONF) and a plain agy launch, not a raw launch command" >&2
       exit 1
     fi
-    AGY_POOL_MODEL=$MODEL
-    [ "$AGY_POOL_MODEL" != default ] || AGY_POOL_MODEL=
     AGY_POOL_ACCOUNT=$("$AGY_BIN" --check-account "$AGY_POOL_REQUEST" "$AGY_POOL_MODEL") || {
       echo "error: $ID cannot launch on agy pool account '$AGY_POOL_REQUEST'; choose another with --account$([ "$RELAUNCH" -eq 1 ] || printf ', or omit it for the automatic choice')" >&2
       exit 1
@@ -3595,11 +3595,11 @@ if [ "$HARNESS" = agy ]; then
     WORKER_ACCOUNT=$AGY_POOL_ACCOUNT
     WORKER_ACCOUNT_DECLARED=$AGY_POOL_ACCOUNT
   fi
-  # Capacity gate (read-only): a spawn beyond FM_AGY_MAX_ACTIVE exits 75 here,
+  # Capacity gate (read-only): a spawn beyond the pool limits exits 75 here,
   # before any pane exists, rather than failing in the pane 30 seconds later.
   # A relaunch is checked by fm-control before it stops the old agent, never here.
   if [ "$AGY_BIN" = "$SCRIPT_DIR/agy-pool/agy" ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" = 0 ] && [ "$RELAUNCH" -eq 0 ]; then
-    "$AGY_BIN" --check-capacity "$AGY_POOL_ACCOUNT" || {
+    "$AGY_BIN" --check-capacity "$AGY_POOL_ACCOUNT" "$AGY_POOL_MODEL" || {
       echo "error: $ID not launched: the agy account pool is at capacity; the task stays queued, retry when a pool worker finishes" >&2
       exit 75
     }
@@ -8474,7 +8474,7 @@ if [ "${BRIEF_BUILDER:-}" = pool ] && [ "$KIND" = ship ] && [ "$MODE" != local-o
     || echo "warning: could not arm delivery autostart for $ID; start it with bin/fm-deliver.sh $ID run" >&2
 fi
 # Every pool-launched task shape (scouts, direct-PR, local-only, no-mistakes)
-# must free its FM_AGY_MAX_ACTIVE account slot: a detached poller stops it
+# must free its pool agent slot: a detached poller stops it
 # through fm-control once its latest status is done. fm-control relaunch is the
 # way back in.
 if [ "$HARNESS" = agy ] && [ "$AGY_BIN" = "$SCRIPT_DIR/agy-pool/agy" ] && [ "$RAW_LAUNCH" = 0 ] && [ "$KIND" != secondmate ] && [ "${FM_POOL_EXIT:-on}" != off ]; then

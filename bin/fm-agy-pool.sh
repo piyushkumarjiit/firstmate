@@ -11,8 +11,8 @@ set -euo pipefail
 #
 # Environment variables:
 #   POOL_CONF             Pool account list (default /etc/firstmate/gpro-pool.conf)
-#   MODELS_CONF           Legacy glob map (ignored; availability and Neon
-#                         reservation come from per-account `agy models` caches)
+#   FM_AGY_LIMITS_CONF    Pool limits file (default gpro-limits.conf beside POOL_CONF):
+#                         hydrogen_accounts=2, neon_accounts=2, agents_per_account=3
 #   AGY_BIN               Real agy binary (default /usr/local/bin/agy)
 #   FM_AGY_STATE_DIR      Shared pool state dir (default /tmp/fm-agy-pool)
 #   FM_AGY_USAGE_LOG      JSONL usage log (default /var/log/firstmate/agy-usage.jsonl)
@@ -23,7 +23,11 @@ set -euo pipefail
 #   FM_AGY_PACING_SEC     Minimum seconds between live queries on different
 #                         accounts under live-query.lock (default 60)
 #   FM_AGY_LIVE_TIMEOUT   Seconds bound per live agy query (default 30)
-#   FM_AGY_MAX_ACTIVE     Concurrent active pool account cap (default 2)
+#   FM_AGY_MAX_ACTIVE     Override both family account limits (hydrogen_accounts
+#                         and neon_accounts)
+#   FM_AGY_AGENTS_PER_ACCOUNT
+#                         Override agents per account limit (default 3; any agy
+#                         process owned by an account counts as one agent)
 #
 # JSONL usage log records (FM_AGY_USAGE_LOG; for FQD ingest without live calls):
 #   1. event="usage_check" (selection start/skip/unknown and --usage manual):
@@ -38,8 +42,6 @@ set -euo pipefail
 # ==============================================================================
 
 POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
-# Legacy MODELS_CONF is ignored: model availability and Neon reservation come
-# from each account's cached `agy models` catalog.
 AGY_BIN="${AGY_BIN:-/usr/local/bin/agy}"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 STATE_DIR="${FM_AGY_STATE_DIR:-/tmp/fm-agy-pool}"
@@ -50,7 +52,33 @@ DEFAULT_BUDGET_SEC="${FM_AGY_BUDGET_SEC:-5400}"    # Fallback budget
 MODELS_TTL="${FM_AGY_MODELS_TTL:-86400}"           # 24h catalog cache TTL
 PACING_SECONDS="${FM_AGY_PACING_SEC:-60}"          # Min gap across different accounts
 LIVE_TIMEOUT="${FM_AGY_LIVE_TIMEOUT:-30}"          # Per-query timeout seconds
-MAX_ACTIVE="${FM_AGY_MAX_ACTIVE:-2}"
+LIMITS_CONF="${FM_AGY_LIMITS_CONF:-$(dirname "$POOL_CONF")/gpro-limits.conf}"
+HYDROGEN_ACCOUNTS=2
+NEON_ACCOUNTS=2
+AGENTS_PER_ACCOUNT=3
+if [[ -f "$LIMITS_CONF" ]]; then
+  while IFS='=' read -r _lk _lv || [[ -n "${_lk:-}" ]]; do
+    _lk="${_lk%%#*}"
+    _lk="${_lk#"${_lk%%[![:space:]]*}"}"
+    _lk="${_lk%"${_lk##*[![:space:]]}"}"
+    _lv="${_lv%%#*}"
+    _lv="${_lv#"${_lv%%[![:space:]]*}"}"
+    _lv="${_lv%"${_lv##*[![:space:]]}"}"
+    [[ -n "$_lk" && "$_lv" =~ ^[1-9][0-9]*$ ]] || continue
+    case "$_lk" in
+      hydrogen_accounts)  HYDROGEN_ACCOUNTS="$_lv" ;;
+      neon_accounts)      NEON_ACCOUNTS="$_lv" ;;
+      agents_per_account) AGENTS_PER_ACCOUNT="$_lv" ;;
+    esac
+  done < "$LIMITS_CONF"
+fi
+if [[ "${FM_AGY_MAX_ACTIVE:-}" =~ ^[1-9][0-9]*$ ]]; then
+  HYDROGEN_ACCOUNTS="$FM_AGY_MAX_ACTIVE"
+  NEON_ACCOUNTS="$FM_AGY_MAX_ACTIVE"
+fi
+if [[ "${FM_AGY_AGENTS_PER_ACCOUNT:-}" =~ ^[1-9][0-9]*$ ]]; then
+  AGENTS_PER_ACCOUNT="$FM_AGY_AGENTS_PER_ACCOUNT"
+fi
 [[ "$MODELS_TTL" =~ ^[0-9]+$ ]] || MODELS_TTL=86400
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
@@ -595,16 +623,24 @@ evaluate_candidate_account() {
   return 0
 }
 
-# Order accounts: sticky first, then known quota descending, then unknown in config order.
+# Order accounts: idle accounts first (sticky first, then known quota descending,
+# then unknown in config order), then in-use accounts (known quota descending, then unknown).
 sort_candidates_by_quota() {
   local group="$1" sticky="$2"
   shift 2
   local -a rows=()
-  local idx=0 u pct key
+  local idx=0 u pct key load
   for u in "$@"; do
     idx=$(( idx + 1 ))
+    load=$(account_load "$u")
     IFS='|' read -r pct _ _ < <(get_last_quota_reading "$u" "$group") || true
-    if [[ "$u" == "$sticky" ]]; then
+    if (( load >= 1 )); then
+      if [[ "$pct" =~ ^[0-9]+$ ]]; then
+        key=$(( 1000 + pct ))
+      else
+        key=500
+      fi
+    elif [[ "$u" == "$sticky" ]]; then
       key=20000
     elif [[ "$pct" =~ ^[0-9]+$ ]]; then
       key=$(( 10000 + pct ))
@@ -675,7 +711,7 @@ pick_sticky_user() {
 
   local _CHECKED_MODELS="" _CHECKED_USAGE="" _DEFERRED_RESERVED="" _EVAL_PICKED="" _EVAL_LIVE_PCT=""
   local -a tier1_pool=() known_reserved=()
-  local u cstat
+  local u cstat cap_skipped=0
   for u in "${GPRO_USERS[@]}"; do
     cstat=$(catalog_cache_status "$u")
     if [[ "$cstat" == "fresh" && -n "$model" && "$model" != "default" ]]; then
@@ -683,6 +719,8 @@ pick_sticky_user() {
     fi
     if (( want_neon == 0 )) && [[ "$cstat" != "missing" ]] && catalog_is_reserved "$u"; then
       known_reserved+=("$u")
+    elif ! pool_room "$u" "$model"; then
+      cap_skipped=1
     else
       tier1_pool+=("$u")
     fi
@@ -692,11 +730,14 @@ pick_sticky_user() {
     return 0
   fi
 
-  if (( want_neon == 0 )); then
+  # Neon accounts take other models only when no other account can serve the
+  # call, never because Hydrogen accounts hit a capacity limit.
+  if (( want_neon == 0 && cap_skipped == 0 )); then
     local -a tier2_pool=()
     local d
     for d in ${known_reserved[@]+"${known_reserved[@]}"} $_DEFERRED_RESERVED; do
       [[ -n "$d" ]] || continue
+      pool_room "$d" "$model" || continue
       list_contains "$d" ${tier2_pool[@]+"${tier2_pool[@]}"} || tier2_pool+=("$d")
     done
     if try_candidate_pool "$model" "$group" "$sticky" 1 ${tier2_pool[@]+"${tier2_pool[@]}"}; then
@@ -707,20 +748,118 @@ pick_sticky_user() {
   return 1
 }
 
-# Per-account live process check only (no network).
-account_has_live_agy() {
-  "${FM_AGY_PGREP:-pgrep}" -u "$1" -x agy >/dev/null 2>&1
+# Per-account live process count and family/room helpers (no network).
+account_load() {
+  local out="" rc=0
+  out=$("${FM_AGY_PGREP:-pgrep}" -c -u "$1" -x agy 2>/dev/null) || rc=$?
+  if [[ "$out" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$out"
+  elif (( rc == 0 )); then
+    printf '1\n'
+  else
+    printf '0\n'
+  fi
+}
+
+account_family() {
+  local cstat
+  cstat=$(catalog_cache_status "$1")
+  if [[ "$cstat" == "missing" ]]; then
+    printf 'unknown\n'
+  elif catalog_is_reserved "$1"; then
+    printf 'neon\n'
+  else
+    printf 'hydrogen\n'
+  fi
+}
+
+in_family() {
+  local afam
+  afam=$(account_family "$1")
+  [[ "$afam" == "$2" || "$afam" == "unknown" ]]
+}
+
+model_family() {
+  if is_neon_model "${1:-}"; then printf 'neon\n'; else printf 'hydrogen\n'; fi
+}
+
+family_limit() {
+  case "${1:-hydrogen}" in
+    neon) printf '%s\n' "$NEON_ACCOUNTS" ;;
+    *)    printf '%s\n' "$HYDROGEN_ACCOUNTS" ;;
+  esac
 }
 
 find_active_pool_users() {
+  local fam="${1:-}"
   local -a active=()
-  local u
+  local u load
   for u in "${GPRO_USERS[@]}"; do
-    account_has_live_agy "$u" && active+=("$u")
+    if [[ -n "$fam" ]] && ! in_family "$u" "$fam"; then
+      continue
+    fi
+    load=$(account_load "$u")
+    if (( load >= 1 )); then
+      active+=("$u")
+    fi
   done
   if (( ${#active[@]} > 0 )); then
     printf '%s\n' "${active[@]}"
   fi
+}
+
+POOL_ROOM_DETAIL=""
+pool_room() {
+  local target="${1:-}" model="${2:-}"
+  POOL_ROOM_DETAIL=""
+  local call_fam fam limit
+  call_fam=$(model_family "$model")
+  if [[ -n "$target" ]]; then
+    fam=$(account_family "$target")
+    [[ "$fam" == "unknown" ]] && fam="$call_fam"
+  else
+    fam="$call_fam"
+  fi
+  limit=$(family_limit "$fam")
+
+  local -a active=() fam_loads=()
+  local u load in_use=0 target_load=0
+  for u in "${GPRO_USERS[@]}"; do
+    in_family "$u" "$fam" || continue
+    load=$(account_load "$u")
+    if (( load >= 1 )); then
+      in_use=$(( in_use + 1 ))
+      active+=("$u")
+      fam_loads+=("${u}=${load}/${AGENTS_PER_ACCOUNT}")
+    fi
+    [[ "$u" == "$target" ]] && target_load="$load"
+  done
+
+  if [[ -n "$target" ]]; then
+    if ! list_contains "$target" ${GPRO_USERS[@]+"${GPRO_USERS[@]}"}; then
+      target_load=$(account_load "$target")
+    fi
+    if (( target_load < AGENTS_PER_ACCOUNT )) && (( target_load >= 1 || in_use < limit )); then
+      return 0
+    fi
+    if (( ${#fam_loads[@]} == 0 )); then
+      fam_loads=("${target}=${target_load}/${AGENTS_PER_ACCOUNT}")
+    elif ! list_contains "$target" ${active[@]+"${active[@]}"}; then
+      fam_loads+=("${target}=${target_load}/${AGENTS_PER_ACCOUNT}")
+    fi
+  else
+    for u in "${GPRO_USERS[@]}"; do
+      in_family "$u" "$fam" || continue
+      load=$(account_load "$u")
+      if (( load < AGENTS_PER_ACCOUNT )) && (( load >= 1 || in_use < limit )); then
+        return 0
+      fi
+    done
+  fi
+
+  local list_str="${fam_loads[*]:-none}"
+  POOL_ROOM_DETAIL="$fam accounts ${list_str}; cap is $limit (FM_AGY_MAX_ACTIVE) $fam accounts and $AGENTS_PER_ACCOUNT (FM_AGY_AGENTS_PER_ACCOUNT) agents per account in $LIMITS_CONF"
+  return 75
 }
 
 # --- Subcommands (--usage, --status, --reset, --check-*) ---
@@ -731,10 +870,14 @@ cmd_usage() {
     echo "[fm-agy-pool] ERROR: --usage requires an account argument (e.g. --usage <account>)." >&2
     exit 1
   fi
+  local fam limit
+  fam=$(account_family "$target")
+  [[ "$fam" == "unknown" ]] && fam="hydrogen"
+  limit=$(family_limit "$fam")
   local -a active_users=()
-  mapfile -t active_users < <(find_active_pool_users)
-  if ! list_contains "$target" ${active_users[@]+"${active_users[@]}"} && (( ${#active_users[@]} >= MAX_ACTIVE )); then
-    echo "[fm-agy-pool] ERROR: Another pool account ('${active_users[0]}') is currently active; refusing live usage check for '$target' (${#active_users[@]} pool accounts active, cap is $MAX_ACTIVE (FM_AGY_MAX_ACTIVE))." >&2
+  mapfile -t active_users < <(find_active_pool_users "$fam")
+  if ! list_contains "$target" ${active_users[@]+"${active_users[@]}"} && (( ${#active_users[@]} >= limit )); then
+    echo "[fm-agy-pool] ERROR: Another pool account ('${active_users[0]}') is currently active; refusing live usage check for '$target' (${#active_users[@]} pool accounts active, cap is $limit (FM_AGY_MAX_ACTIVE))." >&2
     exit 75
   fi
   if ! record_live_quota manual "$target" "Gemini Models"; then
@@ -745,7 +888,9 @@ cmd_usage() {
 }
 
 cmd_status() {
-  printf "%-11s %-14s %-16s %-22s %-26s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER"
+  printf "limits: %s hydrogen and %s neon accounts in use at once, %s agents per account (%s)\n" \
+    "$HYDROGEN_ACCOUNTS" "$NEON_ACCOUNTS" "$AGENTS_PER_ACCOUNT" "$LIMITS_CONF"
+  printf "%-11s %-14s %-16s %-22s %-26s %-18s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS"
   local u
   for u in "${GPRO_USERS[@]}"; do
     local auth="PENDING_LOGIN"
@@ -774,7 +919,9 @@ cmd_status() {
       [[ "$cstat" == "stale" ]] && tier="$tier,stale"
     fi
 
-    printf "%-11s %-14s %-16s %-22s %-26s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier"
+    local load
+    load=$(account_load "$u")
+    printf "%-11s %-14s %-16s %-22s %-26s %-18s %s/%s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "$load" "$AGENTS_PER_ACCOUNT"
   done
   exit 0
 }
@@ -860,19 +1007,11 @@ cmd_check_model() {
   exit 1
 }
 
-# --check-capacity [<account>]: read-only spawn-time capacity gate.
+# --check-capacity [<account> [<model>]]: read-only spawn-time capacity gate.
 cmd_check_capacity() {
-  local target="${1:-}"
-  local -a active=()
-  mapfile -t active < <(find_active_pool_users)
-  if [[ -n "$target" ]] && list_contains "$target" ${active[@]+"${active[@]}"}; then
-    exit 0
-  fi
-  if (( ${#active[@]} >= MAX_ACTIVE )); then
-    echo "[fm-agy-pool] ERROR: ${#active[@]} pool accounts already active (${active[*]}); cap is $MAX_ACTIVE (FM_AGY_MAX_ACTIVE). Retry once a pool worker finishes or exits." >&2
-    exit 75
-  fi
-  exit 0
+  pool_room "${1:-}" "${2:-}" && exit 0
+  echo "[fm-agy-pool] ERROR: pool at capacity: $POOL_ROOM_DETAIL. Retry once a pool worker finishes or exits." >&2
+  exit 75
 }
 
 case "${1:-}" in
@@ -892,7 +1031,7 @@ case "${1:-}" in
     ;;
   --check-account)  cmd_check_account "${2:-}" "${3:-}" ;;
   --check-model)    cmd_check_model "${2:-}" "${3:-}" ;;
-  --check-capacity) cmd_check_capacity "${2:-}" ;;
+  --check-capacity) cmd_check_capacity "${2:-}" "${3:-}" ;;
 esac
 
 # --- Launch argument parsing, Claude guard, conversation affinity ---
@@ -1010,57 +1149,87 @@ parse_reset_epoch_from_log() {
 }
 
 select_pool_user() {
+  local fam limit active_user picked="" picked_pct="" active_low=0
   local -a active_users=()
-  local active_user picked="" picked_pct="" active_low=0
-  mapfile -t active_users < <(find_active_pool_users)
-  if (( ${#active_users[@]} > 0 )); then
-    if [[ -n "$EXPLICIT_USER" ]]; then
-      for active_user in "${active_users[@]}"; do
-        [[ "$EXPLICIT_USER" == "$active_user" ]] || continue
-        is_user_allowed_for_model "$active_user" "$ROUTE_MODEL" || continue
-        is_user_exhausted "$active_user" && continue
-        picked="$active_user"
+  if [[ -n "$EXPLICIT_USER" ]]; then
+    fam=$(account_family "$EXPLICIT_USER")
+    [[ "$fam" == "unknown" ]] && fam=$(model_family "$ROUTE_MODEL")
+  else
+    fam=$(model_family "$ROUTE_MODEL")
+  fi
+  limit=$(family_limit "$fam")
+  mapfile -t active_users < <(find_active_pool_users "$fam")
+
+  if [[ -n "$EXPLICIT_USER" ]]; then
+    local target_load
+    target_load=$(account_load "$EXPLICIT_USER")
+    if (( target_load >= 1 )); then
+      if ! pool_room "$EXPLICIT_USER" "$ROUTE_MODEL"; then
+        echo "[fm-agy-pool] ERROR: pool at capacity: $POOL_ROOM_DETAIL." >&2
+        return 75
+      fi
+      if is_user_allowed_for_model "$EXPLICIT_USER" "$ROUTE_MODEL" && ! is_user_exhausted "$EXPLICIT_USER"; then
+        local rrc=0
+        record_live_quota start "$EXPLICIT_USER" "$(model_usage_group "$ROUTE_MODEL")" || rrc=$?
+        if (( rrc == 2 )); then
+          active_low=1
+        else
+          picked="$EXPLICIT_USER"
+          picked_pct="$_LIVE_PCT"
+        fi
+      fi
+    elif (( ${#active_users[@]} >= limit )); then
+      pool_room "$EXPLICIT_USER" "$ROUTE_MODEL" || true
+      echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), pool at capacity: $POOL_ROOM_DETAIL." >&2
+      return 75
+    fi
+  elif (( ${#active_users[@]} >= limit )); then
+    local group sticky want_neon=0
+    group=$(model_usage_group "$ROUTE_MODEL")
+    sticky=$(get_sticky_user)
+    is_neon_model "$ROUTE_MODEL" && want_neon=1
+    local -a fit_normal=() fit_reserved=() ordered=()
+    for active_user in "${active_users[@]}"; do
+      (( $(account_load "$active_user") < AGENTS_PER_ACCOUNT )) || continue
+      is_user_allowed_for_model "$active_user" "$ROUTE_MODEL" || continue
+      is_user_exhausted "$active_user" && continue
+      if (( want_neon == 0 )) && catalog_is_reserved "$active_user"; then
+        fit_reserved+=("$active_user")
+      else
+        fit_normal+=("$active_user")
+      fi
+    done
+    local -a fit_pool=()
+    if (( ${#fit_normal[@]} > 0 )); then fit_pool=("${fit_normal[@]}"); else fit_pool=(${fit_reserved[@]+"${fit_reserved[@]}"}); fi
+    if (( ${#fit_pool[@]} > 0 )); then
+      mapfile -t ordered < <(sort_candidates_by_quota "$group" "$sticky" "${fit_pool[@]}")
+      local u rrc
+      for u in ${ordered[@]+"${ordered[@]}"}; do
+        rrc=0
+        record_live_quota start "$u" "$group" || rrc=$?
+        if (( rrc == 2 )); then
+          active_low=1
+          continue
+        fi
+        picked="$u"
+        picked_pct="$_LIVE_PCT"
         break
       done
-    elif (( ${#active_users[@]} >= MAX_ACTIVE )); then
-      local group sticky want_neon=0
-      group=$(model_usage_group "$ROUTE_MODEL")
-      sticky=$(get_sticky_user)
-      is_neon_model "$ROUTE_MODEL" && want_neon=1
-      local -a fit_normal=() fit_reserved=() ordered=()
-      for active_user in "${active_users[@]}"; do
-        is_user_allowed_for_model "$active_user" "$ROUTE_MODEL" || continue
-        is_user_exhausted "$active_user" && continue
-        if (( want_neon == 0 )) && catalog_is_reserved "$active_user"; then
-          fit_reserved+=("$active_user")
-        else
-          fit_normal+=("$active_user")
-        fi
-      done
-      local -a fit_pool=()
-      if (( ${#fit_normal[@]} > 0 )); then fit_pool=("${fit_normal[@]}"); else fit_pool=(${fit_reserved[@]+"${fit_reserved[@]}"}); fi
-      if (( ${#fit_pool[@]} > 0 )); then
-        mapfile -t ordered < <(sort_candidates_by_quota "$group" "$sticky" "${fit_pool[@]}")
-        picked="${ordered[0]:-}"
-      fi
     fi
   fi
-  if [[ -n "$picked" ]]; then
-    local rrc=0
-    record_live_quota start "$picked" "$(model_usage_group "$ROUTE_MODEL")" || rrc=$?
-    if (( rrc == 2 )); then
-      active_low=1
-      picked=""
-    else
-      picked_pct="$_LIVE_PCT"
-    fi
-  fi
+
   if [[ -z "$picked" ]]; then
-    if (( ${#active_users[@]} >= MAX_ACTIVE )); then
+    if [[ -n "$EXPLICIT_USER" ]] && (( active_low == 1 )) && (( ${#active_users[@]} < limit )); then
+      echo "[fm-agy-pool] ERROR: Requested user '$EXPLICIT_USER' quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}." >&2
+      return 1
+    fi
+    if (( ${#active_users[@]} >= limit )); then
       if (( active_low == 1 )); then
-        echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), active account(s) are at or below the quota floor; cap is $MAX_ACTIVE (FM_AGY_MAX_ACTIVE)." >&2
+        echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), active account(s) are at or below the quota floor; cap is $limit (FM_AGY_MAX_ACTIVE)." >&2
+      elif ! pool_room "$EXPLICIT_USER" "$ROUTE_MODEL"; then
+        echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), pool at capacity: $POOL_ROOM_DETAIL." >&2
       else
-        echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), none fit model '${ROUTE_MODEL:-default}'${EXPLICIT_USER:+ / account $EXPLICIT_USER}; cap is $MAX_ACTIVE (FM_AGY_MAX_ACTIVE)." >&2
+        echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), none fit model '${ROUTE_MODEL:-default}'${EXPLICIT_USER:+ / account $EXPLICIT_USER}; cap is $limit (FM_AGY_MAX_ACTIVE)." >&2
       fi
       return 75
     fi
@@ -1269,12 +1438,18 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   SELECTED_USER=""
   SELECTED_PCT=""
   select_rc=0
-  selection=$(select_pool_user) || select_rc=$?
+  if [[ "${AGY_ARGS[0]:-}" != models ]]; then
+    exec 8>"$STATE_DIR/select.lock"
+    chmod 0666 "$STATE_DIR/select.lock" 2>/dev/null || true
+    flock -x 8
+  fi
+  selection=$(select_pool_user 8>&-) || select_rc=$?
   if [[ -n "$selection" ]]; then
     SELECTED_USER="${selection%%|*}"
     SELECTED_PCT="${selection#*|}"
   fi
   if [[ -z "$SELECTED_USER" ]]; then
+    if [[ "${AGY_ARGS[0]:-}" != models ]]; then exec 8>&-; fi
     if [[ $CONVERSATION_PINNED -eq 1 ]]; then
       echo "[fm-agy-pool] ERROR: account '$EXPLICIT_USER' owns conversation '$REQ_CONVERSATION' but cannot take the call now; not running it on another account, which would drop the conversation and its cache." >&2
       exit 75
@@ -1309,6 +1484,16 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
         KEPT_ACCESS_USERS="${KEPT_ACCESS_USERS} ${SELECTED_USER}"
         ;;
     esac
+    pre_load=$(account_load "$SELECTED_USER")
+    (
+      _w_i=0
+      while (( _w_i < 40 )); do
+        (( $(account_load "$SELECTED_USER") > pre_load )) && break
+        sleep 0.25
+        _w_i=$(( _w_i + 1 ))
+      done
+    ) </dev/null >/dev/null 2>&1 &
+    exec 8>&-
   fi
 
   RUN_CMD=(sudo -H -u "$SELECTED_USER"

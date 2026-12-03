@@ -2088,7 +2088,7 @@ On a home whose pool config (`/etc/firstmate/gpro-pool.conf`) lists at least one
 Homes without a pool config, a raw launch command, and every non-agy harness keep their existing launch.
 `--account <pool account>` on `bin/fm-spawn.sh`, and `--account` on `bin/fm-control.sh <id> relaunch`, names the Linux pool account that task runs on; it is validated before the launch, recorded as `account=` in `state/<id>.meta`, and reused on relaunch unless the flag moves it.
 Secondmates are not routed through the pool and `--account` is refused for them.
-[Pool setup](agy-pool-setup.md) owns the account checks, the `FM_AGY_MAX_ACTIVE` capacity cap, the per-task grants, and what each task shape does.
+[Pool setup](agy-pool-setup.md) owns the account checks, the pool limits, the per-task grants, and what each task shape does.
 
 **Pipeline roles (`roles.review`, `roles.fix`)**
 
