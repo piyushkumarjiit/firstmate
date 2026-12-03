@@ -1,0 +1,40 @@
+### LAB=/tmp/fm-td-live.abt1xl
+
+== S5: teardown of a claude-harness task with no .nm-roles releases its pool agy ==
+task meta:
+window=firstmate:fm-task-x1
+endpoint_task_id=task-x1
+worktree=/tmp/fm-td-live.abt1xl/claude-no-roles/wt
+project=/tmp/fm-td-live.abt1xl/claude-no-roles/project
+kind=ship
+mode=no-mistakes
+spawn_gen=td-live-task-x1
+harness=claude
+branch=fm/task-x1
+nm-roles present? no
+launcher root=507269 pool victim=507281 (naudhiya agy)
+teardown rc=0
+--- teardown stderr (release lines) ---
+●  This is a supervision warning only; the guarded operation WILL still run.
+{run-worktree}/bin/agy-pool/agy: line 899: /proc/508789/environ: No such file or directory
+released task-x1: 1 agy process(es)
+pool victim 507281 GONE
+
+== S6: secondmate teardown does not run release (boundary) ==
+launcher root=509531 pool victim=509537
+teardown rc=0
+--- teardown stderr tail ---
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 3s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair a missing or failed watcher cycle with the Pi tool fm_watch_arm_pi, or restart Pi with -e {run-worktree}/.pi/extensions/fm-primary-turnend-guard.ts -e {run-worktree}/.pi/extensions/fm-primary-pi-watch.ts if the extensions are not loaded.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+release did not run in secondmate teardown
+pool victim 509537 STILL ALIVE (expected)
+
+== S7: ordinary teardown with no pool agy processes still succeeds (release no-op) ==
+teardown rc=0
+released task-x1: 0 agy process(es)
+
+=== cleanup ===
+cleanup done; lab removed

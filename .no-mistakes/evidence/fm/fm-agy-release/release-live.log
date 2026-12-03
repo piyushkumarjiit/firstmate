@@ -1,0 +1,46 @@
+### LAB=/tmp/fm-rel-live.sZm8JQ
+### disposable pool conf: naudhiya
+
+== S1: --release task-a ends only task-a's pool agy descendants ==
+roots: A(task-a, FM_TASK_ID, comm agy)=111472  B(task-b, FM_AGY_TASK)=111473  C(no task env)=111475  D(task-a, comm fm-agy-pool.sh)=111476
+A descendants (pool-owned agy, operator-owned agy): 111503 111554
+B pool-owned agy: 111504    C pool-owned agy: 111500    D pool-owned agy: 111501
+--- process table before release (roots + victims) ---
+ 111472  111453 agentic  agy
+ 111473  111453 agentic  agy
+ 111475  111453 agentic  agy
+ 111476  111453 agentic  fm-agy-pool.sh
+ 111500  111484 naudhiya agy
+ 111501  111485 naudhiya agy
+ 111503  111480 naudhiya agy
+ 111504  111481 naudhiya agy
+ 111554  111472 agentic  agy
+--- release task-a: rc=0 ---
+released task-a: 2 agy process(es)
+--- after release ---
+A pid 111503 GONE
+A pid 111554 ALIVE (agentic  agy)
+D pid 111501 GONE
+B pid 111504 ALIVE (naudhiya agy)
+C pid 111500 ALIVE (naudhiya agy)
+
+== S2: --release for a task with no matching processes is a safe no-op ==
+rc=0 output=released no-such-task: 0 agy process(es)
+
+== S3: --release refuses an invalid task id ==
+rc=1 output=[fm-agy-pool] ERROR: invalid task id 'bad id;rm -rf /'.
+
+== S4a: nm-agy launched from a task branch attributes the pool launcher with FM_AGY_TASK only ==
+nm-agy pid=112005 -> pool launcher process comm? agy; pool victim pid=112041 (naudhiya agy)
+--- task env visible in the launched pool launcher's /proc/<pid>/environ ---
+FM_AGY_TASK=task-nm2
+NMD-ARGS --model gemini-4-neon-medium -p Focus findings on risks introduced by changed code
+--- nm-agy stderr ---
+[nm-agy] 2026-12-03T19:32:41Z cwd=/tmp/fm-rel-live.sZm8JQ/repo role=review model=gemini-4-neon-medium
+release task-nm2: rc=0 output=released task-nm2: 1 agy process(es)
+nm pool victim 112041 GONE (released)
+
+=== cleanup ===
+release-live.sh: line 127: 111473 Killed                  env FM_AGY_TASK="$task" LABBIN="$LAB/bin" setsid "$LAB/rootbin/$rootname" "$mode" "$pidfile" < /dev/null > /dev/null 2>&1
+release-live.sh: line 127: 111475 Killed                  env LABBIN="$LAB/bin" setsid "$LAB/rootbin/$rootname" "$mode" "$pidfile" < /dev/null > /dev/null 2>&1
+cleanup done; lab removed
