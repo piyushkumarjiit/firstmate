@@ -5549,7 +5549,7 @@ test_agy_pool_process_is_released_before_cleanup() {
   local case_dir rc root_pid child_pid me i=0
   case_dir=$(make_case agy-pool-release)
   write_meta "$case_dir" no-mistakes ship
-  printf '%s\n' "harness=agy" >> "$case_dir/state/task-x1.meta"
+  printf '%s\n' "harness=claude" >> "$case_dir/state/task-x1.meta"
   land_shippable_commit "$case_dir"
 
   me=$(id -un)

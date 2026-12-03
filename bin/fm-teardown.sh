@@ -3869,8 +3869,7 @@ fi
 
 # Release pool-owned agy descendants before Herdr closes the launcher pane
 # (which would erase task attribution) and before the cwd-based reaper.
-if [ "$KIND" != secondmate ] && [ -x "$SCRIPT_DIR/agy-pool/agy" ] \
-   && { [ "$(meta_value "$META" harness)" = agy ] || [ -e "$STATE/$ID.nm-roles" ]; }; then
+if [ "$KIND" != secondmate ] && [ -x "$SCRIPT_DIR/agy-pool/agy" ]; then
   "$SCRIPT_DIR/agy-pool/agy" --release "$ID" >&2 || echo "warning: could not end $ID's agy pool processes" >&2
 fi
 
