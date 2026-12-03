@@ -891,7 +891,7 @@ pool_room() {
   return 75
 }
 
-# --- Subcommands (--usage, --status, --reset, --check-*) ---
+# --- Subcommands (--usage, --status, --reset, --release, --check-*) ---
 
 cmd_usage() {
   local target="${1:-}"
