@@ -546,12 +546,15 @@ FM_DELIVERY_GROK_BUSY_REGEX_DEFAULT='Ctrl\+c:cancel'
 FM_DELIVERY_CURSOR_BUSY_REGEX_DEFAULT='ctrl\+c to stop'
 # agy (Antigravity CLI) renders a pinned status row while a turn runs: the
 # `esc to cancel` token on the left and the model cell on the right (verified
-# live, agy 1.2.0; the idle row shows `? for shortcuts` instead). The
-# `Generating...` spinner word beside it is a free-floating output line and is
-# deliberately not matched, so echoed worker output cannot fake an
-# acknowledgement. Delivery guard only; recorded worker state comes from the
-# agy-regex fold in bin/fm-busy-lib.sh.
-FM_DELIVERY_AGY_BUSY_REGEX_DEFAULT='esc[[:space:]]+to[[:space:]]+cancel'
+# live, agy 1.2.0; the idle row shows `? for shortcuts` instead), or a live
+# background-task indicator (`  ● [HH:MM:SS] ... running` above the bottom rule
+# and/or `<N> task(s) · /tasks` with N >= 1 in the footer, verified live on
+# agy 1.5.14; completed and failed tasks remove both). The `Generating...`
+# spinner word beside it is a free-floating output line and is deliberately not
+# matched, so echoed worker output cannot fake an acknowledgement. Delivery
+# guard only; recorded worker state comes from the agy-regex fold in
+# bin/fm-busy-lib.sh.
+FM_DELIVERY_AGY_BUSY_REGEX_DEFAULT='esc[[:space:]]+to[[:space:]]+cancel|^[[:space:]]*●[[:space:]]+\[[0-9]{2}:[0-9]{2}:[0-9]{2}\].*[[:space:]]running[[:space:]]*$|(^|[[:space:]]|·)[1-9][0-9]*[[:space:]]+task\(s\)[[:space:]]+·[[:space:]]+/tasks'
 # polytoken renders a live elapsed row above its composer separators while a
 # turn runs - ` Running for 11.12s`, with a leading space and an unanchored
 # tail of border furniture (verified live, 0.8.19; the turn-end rows are

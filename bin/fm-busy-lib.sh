@@ -1001,15 +1001,18 @@ fm_busy_rovo_tail_busy() {
 # Consumes the tail on stdin; 0 when AGY's verified busy signature matches:
 # the `esc to cancel` token in the status row the TUI pins to the bottom of
 # the pane while a turn runs (verified live on agy 1.2.0; the idle status row
-# shows `? for shortcuts` instead). The `Generating...` spinner word that
-# renders beside it is deliberately NOT matched: it is a free-floating output
-# line, so ordinary worker output echoing the word would classify an idle
-# worker as busy. agy exposes no hook surface, so this fallback is the only
-# pane-side source; it is never armed as a semantic writer
-# (fm_busy_sources_for_harness trusts nothing for agy).
+# shows `? for shortcuts` instead), or a live background-task indicator when
+# agy is waiting on a background command (`  ● [HH:MM:SS] ... running` above
+# the bottom rule and/or `<N> task(s) · /tasks` with N >= 1 in the footer,
+# verified live on agy 1.5.14; completed and failed tasks remove both). The
+# `Generating...` spinner word that renders beside it is deliberately NOT
+# matched: it is a free-floating output line, so ordinary worker output echoing
+# the word would classify an idle worker as busy. agy exposes no hook surface,
+# so this fallback is the only pane-side source; it is never armed as a
+# semantic writer (fm_busy_sources_for_harness trusts nothing for agy).
 fm_busy_agy_tail_busy() {
   grep -v '^[[:space:]]*$' | tail -12 \
-    | grep -qiE 'esc[[:space:]]+to[[:space:]]+cancel'
+    | grep -qiE 'esc[[:space:]]+to[[:space:]]+cancel|^[[:space:]]*●[[:space:]]+\[[0-9]{2}:[0-9]{2}:[0-9]{2}\].*[[:space:]]running[[:space:]]*$|(^|[[:space:]]|·)[1-9][0-9]*[[:space:]]+task\(s\)[[:space:]]+·[[:space:]]+/tasks'
 }
 
 # --- launch-prompt signatures (fm_busy_launch_prompt_parked) ----------------
