@@ -3867,6 +3867,13 @@ if [ "$KIND" != secondmate ] && teardown_owns_worktree; then
   conclude_task_no_mistakes_run "$WT"
 fi
 
+# Release pool-owned agy descendants before Herdr closes the launcher pane
+# (which would erase task attribution) and before the cwd-based reaper.
+if [ "$KIND" != secondmate ] && [ -x "$SCRIPT_DIR/agy-pool/agy" ] \
+   && { [ "$(meta_value "$META" harness)" = agy ] || [ -e "$STATE/$ID.nm-roles" ]; }; then
+  "$SCRIPT_DIR/agy-pool/agy" --release "$ID" >&2 || echo "warning: could not end $ID's agy pool processes" >&2
+fi
+
 # A Herdr pane's top-level shell lives in its leased copy, so the reap and the
 # Treehouse return below would end it and Herdr would remove the pane outside
 # the locked, focus-preserving close. Herdr therefore closes its exact pane here,

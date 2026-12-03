@@ -5545,6 +5545,76 @@ test_leaked_worktree_process_is_reaped() {
   pass "a leaked descendant process rooted under the task's worktree is reaped by teardown, not left surviving"
 }
 
+test_agy_pool_process_is_released_before_cleanup() {
+  local case_dir rc root_pid child_pid me i=0
+  case_dir=$(make_case agy-pool-release)
+  write_meta "$case_dir" no-mistakes ship
+  printf '%s\n' "harness=agy" >> "$case_dir/state/task-x1.meta"
+  land_shippable_commit "$case_dir"
+
+  me=$(id -un)
+  printf '%s\n' "$me" > "$case_dir/pool.conf"
+  mkdir -p "$case_dir/agy-bin" "$case_dir/agy-state" "$case_dir/outside"
+
+  cat > "$case_dir/fakebin/sudo" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n) shift ;;
+    -u) shift 2 ;;
+    *) break ;;
+  esac
+done
+exec "$@"
+EOF
+  chmod +x "$case_dir/fakebin/sudo"
+
+  cat > "$case_dir/agy-bin/agy" <<'EOF'
+#!/bin/bash
+if [ "${1:-}" = "child" ]; then
+  trap 'kill "$!" 2>/dev/null; exit 0' TERM
+  sleep 300 &
+  wait "$!"
+  exit 0
+fi
+env -u FM_TASK_ID -u FM_AGY_TASK "$0" child &
+cpid=$!
+printf '%s\n' "$cpid" > "$2"
+trap 'kill "$cpid" 2>/dev/null; exit 0' TERM
+wait "$cpid"
+EOF
+  chmod +x "$case_dir/agy-bin/agy"
+
+  (
+    cd "$case_dir/outside" &&
+    exec env FM_TASK_ID=task-x1 "$case_dir/agy-bin/agy" parent "$case_dir/child.pid"
+  ) &
+  root_pid=$!
+  disown
+
+  while [ ! -s "$case_dir/child.pid" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 40 ] || { kill -KILL "$root_pid" 2>/dev/null || true; fail "agy-pool-release: child pid file did not appear"; }
+    sleep 0.1
+  done
+  child_pid=$(cat "$case_dir/child.pid")
+  kill -0 "$child_pid" 2>/dev/null || { kill -KILL "$root_pid" 2>/dev/null || true; fail "agy-pool-release: setup child did not start"; }
+
+  rc=0
+  POOL_CONF="$case_dir/pool.conf" FM_AGY_STATE_DIR="$case_dir/agy-state" \
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+
+  kill -0 "$root_pid" 2>/dev/null && kill -KILL "$root_pid" 2>/dev/null || true
+  expect_code 0 "$rc" "agy-pool-release: teardown should succeed"
+  if kill -0 "$child_pid" 2>/dev/null; then
+    kill -KILL "$child_pid" 2>/dev/null || true
+    fail "agy-pool-release: pool agy child survived teardown"
+  fi
+  assert_grep "released task-x1: 1 agy process(es)" "$case_dir/stderr" \
+    "agy-pool-release: teardown did not report releasing task-x1's agy process"
+  pass "teardown releases a task's pool agy processes before cleanup"
+}
+
 test_leaked_tasktmp_process_is_reaped() {
   local case_dir rc pid
   case_dir=$(make_case leaked-tasktmp-reap)
@@ -6865,6 +6935,7 @@ test_not_found_status_after_abort_confirms_completion
 test_another_branchs_parked_run_is_never_touched
 test_own_autonomous_run_is_left_alone
 test_leaked_worktree_process_is_reaped
+test_agy_pool_process_is_released_before_cleanup
 test_leaked_tasktmp_process_is_reaped
 test_lsof_absent_reaps_tmux_process_group
 test_lsof_error_refuses_before_removal

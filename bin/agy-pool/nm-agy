@@ -138,6 +138,8 @@ load_nm_role_file() {
 }
 
 resolve_nm_task
+# Attribute review/fix pool launches to NM_TASK without exporting FM_TASK_ID (which gates ACLs).
+[[ -z "$NM_TASK" ]] || export FM_AGY_TASK="$NM_TASK"
 load_nm_role_file
 REVIEW_MODEL=${REVIEW_MODEL:-gemini-4-neon-medium}
 FIX_MODEL=${FIX_MODEL:-gemini-4-neon-medium}
