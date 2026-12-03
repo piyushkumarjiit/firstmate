@@ -2069,6 +2069,13 @@ test_active_account_start_reading_at_or_below_floor() {
   [ "$gpro1_dec" = "skip" ] || fail "low active account must get skip decision, got: $gpro1_dec"
   gpro1_calls=$(grep -c '^gpro1$' "$fx/usage_calls.log" || true)
   [ "$gpro1_calls" -eq 1 ] || fail "low active account must receive no second query, got $gpro1_calls calls"
+  local marker busy_pid
+  for marker in "$fx"/running.*; do
+    [[ -e "$marker" ]] || continue
+    busy_pid=${marker##*.}
+    pkill -P "$busy_pid" 2>/dev/null || true
+    kill "$busy_pid" 2>/dev/null || true
+  done
   kill "$w1" "$w2" 2>/dev/null || true
   wait "$w1" "$w2" 2>/dev/null || true
 
@@ -2248,7 +2255,7 @@ test_concurrent_launches_cannot_overfill_an_account() {
   make_discovery_fixture "$fx" gpro1
   hydrogen_catalogs "$fx" gpro1
   use_load_files "$fx"
-  echo 1 > "$fx/hold_sec"
+  echo 5 > "$fx/hold_sec"
 
   local rc1=0 rc2=0
   env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" AGY_BIN="$fx/bin/agy" \

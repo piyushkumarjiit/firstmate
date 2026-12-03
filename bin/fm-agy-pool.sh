@@ -749,7 +749,28 @@ pick_sticky_user() {
 }
 
 # Per-account live process count and family/room helpers (no network).
+SELECTION_SNAPSHOT=0
+declare -A SELECTION_LOAD=() SELECTION_FAMILY=()
+
+selection_snapshot_begin() {
+  (( SELECTION_SNAPSHOT == 0 )) || return 0
+  local u
+  SELECTION_SNAPSHOT=1
+  for u in "${GPRO_USERS[@]}"; do
+    SELECTION_LOAD["$u"]=$(_account_load_live "$u")
+    SELECTION_FAMILY["$u"]=$(_account_family_live "$u")
+  done
+}
+
 account_load() {
+  if (( SELECTION_SNAPSHOT )) && [[ -n "${1:-}" && -n "${SELECTION_LOAD[$1]+set}" ]]; then
+    printf '%s\n' "${SELECTION_LOAD[$1]}"
+    return 0
+  fi
+  _account_load_live "$1"
+}
+
+_account_load_live() {
   local out="" rc=0
   out=$("${FM_AGY_PGREP:-pgrep}" -c -u "$1" -x agy 2>/dev/null) || rc=$?
   if [[ "$out" =~ ^[0-9]+$ ]]; then
@@ -762,6 +783,14 @@ account_load() {
 }
 
 account_family() {
+  if (( SELECTION_SNAPSHOT )) && [[ -n "${1:-}" && -n "${SELECTION_FAMILY[$1]+set}" ]]; then
+    printf '%s\n' "${SELECTION_FAMILY[$1]}"
+    return 0
+  fi
+  _account_family_live "$1"
+}
+
+_account_family_live() {
   local cstat
   cstat=$(catalog_cache_status "$1")
   if [[ "$cstat" == "missing" ]]; then
@@ -1149,6 +1178,7 @@ parse_reset_epoch_from_log() {
 }
 
 select_pool_user() {
+  selection_snapshot_begin
   local fam limit active_user picked="" picked_pct="" active_low=0
   local -a active_users=()
   if [[ -n "$EXPLICIT_USER" ]]; then
