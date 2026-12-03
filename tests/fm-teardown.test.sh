@@ -87,6 +87,10 @@ fm_git_identity fmtest fmtest@example.invalid
 TEARDOWN="$ROOT/bin/fm-teardown.sh"
 PR_CHECK="$ROOT/bin/fm-pr-check.sh"
 TMP_ROOT=$(fm_test_tmproot fm-teardown-tests)
+FM_AGY_STATE_DIR="$TMP_ROOT/agy-pool-state"
+POOL_CONF="$TMP_ROOT/agy-pool.conf"
+export FM_AGY_STATE_DIR POOL_CONF
+: > "$POOL_CONF"
 REAL_GIT_FOR_TEST=$(command -v git)
 export REAL_GIT_FOR_TEST
 REAL_PS_FOR_TEST=$(command -v ps)

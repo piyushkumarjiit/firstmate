@@ -1160,7 +1160,6 @@ case "${1:-}" in
   --check-model)    cmd_check_model "${2:-}" "${3:-}" ;;
   --check-capacity) cmd_check_capacity "${2:-}" "${3:-}" ;;
   --release)        cmd_release "${2:-}" ;;
-  --release=*)      cmd_release "${1#*=}" ;;
 esac
 
 # --- Launch argument parsing, Claude guard, conversation affinity ---
