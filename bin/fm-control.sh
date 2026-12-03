@@ -91,7 +91,8 @@
 #              An agy ship or scout replacement likewise passes the account
 #              pool's read-only checks before the old agent stops: a named or
 #              recorded pool account (bin/agy-pool/agy --check-account), plus
-#              --check-capacity when the prior harness was not agy;
+#              --check-capacity when the prior harness was not agy or the
+#              replacement moves to a different account;
 #              docs/agy-pool-setup.md owns the contract.
 #              A replacement omp secondmate likewise passes its per-secondmate
 #              omp profile pin (bin/fm-omp-profile-lib.sh) before the old agent
@@ -1133,8 +1134,8 @@ resolve_relaunch_profile() {
       "$FM_ROOT/bin/agy-pool/agy" --check-account "$pool_account" "$account_model" >/dev/null ||
         die "agy pool account '$pool_account' cannot take this relaunch; the old agent is untouched"
     fi
-    if [ "$PRIOR_HARNESS" != agy ]; then
-      "$FM_ROOT/bin/agy-pool/agy" --check-capacity "$pool_account" >/dev/null 2>&1 ||
+    if [ "$PRIOR_HARNESS" != agy ] || { [ -n "$TARGET_ACCOUNT" ] && [ "$TARGET_ACCOUNT" != "$(fm_meta_get "$META" account)" ]; }; then
+      "$FM_ROOT/bin/agy-pool/agy" --check-capacity "$pool_account" "$account_model" >/dev/null 2>&1 ||
         die 'the agy account pool is at capacity; the old agent is untouched, retry when a pool worker finishes'
     fi
   fi

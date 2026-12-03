@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fm-pool-exit.sh <task-id> [--once]
-# Frees a pool account slot (FM_AGY_MAX_ACTIVE) once a pool worker (any task shape) is finished:
+# Frees a pool agent slot once a pool worker (any task shape) is finished:
 # polls state/<task>.status and, when its latest line is `done`, stops the
 # builder through the control plane (bin/fm-control.sh <task> exit), which keeps
 # the worktree and every commit; a scout counts as finished only once its

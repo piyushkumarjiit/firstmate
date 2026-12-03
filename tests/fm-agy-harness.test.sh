@@ -1053,7 +1053,7 @@ test_agy_spawn_beyond_pool_capacity_exits_75_before_any_pane() {
   id="agy-cap-c1-$$"
   rec=$(make_pool_spawn_case cap-full "$id")
   read_agy_spawn_record "$rec"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$CASE_DIR/pgrep-busy"
+  printf '#!/usr/bin/env bash\necho 3\n' > "$CASE_DIR/pgrep-busy"
   chmod +x "$CASE_DIR/pgrep-busy"
   rc=0
   out=$(FM_AGY_PGREP="$CASE_DIR/pgrep-busy" FM_AGY_MAX_ACTIVE=2 run_pool_spawn "$rec" "$id" --scout --model gemini-4-neon-medium 2>&1) || rc=$?

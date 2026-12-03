@@ -47,7 +47,7 @@ Subcommands:
                      non-code-failure blocker for any head between the worker
                      committed SHA and HEAD still requires FM_DELIVER_RETRY=1;
                      a finished builder=pool agy builder is first exited once through
-                     fm-control to free its FM_AGY_MAX_ACTIVE slot; on Herdr
+                     fm-control to free its pool agent slot; on Herdr
                      its "deliver: <task>" tab then reports the delivery state
                      and its exited pane is closed by fm-pool-builder-close.sh;
                      FM_DELIVER_TAB=off disables both)
@@ -252,7 +252,7 @@ DRIVE_LOG="$FM_DATA/${TASK}/drive.log"
 mkdir -p "$(dirname "$DRIVE_LOG")"
 : >> "$DRIVE_LOG"
 
-# Free the builder's agy pool account slot (FM_AGY_MAX_ACTIVE) once per
+# Free the builder's pool agent slot once per
 # committed sha: a relaunched builder that reports a new commit is exited again.
 # A pool builder that reported its commit keeps its agy process alive, so it
 # would hold a slot until someone stopped it by hand. Delivery owns validation
@@ -762,9 +762,9 @@ classify_blocker() {
   elif grep -Eiq "$QUOTA_EXHAUSTION_RE" <<<"$text"; then
     BLOCKER_KIND=quota
     BLOCKER_TEXT="every allowed account and fallback model is out of quota; wait for the quota reset, then retry with FM_DELIVER_RETRY=1"
-  elif grep -Eiq 'pool accounts already active|Another pool account|exit status 75|cap is [0-9]+ \(FM_AGY_MAX_ACTIVE\)' <<<"$text"; then
+  elif grep -Eiq 'pool at capacity|pool accounts already active|Another pool account|exit status 75|cap is [0-9]+ \(FM_AGY_MAX_ACTIVE\)' <<<"$text"; then
     BLOCKER_KIND=pool-capacity
-    BLOCKER_TEXT="pool account capacity reached (exit 75, FM_AGY_MAX_ACTIVE); wait for a pool worker to finish, then retry with FM_DELIVER_RETRY=1"
+    BLOCKER_TEXT="pool account capacity reached (exit 75, pool limits); wait for a pool worker to finish, then retry with FM_DELIVER_RETRY=1"
   fi
   [[ -n "$BLOCKER_KIND" ]]
 }

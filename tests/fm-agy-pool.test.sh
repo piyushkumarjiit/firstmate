@@ -1679,11 +1679,12 @@ test_spawn_gates_are_read_only_and_capacity_aware() {
   named_account_run "$fx" --check-account gpro2 gemini-4-neon-medium
   [ "$RC" -eq 0 ] || fail "check-account failed rc=$RC $OUT"
   [ ! -e "$fx/state" ] || fail "--check-account must not create the pool state dir"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/fake-pgrep"
+  printf '#!/usr/bin/env bash\necho 3\n' > "$fx/bin/fake-pgrep"
   named_account_run "$fx" --check-capacity
   [ "$RC" -eq 75 ] || fail "all accounts active and cap 2 must exit 75, got $RC: $OUT"
   assert_contains "$OUT" "cap is 2" "capacity refusal names the cap"
   [ ! -e "$fx/state" ] || fail "--check-capacity must not create the pool state dir"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/fake-pgrep"
   # pgrep succeeding for every account means every account is active; a named
   # active account fits, and a raised cap fits.
   named_account_run "$fx" --check-capacity gpro1
@@ -1825,6 +1826,11 @@ if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
 fi
 printf '%s\n' "\$u" >> "$fx/run_calls.log"
 : > "$fx/started"
+if [[ -f "$fx/hold_sec" ]]; then
+  : > "$fx/running.\$u.\$\$"
+  /usr/bin/sleep "\$(cat "$fx/hold_sec")"
+  rm -f "$fx/running.\$u.\$\$"
+fi
 exit 0
 EOF
   chmod +x "$fx/bin/"*
@@ -2024,13 +2030,32 @@ test_start_and_end_quota_records() {
 test_active_account_start_reading_at_or_below_floor() {
   local fx="$TMP_ROOT/active_low_quota"
   make_discovery_fixture "$fx" gpro1 gpro2
-  printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n' > "$fx/models.default"
-  cat > "$fx/bin/fake-pgrep" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == *"-u gpro1"* ]] && exit 0
-exit 1
-EOF
-  chmod +x "$fx/bin/fake-pgrep"
+  hydrogen_catalogs "$fx" gpro1 gpro2
+  use_load_files "$fx"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro1"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro2"
+  echo 30 > "$fx/hold_sec"
+  env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 FM_AGY_MAX_ACTIVE=2 \
+    "$POOL" --model gemini-4-hydrogen-high -p warmup1 >/dev/null 2>&1 &
+  local w1=$!
+  local _i=0
+  while (( _i < 50 )) && ! compgen -G "$fx/running.gpro1.*" >/dev/null; do
+    sleep 0.1
+    _i=$(( _i + 1 ))
+  done
+  env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 FM_AGY_MAX_ACTIVE=2 \
+    "$POOL" --model gemini-4-hydrogen-high -p warmup2 >/dev/null 2>&1 &
+  local w2=$!
+  _i=0
+  while (( _i < 50 )) && ! compgen -G "$fx/running.gpro2.*" >/dev/null; do
+    sleep 0.1
+    _i=$(( _i + 1 ))
+  done
+  rm -f "$fx/hold_sec" "$fx/run_calls.log" "$fx/usage_calls.log" "$fx/usage.jsonl" "$fx/started"
   printf "Gemini Models\tWeekly Limit Remaining\t5%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t5%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro1"
   printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro2"
 
@@ -2044,6 +2069,15 @@ EOF
   [ "$gpro1_dec" = "skip" ] || fail "low active account must get skip decision, got: $gpro1_dec"
   gpro1_calls=$(grep -c '^gpro1$' "$fx/usage_calls.log" || true)
   [ "$gpro1_calls" -eq 1 ] || fail "low active account must receive no second query, got $gpro1_calls calls"
+  local marker busy_pid
+  for marker in "$fx"/running.*; do
+    [[ -e "$marker" ]] || continue
+    busy_pid=${marker##*.}
+    pkill -P "$busy_pid" 2>/dev/null || true
+    kill "$busy_pid" 2>/dev/null || true
+  done
+  kill "$w1" "$w2" 2>/dev/null || true
+  wait "$w1" "$w2" 2>/dev/null || true
 
   # 2. At the cap with the only active account low, the result is exit 75 with the new message.
   local fx2="$TMP_ROOT/active_low_cap"
@@ -2088,6 +2122,164 @@ EOF
   pass "do not launch on an active account whose start reading is at or below the quota floor"
 }
 
+use_load_files() {
+  local fx=$1
+  cat > "$fx/bin/fake-pgrep" <<EOF
+#!/usr/bin/env bash
+u=""
+while [[ \$# -gt 0 ]]; do case "\$1" in -u) u="\$2"; shift 2 ;; *) shift ;; esac; done
+base=0
+[[ -n "\$u" && -f "$fx/load.\$u" ]] && base=\$(cat "$fx/load.\$u")
+shopt -s nullglob
+markers=("$fx/running.\$u."*)
+total=\$(( base + \${#markers[@]} ))
+echo "\$total"
+(( total > 0 ))
+EOF
+  chmod +x "$fx/bin/fake-pgrep"
+}
+
+hydrogen_catalogs() {
+  local fx=$1 now u
+  shift
+  now=$(date +%s)
+  for u in "$@"; do
+    printf '{"fetched_at":%s,"models":["gemini-4-hydrogen-high"]}\n' "$now" > "$fx/state/${u}.models.json"
+  done
+}
+
+test_choice_spreads_to_an_idle_account_before_packing() {
+  local fx="$TMP_ROOT/spread"
+  make_discovery_fixture "$fx" gpro1 gpro2 gpro3
+  hydrogen_catalogs "$fx" gpro1 gpro2 gpro3
+  use_load_files "$fx"
+  echo 1 > "$fx/load.gpro1"
+  echo gpro1 > "$fx/state/last-active"
+
+  discovery_run "$fx" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 0 ] || fail "spread launch must succeed, got $RC: $OUT"
+  [ "$(cat "$fx/run_calls.log")" = "gpro2" ] || fail "idle gpro2 must win over sticky busy gpro1, got: $(cat "$fx/run_calls.log")"
+
+  echo 1 > "$fx/load.gpro2"
+  : > "$fx/run_calls.log"
+  discovery_run "$fx" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 0 ] || fail "reuse launch at hydrogen limit 2 must succeed, got $RC: $OUT"
+  local picked
+  picked=$(cat "$fx/run_calls.log")
+  [[ "$picked" == "gpro1" || "$picked" == "gpro2" ]] || fail "must reuse gpro1 or gpro2, never idle gpro3, got: $picked"
+  pass "choice spreads to idle accounts first until family limit, then reuses active accounts"
+}
+
+test_agents_per_account_limit_refuses_a_fourth_agent() {
+  local fx="$TMP_ROOT/agents_cap"
+  make_discovery_fixture "$fx" gpro1 gpro2
+  hydrogen_catalogs "$fx" gpro1 gpro2
+  use_load_files "$fx"
+  echo 3 > "$fx/load.gpro1"
+  echo 3 > "$fx/load.gpro2"
+
+  discovery_run "$fx" -- --check-capacity gpro1
+  [ "$RC" -eq 75 ] || fail "named full account must exit 75, got $RC: $OUT"
+  assert_contains "$OUT" "gpro1=3/3" "named refusal reports per-account load"
+
+  discovery_run "$fx" -- --check-capacity
+  [ "$RC" -eq 75 ] || fail "unnamed check with all accounts at 3/3 must exit 75, got $RC: $OUT"
+
+  discovery_run "$fx" -- --user gpro1 --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 75 ] || fail "explicit --user on full account must exit 75, got $RC: $OUT"
+  [ ! -s "$fx/run_calls.log" ] || fail "full account must not start a run"
+
+  echo 2 > "$fx/load.gpro1"
+  discovery_run "$fx" -- --check-capacity gpro1
+  [ "$RC" -eq 0 ] || fail "2/3 account must have room, got $RC: $OUT"
+  pass "agents_per_account limit refuses a 4th agent on named and unnamed paths"
+}
+
+test_neon_and_hydrogen_limits_are_separate_and_neon_stays_neon() {
+  local fx="$TMP_ROOT/family_split" now
+  make_discovery_fixture "$fx" gpro1 gpro2 neon1 neon2
+  hydrogen_catalogs "$fx" gpro1 gpro2
+  now=$(date +%s)
+  printf '{"fetched_at":%s,"models":["gemini-4-neon-medium","gemini-4-hydrogen-high"]}\n' "$now" > "$fx/state/neon1.models.json"
+  printf '{"fetched_at":%s,"models":["gemini-4-neon-medium","gemini-4-hydrogen-high"]}\n' "$now" > "$fx/state/neon2.models.json"
+  use_load_files "$fx"
+  echo 3 > "$fx/load.gpro1"
+  echo 3 > "$fx/load.gpro2"
+
+  discovery_run "$fx" -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 0 ] || fail "neon launch must succeed when hydrogen is full, got $RC: $OUT"
+  [ "$(cat "$fx/run_calls.log")" = "neon1" ] || fail "neon launch must run on neon1, got: $(cat "$fx/run_calls.log")"
+
+  : > "$fx/run_calls.log"
+  discovery_run "$fx" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 75 ] || fail "hydrogen launch must exit 75 when hydrogen is full, got $RC: $OUT"
+  [ ! -s "$fx/run_calls.log" ] || fail "hydrogen must never spill to neon for capacity, got: $(cat "$fx/run_calls.log")"
+
+  echo 1 > "$fx/load.neon1"
+  echo 1 > "$fx/load.neon2"
+  discovery_run "$fx" -- --check-capacity "" gemini-4-neon-medium
+  [ "$RC" -eq 0 ] || fail "neon accounts at 1/3 must have room, got $RC: $OUT"
+  pass "neon and hydrogen limits are separate and hydrogen never spills onto neon for capacity"
+}
+
+test_limits_file_and_overrides() {
+  local fx="$TMP_ROOT/limits_conf"
+  make_discovery_fixture "$fx" gpro1 gpro2
+  hydrogen_catalogs "$fx" gpro1 gpro2
+  use_load_files "$fx"
+  cat > "$fx/gpro-limits.conf" <<'EOF'
+hydrogen_accounts = 1
+agents_per_account=2
+neon_accounts=zero
+EOF
+  echo 2 > "$fx/load.gpro1"
+
+  discovery_run "$fx" -- --status
+  [ "$RC" -eq 0 ] || fail "--status failed: $RC $OUT"
+  assert_contains "$OUT" "limits: 1 hydrogen and 2 neon accounts in use at once, 2 agents per account" "status prints parsed limits"
+  assert_contains "$OUT" "2/2" "status prints per-account agent count"
+
+  discovery_run "$fx" -- --check-capacity
+  [ "$RC" -eq 75 ] || fail "file limits (1 hydrogen, 2 agents) must refuse, got $RC: $OUT"
+
+  discovery_run "$fx" FM_AGY_MAX_ACTIVE=2 -- --check-capacity
+  [ "$RC" -eq 0 ] || fail "FM_AGY_MAX_ACTIVE=2 must override file, got $RC: $OUT"
+
+  discovery_run "$fx" FM_AGY_AGENTS_PER_ACCOUNT=3 -- --check-capacity
+  [ "$RC" -eq 0 ] || fail "FM_AGY_AGENTS_PER_ACCOUNT=3 must override file, got $RC: $OUT"
+  pass "gpro-limits.conf and env overrides control limits cleanly and ignore invalid values"
+}
+
+test_concurrent_launches_cannot_overfill_an_account() {
+  local fx="$TMP_ROOT/concurrent"
+  make_discovery_fixture "$fx" gpro1
+  hydrogen_catalogs "$fx" gpro1
+  use_load_files "$fx"
+  echo 5 > "$fx/hold_sec"
+
+  local rc1=0 rc2=0
+  env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 FM_AGY_AGENTS_PER_ACCOUNT=1 \
+    "$POOL" --model gemini-4-hydrogen-high -p one >/dev/null 2>&1 &
+  local p1=$!
+  env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 FM_AGY_AGENTS_PER_ACCOUNT=1 \
+    "$POOL" --model gemini-4-hydrogen-high -p two >/dev/null 2>&1 &
+  local p2=$!
+  wait "$p1" || rc1=$?
+  wait "$p2" || rc2=$?
+
+  local sorted
+  sorted=$(printf '%s\n%s\n' "$rc1" "$rc2" | sort -n | tr '\n' ' ')
+  [ "$sorted" = "0 75 " ] || fail "concurrent launches must exit 0 and 75, got: $rc1 $rc2"
+  local runs
+  runs=$(wc -l < "$fx/run_calls.log")
+  [ "$runs" -eq 1 ] || fail "concurrent launches must start exactly 1 run, got $runs"
+  pass "select.lock hand-off prevents concurrent launches from overfilling an account"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -2122,4 +2314,9 @@ fm_test_run \
   test_live_query_pacing_and_lock \
   test_check_account_and_spawn_probe_cache_gates \
   test_start_and_end_quota_records \
-  test_active_account_start_reading_at_or_below_floor
+  test_active_account_start_reading_at_or_below_floor \
+  test_choice_spreads_to_an_idle_account_before_packing \
+  test_agents_per_account_limit_refuses_a_fourth_agent \
+  test_neon_and_hydrogen_limits_are_separate_and_neon_stays_neon \
+  test_limits_file_and_overrides \
+  test_concurrent_launches_cannot_overfill_an_account

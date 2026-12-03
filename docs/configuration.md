@@ -2088,7 +2088,7 @@ On a home whose pool config (`/etc/firstmate/gpro-pool.conf`) lists at least one
 Homes without a pool config, a raw launch command, and every non-agy harness keep their existing launch.
 `--account <pool account>` on `bin/fm-spawn.sh`, and `--account` on `bin/fm-control.sh <id> relaunch`, names the Linux pool account that task runs on; it is validated before the launch, recorded as `account=` in `state/<id>.meta`, and reused on relaunch unless the flag moves it.
 Secondmates are not routed through the pool and `--account` is refused for them.
-[Pool setup](agy-pool-setup.md) owns the account checks, the `FM_AGY_MAX_ACTIVE` capacity cap, the per-task grants, and what each task shape does.
+[Pool setup](agy-pool-setup.md) owns the account checks, the pool limits, the per-task grants, and what each task shape does.
 
 **Pipeline roles (`roles.review`, `roles.fix`)**
 
@@ -2098,7 +2098,7 @@ Each supported role (`review`, `fix`) is a non-empty array of profile objects co
 When every eligible account for the active model is exhausted, `bin/fm-deliver.sh` rewrites the file and restarts validation on the same head with the next entry in that role's fallback list.
 When `roles` or a given role entry is absent, `bin/agy-pool/nm-agy` defaults review and fix to `gemini-4-neon-medium`; Hydrogen is used only when a role entry names it.
 Role entries apply only to a pool-built task or one whose worker harness is `agy`/`antigravity`, and only entries whose `harness` is `agy` or `antigravity`; every other task keeps its no-mistakes configuration unchanged.
-Within the pool, `bin/fm-agy-pool.sh` tries the sticky account first and then remaining eligible accounts ordered by last recorded quota reading (preferring non-reserved accounts for non-Neon models and discovering per-account support from cached `agy models` catalogs; legacy `/etc/firstmate/gpro-models.conf` is ignored) before any model step-down, and routes a call carrying `--conversation <id>` to the account that owns that conversation, exiting 75 when that account is exhausted.
+Within the pool, `bin/fm-agy-pool.sh` prefers an idle account over a running one and orders candidates by last recorded quota reading (preferring non-reserved accounts for non-Neon models and discovering per-account support from cached `agy models` catalogs; legacy `/etc/firstmate/gpro-models.conf` is ignored) before any model step-down, and routes a call carrying `--conversation <id>` to the account that owns that conversation, exiting 75 when that account is exhausted.
 `bin/fm-deliver.sh` never restarts a run from scratch after a non-code failure (push authentication, pool capacity exit 75, argument list too long, an agent conversation whose owning account cannot take the call, or exhausted quota with no fallback left): it reports the specific blocker, records the worktree head it started on in `state/<task>.nm-blocker`, and refuses `run` while its worktree HEAD still contains that recorded head - which lies at or after the worker's committed SHA - until the cause is fixed and `FM_DELIVER_RETRY=1` is set.
 
 **Preferred provider**
