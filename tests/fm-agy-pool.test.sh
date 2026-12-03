@@ -2280,6 +2280,81 @@ test_concurrent_launches_cannot_overfill_an_account() {
   pass "select.lock hand-off prevents concurrent launches from overfilling an account"
 }
 
+test_release_ends_only_the_named_task_agy() {
+  local fx="$TMP_ROOT/release-fx"
+  mkdir -p "$fx/bin" "$fx/fakebin" "$fx/state"
+  local me
+  me=$(id -un)
+  printf '%s\n' "$me" > "$fx/pool.conf"
+
+  cat > "$fx/fakebin/sudo" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n) shift ;;
+    -u) shift 2 ;;
+    *) break ;;
+  esac
+done
+exec "$@"
+EOF
+  chmod +x "$fx/fakebin/sudo"
+
+  # Direct /bin/bash shebang keeps /proc/<pid>/comm as "agy".
+  cat > "$fx/bin/agy" <<'EOF'
+#!/bin/bash
+if [ "${1:-}" = "child" ]; then
+  trap 'kill "$!" 2>/dev/null; exit 0' TERM
+  sleep 300 &
+  wait "$!"
+  exit 0
+fi
+env -u FM_TASK_ID -u FM_AGY_TASK "$0" child &
+cpid=$!
+printf '%s\n' "$cpid" > "$2"
+trap 'kill "$cpid" 2>/dev/null; exit 0' TERM
+wait "$cpid"
+EOF
+  chmod +x "$fx/bin/agy"
+
+  local pid_a pid_b
+  FM_TASK_ID=task-a "$fx/bin/agy" parent "$fx/pid_a" &
+  local root_a=$!
+  FM_AGY_TASK=task-b "$fx/bin/agy" parent "$fx/pid_b" &
+  local root_b=$!
+
+  local i=0
+  while [ ! -s "$fx/pid_a" ] || [ ! -s "$fx/pid_b" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 40 ] || { kill -KILL "$root_a" "$root_b" 2>/dev/null || true; fail "release: child pid files did not appear"; }
+    sleep 0.1
+  done
+  pid_a=$(cat "$fx/pid_a")
+  pid_b=$(cat "$fx/pid_b")
+
+  local out rc=0
+  out=$(PATH="$fx/fakebin:$PATH" POOL_CONF="$fx/pool.conf" FM_AGY_STATE_DIR="$fx/state" \
+    "$LINK" --release task-a 2>&1) || rc=$?
+
+  kill -0 "$root_a" 2>/dev/null && kill -KILL "$root_a" 2>/dev/null || true
+  kill -0 "$root_b" 2>/dev/null && kill -KILL "$root_b" 2>/dev/null || true
+
+  [ "$rc" -eq 0 ] || { kill -KILL "$pid_a" "$pid_b" 2>/dev/null || true; fail "release exited $rc: $out"; }
+  assert_contains "$out" "released task-a: 1 agy process(es)" "release output must report 1 ended process"
+
+  if kill -0 "$pid_a" 2>/dev/null; then
+    kill -KILL "$pid_a" 2>/dev/null || true
+    kill -KILL "$pid_b" 2>/dev/null || true
+    fail "release: task-a child agy survived"
+  fi
+  if ! kill -0 "$pid_b" 2>/dev/null; then
+    fail "release: task-b child agy was ended when releasing task-a"
+  fi
+  kill -KILL "$pid_b" 2>/dev/null || true
+
+  pass "--release ends only the named task's pool agy processes"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -2319,4 +2394,5 @@ fm_test_run \
   test_agents_per_account_limit_refuses_a_fourth_agent \
   test_neon_and_hydrogen_limits_are_separate_and_neon_stays_neon \
   test_limits_file_and_overrides \
-  test_concurrent_launches_cannot_overfill_an_account
+  test_concurrent_launches_cannot_overfill_an_account \
+  test_release_ends_only_the_named_task_agy

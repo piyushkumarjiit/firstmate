@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tear down a finished task: return the treehouse worktree, release the Orca
 # worktree, or retire a secondmate home; kill the recorded runtime endpoint,
-# clear volatile state, and transition this home's backlog item for ship and
-# scout tasks before reporting success (a secondmate teardown transitions none,
-# since secondmates are not backlog items), then refresh/prune the project's
-# clone for PR-based ship tasks.
+# end the task's pool agy processes, clear volatile state, and transition this
+# home's backlog item for ship and scout tasks before reporting success (a
+# secondmate teardown transitions none, since secondmates are not backlog
+# items), then refresh/prune the project's clone for PR-based ship tasks.
 # An endpoint whose close could not do its job REFUSES before any record naming
 # it is removed: those records are the only thing that names what survived, so
 # reporting such a close as a completed cleanup strands the endpoint instead of
@@ -303,6 +303,15 @@
 #     A run already terminal
 #     (an outcome is set) or not parked at a gate is left untouched. Idempotent:
 #     an already-aborted run reads back terminal and is skipped on retry.
+#   Pool release - end the task's pool-account agy processes, the no-mistakes
+#     review and fix calls included, through bin/agy-pool/agy --release. It runs
+#     after Fix 1 and before Herdr closes the launcher pane, because that close
+#     erases the task attribution the match depends on, and before Fix 2, whose
+#     cwd reaper cannot reach processes launched outside the worktree. Only
+#     launchers whose environment names this task are matched, so another
+#     task's agy processes are never touched. Idempotent and best effort: a
+#     failure warns and never blocks cleanup, and bin/fm-agy-pool.sh's
+#     cmd_release owns the match itself.
 #   Fix 2 - reap leaked descendant processes. A backgrounded/disowned process
 #     started under the worktree (or its per-task tasktmp) does not receive the
 #     SIGHUP/SIGTERM that closing the backend pane sends to its own foreground
@@ -3865,6 +3874,12 @@ fi
 # not by task-worktree cleanup.
 if [ "$KIND" != secondmate ] && teardown_owns_worktree; then
   conclude_task_no_mistakes_run "$WT"
+fi
+
+# Release pool-owned agy descendants before Herdr closes the launcher pane
+# (which would erase task attribution) and before the cwd-based reaper.
+if [ "$KIND" != secondmate ] && [ -x "$SCRIPT_DIR/agy-pool/agy" ]; then
+  "$SCRIPT_DIR/agy-pool/agy" --release "$ID" >&2 || echo "warning: could not end $ID's agy pool processes" >&2
 fi
 
 # A Herdr pane's top-level shell lives in its leased copy, so the reap and the

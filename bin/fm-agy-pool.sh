@@ -891,7 +891,7 @@ pool_room() {
   return 75
 }
 
-# --- Subcommands (--usage, --status, --reset, --check-*) ---
+# --- Subcommands (--usage, --status, --reset, --release, --check-*) ---
 
 cmd_usage() {
   local target="${1:-}"
@@ -1043,6 +1043,104 @@ cmd_check_capacity() {
   exit 75
 }
 
+# --release <task>: end pool-owned agy descendants of operator launchers for <task>.
+# No lease or starttime check: the 5 s TERM-to-KILL window makes pid reuse irrelevant in practice.
+cmd_release() {
+  local task="${1:-}"
+  if [[ ! "$task" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "[fm-agy-pool] ERROR: invalid task id '$task'." >&2
+    exit 1
+  fi
+  if (( ${#GPRO_USERS[@]} == 0 )); then
+    echo "released $task: 0 agy process(es)"
+    exit 0
+  fi
+
+  local my_uid pid uid comm
+  my_uid=$(id -u)
+  local -a roots=()
+  while read -r pid uid comm; do
+    [[ -n "$pid" ]] || continue
+    [[ "$pid" == "$$" ]] && continue
+    [[ "$uid" == "$my_uid" ]] || continue
+    [[ "$comm" == "agy" || "$comm" == "fm-agy-pool.sh" ]] || continue
+    if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
+       | grep -qxF -e "FM_TASK_ID=$task" -e "FM_AGY_TASK=$task"; then
+      roots+=("$pid")
+    fi
+  done < <(ps -eo pid=,uid=,comm= 2>/dev/null || true)
+
+  if (( ${#roots[@]} == 0 )); then
+    echo "released $task: 0 agy process(es)"
+    exit 0
+  fi
+
+  local root_list acct_list
+  root_list=$(IFS=,; printf '%s' "${roots[*]}")
+  acct_list=$(IFS=,; printf '%s' "${GPRO_USERS[*]}")
+  local -a v_pids=() v_accts=()
+  local vpid vacct
+  while read -r vpid vacct; do
+    [[ -n "$vpid" ]] || continue
+    v_pids+=("$vpid")
+    v_accts+=("$vacct")
+  done < <(
+    ps -eo pid=,ppid=,user:64=,comm= 2>/dev/null | awk -v roots="$root_list" -v accts="$acct_list" '
+      BEGIN {
+        n = split(roots, r, ","); for (i = 1; i <= n; i++) if (r[i] != "") is_root[r[i]] = 1
+        m = split(accts, a, ","); for (i = 1; i <= m; i++) if (a[i] != "") is_acct[a[i]] = 1
+      }
+      {
+        pid = $1; ppid[pid] = $2; user[pid] = $3; comm[pid] = $4
+        pids[++count] = pid
+      }
+      END {
+        for (i = 1; i <= count; i++) {
+          p = pids[i]
+          if (is_root[p] || comm[p] != "agy" || !is_acct[user[p]]) continue
+          cur = ppid[p]
+          seen = 0
+          delete vis
+          while (cur != "" && cur != "0" && cur != "1" && !vis[cur]) {
+            vis[cur] = 1
+            if (is_root[cur]) { seen = 1; break }
+            cur = ppid[cur]
+          }
+          if (seen) print p, user[p]
+        }
+      }
+    ' || true
+  )
+
+  local i count="${#v_pids[@]}"
+  if (( count == 0 )); then
+    echo "released $task: 0 agy process(es)"
+    exit 0
+  fi
+  for (( i = 0; i < count; i++ )); do
+    sudo -n -u "${v_accts[$i]}" /usr/bin/env kill -TERM "${v_pids[$i]}" 2>/dev/null || true
+  done
+  local attempt alive
+  for (( attempt = 0; attempt < 20; attempt++ )); do
+    alive=0
+    for (( i = 0; i < count; i++ )); do
+      if [[ -e "/proc/${v_pids[$i]}" ]]; then
+        alive=1
+        break
+      fi
+    done
+    (( alive == 0 )) && break
+    sleep 0.25
+  done
+  for (( i = 0; i < count; i++ )); do
+    if [[ -e "/proc/${v_pids[$i]}" ]]; then
+      sudo -n -u "${v_accts[$i]}" /usr/bin/env kill -KILL "${v_pids[$i]}" 2>/dev/null || true
+    fi
+  done
+  echo "released $task: $count agy process(es)"
+  exit 0
+}
+
 case "${1:-}" in
   --usage)          cmd_usage "${2:-}" ;;
   --usage=*)        cmd_usage "${1#*=}" ;;
@@ -1061,6 +1159,7 @@ case "${1:-}" in
   --check-account)  cmd_check_account "${2:-}" "${3:-}" ;;
   --check-model)    cmd_check_model "${2:-}" "${3:-}" ;;
   --check-capacity) cmd_check_capacity "${2:-}" "${3:-}" ;;
+  --release)        cmd_release "${2:-}" ;;
 esac
 
 # --- Launch argument parsing, Claude guard, conversation affinity ---
