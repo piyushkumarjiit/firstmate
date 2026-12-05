@@ -40,19 +40,20 @@ db.executescript("""
     CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, branch TEXT NOT NULL,
                        status TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
-                               status TEXT NOT NULL, summary TEXT, duration_ms INTEGER);
-    CREATE TABLE step_rounds (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
-                              round INTEGER NOT NULL, decision TEXT, summary TEXT);
+                               status TEXT NOT NULL, error TEXT, duration_ms INTEGER, failure_cause TEXT);
+    CREATE TABLE step_rounds (id TEXT PRIMARY KEY, step_result_id TEXT NOT NULL,
+                              round INTEGER NOT NULL, trigger_type TEXT NOT NULL);
     INSERT INTO repos VALUES ('r1', '/tmp/repos/gamma');
     INSERT INTO runs VALUES ('run-dup-1', 'r1', 'b1', 'failed', %d);
     INSERT INTO runs VALUES ('run-new-2', 'r1', 'b2', 'failed', %d);
     INSERT INTO runs VALUES ('run-new-3', 'r1', 'b3', 'awaiting_approval', %d);
     INSERT INTO runs VALUES ('run-new-4', 'r1', 'b4', 'failed', %d);
-    INSERT INTO step_results VALUES ('sr1', 'run-dup-1', 'lint', 'failed', 'unused import foo', 60000);
-    INSERT INTO step_results VALUES ('sr2', 'run-new-2', 'lint', 'failed', 'unused import foo', 120000);
-    INSERT INTO step_results VALUES ('sr3', 'run-new-3', 'lint', 'parked', 'unused import foo', 60000);
-    INSERT INTO step_results VALUES ('sr4', 'run-new-4', 'lint', 'failed', 'unused import foo', 60000);
-    INSERT INTO step_rounds VALUES ('rr1', 'run-new-3', 'lint', 1, 'approve', 'manual override');
+    INSERT INTO step_results VALUES ('sr1', 'run-dup-1', 'lint', 'failed', 'unused import foo', 60000, NULL);
+    INSERT INTO step_results VALUES ('sr2', 'run-new-2', 'lint', 'failed', 'unused import foo', 120000, NULL);
+    INSERT INTO step_results VALUES ('sr3', 'run-new-3', 'lint', 'parked', 'unused import foo', 60000, NULL);
+    INSERT INTO step_results VALUES ('sr4', 'run-new-4', 'lint', 'failed', 'unused import foo', 60000, NULL);
+    INSERT INTO step_rounds VALUES ('rr1', 'sr3', 1, 'initial');
+    INSERT INTO step_rounds VALUES ('rr2', 'sr3', 2, 'user_fix');
 """ % (now - 100, now - 90, now - 80, now - 70))
 db.commit()
 PY
@@ -303,15 +304,15 @@ db.executescript("""
     CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL UNIQUE);
     CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
-                               status TEXT NOT NULL, summary TEXT, duration_ms INTEGER);
-    CREATE TABLE step_rounds (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
-                              round INTEGER NOT NULL, decision TEXT, summary TEXT);
+                               status TEXT NOT NULL, error TEXT, duration_ms INTEGER, failure_cause TEXT);
+    CREATE TABLE step_rounds (id TEXT PRIMARY KEY, step_result_id TEXT NOT NULL,
+                              round INTEGER NOT NULL, trigger_type TEXT NOT NULL);
     INSERT INTO repos VALUES ('r1', '/tmp/repos/epsilon');
     INSERT INTO runs VALUES ('run-a', 'r1', 'failed', %d);
-    INSERT INTO step_results VALUES ('s1', 'run-a', 'lint', 'failed', 'unused import bar', 60000);
-    INSERT INTO step_rounds VALUES ('x1', 'run-a', 'lint', 1, 'fix', 'unused import bar');
-    INSERT INTO step_rounds VALUES ('x2', 'run-a', 'lint', 2, 'fix', 'unused import bar');
-    INSERT INTO step_rounds VALUES ('x3', 'run-a', 'lint', 3, 'fix', 'unused import bar');
+    INSERT INTO step_results VALUES ('s1', 'run-a', 'lint', 'failed', 'unused import bar', 60000, NULL);
+    INSERT INTO step_rounds VALUES ('x1', 's1', 1, 'initial');
+    INSERT INTO step_rounds VALUES ('x2', 's1', 2, 'auto_fix');
+    INSERT INTO step_rounds VALUES ('x3', 's1', 3, 'auto_fix');
 """ % (now - 100,))
 db.commit()
 PY
@@ -387,6 +388,57 @@ PY2
   pass "state.sqlite ignores unreached pending and in-flight running steps"
 }
 
+test_sqlite_real_schema_signature_and_retry_rounds() {
+  # Mirrors the no-mistakes v1.106.1 schema: failure text lives in
+  # step_results.error (failure_cause as fallback) and step_rounds links via
+  # step_result_id with trigger_type instead of run_id/step_name/decision.
+  local d
+  d=$(make_home sqlite_real)
+  python3 - "$d/nm/state.sqlite" "$NOW" <<'PY'
+import sqlite3, sys
+db_path, now = sys.argv[1], int(sys.argv[2])
+db = sqlite3.connect(db_path)
+db.executescript("""
+    CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL UNIQUE, upstream_url TEXT, default_branch TEXT, created_at INTEGER);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, branch TEXT NOT NULL, head_sha TEXT, base_sha TEXT,
+                       status TEXT NOT NULL, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER);
+    CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL, step_order INTEGER NOT NULL,
+                               status TEXT NOT NULL, exit_code INTEGER, duration_ms INTEGER, log_path TEXT, findings_json TEXT,
+                               error TEXT, failure_cause TEXT, override_reason TEXT, approval_reason TEXT);
+    CREATE TABLE step_rounds (id TEXT PRIMARY KEY, step_result_id TEXT NOT NULL, round INTEGER NOT NULL,
+                              trigger_type TEXT NOT NULL, findings_json TEXT, fix_summary TEXT, duration_ms INTEGER, created_at INTEGER);
+    INSERT INTO repos VALUES ('r1', '/tmp/repos/theta', NULL, 'main', 0);
+""")
+# lint fails in run-0 (error text) and run-1 (failure_cause only);
+# in run-2 lint ends completed but needed auto_fix rounds (retry signal).
+db.execute("INSERT INTO runs VALUES ('run-0', 'r1', 'b', NULL, NULL, 'failed', NULL, ?, NULL)", (now - 90,))
+db.execute("INSERT INTO runs VALUES ('run-1', 'r1', 'b', NULL, NULL, 'failed', NULL, ?, NULL)", (now - 80,))
+db.execute("INSERT INTO runs VALUES ('run-2', 'r1', 'b', NULL, NULL, 'completed', NULL, ?, NULL)", (now - 70,))
+db.execute("INSERT INTO step_results (id, run_id, step_name, step_order, status, duration_ms, error) VALUES ('s0', 'run-0', 'lint', 1, 'failed', 60000, 'golangci: unused import foo')")
+db.execute("INSERT INTO step_results (id, run_id, step_name, step_order, status, duration_ms, failure_cause) VALUES ('s1', 'run-1', 'lint', 1, 'failed', 60000, 'golangci: unused import foo')")
+db.execute("INSERT INTO step_results (id, run_id, step_name, step_order, status, duration_ms) VALUES ('s2', 'run-2', 'lint', 1, 'completed', 60000)")
+db.execute("INSERT INTO step_rounds (id, step_result_id, round, trigger_type) VALUES ('x0', 's2', 1, 'initial')")
+db.execute("INSERT INTO step_rounds (id, step_result_id, round, trigger_type) VALUES ('x1', 's2', 2, 'auto_fix')")
+db.execute("INSERT INTO step_rounds (id, step_result_id, round, trigger_type) VALUES ('x2', 's2', 3, 'auto_fix')")
+db.commit()
+PY
+  run_digest "$d" --min-occurrences 1 >/dev/null
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["sources_status"]["no_mistakes_db"] == "ok", d["sources_status"]
+cl = [c for c in d["actionable_clusters"] + d["tracked_clusters"] if c["source_kind"] == "no_mistakes_db" and c["step"] == "lint"]
+# run-0 (error) and run-1 (failure_cause fallback) share the real failure text
+top = [c for c in cl if "unused import foo" in c["signature"]]
+assert len(top) == 1 and top[0]["occurrences"] == 2, cl
+assert sorted(top[0]["sample_tasks"]) == ["run-0", "run-1"], top
+# run-2's two auto_fix rounds are a retry signal counted once for that run
+retry = [c for c in cl if "run-2" in c["sample_tasks"]]
+assert len(retry) == 1 and retry[0]["occurrences"] == 1, cl
+PY
+  pass "state.sqlite reads real v1.106.1 error/failure_cause text and trigger_type retries"
+}
+
 test_sqlite_reads_and_dedups_drive_log
 test_sqlite_missing_and_partial_schema_fail_open
 test_fleet_ledger_clusters_direct_pr_blocks
@@ -395,3 +447,4 @@ test_tasks_axi_backlog_fallback_suppresses_tracked
 test_fleet_ledger_skips_drive_log_tasks_and_dedups
 test_sqlite_counts_step_once_per_run_and_ignores_alias_columns
 test_sqlite_ignores_unreached_pending_steps
+test_sqlite_real_schema_signature_and_retry_rounds

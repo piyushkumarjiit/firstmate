@@ -391,9 +391,10 @@ if src_nm:
                                     for r in db.execute(f"SELECT id, {repo_path_c} FROM repos")}
                         t_col = known_col(runs_c, "created_at")
                         run_sel = f"id, repo_id, status{', ' + t_col if t_col else ''}"
-                        sr_step, sr_msg, sr_dur = known_col(sr_c, "step_name"), known_col(sr_c, "summary"), known_col(sr_c, "duration_ms")
-                        rnd_step, rnd_dec = known_col(rnd_c, "step_name"), known_col(rnd_c, "decision")
-                        rnd_msg, rnd_num_c = known_col(rnd_c, "summary"), known_col(rnd_c, "round")
+                        sr_step, sr_dur = known_col(sr_c, "step_name"), known_col(sr_c, "duration_ms")
+                        sr_err, sr_cause = known_col(sr_c, "error"), known_col(sr_c, "failure_cause")
+                        rnd_trig, rnd_num_c = known_col(rnd_c, "trigger_type"), known_col(rnd_c, "round")
+                        rnd_ok = "step_result_id" in rnd_c and bool(rnd_trig or rnd_num_c)
                         for run in db.execute(f"SELECT {run_sel} FROM runs"):
                             rid = str(run["id"])
                             if rid in drive_run_ids:
@@ -404,35 +405,34 @@ if src_nm:
                                     continue
                             r_name, r_st = repo_map.get(str(run["repo_id"]), "unknown"), str(run["status"] or "unknown")
                             emitted, seen_steps = False, set()
-                            if {"run_id", "status"}.issubset(sr_c):
-                                cols_q = ["status"] + [c for c in (sr_step, sr_msg, sr_dur) if c]
+                            if {"id", "run_id", "status"}.issubset(sr_c):
+                                cols_q = ["id", "status"] + [c for c in (sr_step, sr_err, sr_cause, sr_dur) if c]
                                 for sr in db.execute(f"SELECT {', '.join(cols_q)} FROM step_results WHERE run_id = ?", (rid,)):
                                     st = str(sr["status"] or "").lower()
-                                    if st in ("completed", "passed", "ok", "success", "skipped", "pending", "running"):
-                                        continue
                                     step = str(sr[sr_step] or "unknown") if sr_step else "unknown"
-                                    msg = str(sr[sr_msg]) if sr_msg and sr[sr_msg] else f"step {step} {st or 'failed'}"
-                                    fmin = float(sr[sr_dur] or 0) / 60000.0 if sr_dur and sr[sr_dur] is not None else 0.0
-                                    add_event(r_name, "no_mistakes_db", step, msg, occ=1, fmin=fmin, task_id=rid,
-                                              excerpt=f"run {rid} step={step} status={st or 'failed'}: {msg}")
-                                    seen_steps.add(step)
-                                    emitted = True
-                            if "run_id" in rnd_c:
-                                cols_q = [c for c in (rnd_step, rnd_dec, rnd_msg, rnd_num_c) if c]
-                                if cols_q:
-                                    for rr in db.execute(f"SELECT {', '.join(cols_q)} FROM step_rounds WHERE run_id = ?", (rid,)):
-                                        step = str(rr[rnd_step] or "unknown") if rnd_step else "unknown"
-                                        dec = str(rr[rnd_dec] or "").lower() if rnd_dec and rr[rnd_dec] else ""
-                                        rnum = int(rr[rnd_num_c] or 1) if rnd_num_c and rr[rnd_num_c] is not None else 1
-                                        msg = str(rr[rnd_msg]) if rnd_msg and rr[rnd_msg] else f"round {rnum} {dec or 'retry'}"
-                                        if dec == "approve":
-                                            add_event(r_name, "no_mistakes_db", step, msg, occ=0 if step in seen_steps else 1, app=1,
-                                                      task_id=rid, excerpt=f"run {rid} step={step} round={rnum} approve: {msg}")
-                                            seen_steps.add(step)
-                                            emitted = True
-                                        elif dec in ("fix", "retry", "failed", "error") or rnum > 1:
-                                            add_event(r_name, "no_mistakes_db", step, msg, occ=0 if step in seen_steps else 1, task_id=rid,
-                                                      excerpt=f"run {rid} step={step} round={rnum} {dec or 'retry'}: {msg}")
+                                    err = (sr[sr_err] if sr_err else None) or (sr[sr_cause] if sr_cause else None)
+                                    msg = str(err) if err else f"step {step} failed"
+                                    if st not in ("completed", "passed", "ok", "success", "skipped", "pending", "running"):
+                                        fmin = float(sr[sr_dur] or 0) / 60000.0 if sr_dur and sr[sr_dur] is not None else 0.0
+                                        add_event(r_name, "no_mistakes_db", step, msg, occ=1, fmin=fmin, task_id=rid,
+                                                  excerpt=f"run {rid} step={step} status={st or 'failed'}: {msg}")
+                                        seen_steps.add(step)
+                                        emitted = True
+                                    if rnd_ok:
+                                        cols_r = [c for c in (rnd_trig, rnd_num_c) if c]
+                                        for rr in db.execute(f"SELECT {', '.join(cols_r)} FROM step_rounds WHERE step_result_id = ?", (sr["id"],)):
+                                            trig = str(rr[rnd_trig] or "").lower() if rnd_trig else ""
+                                            rnum = int(rr[rnd_num_c] or 1) if rnd_num_c and rr[rnd_num_c] is not None else 1
+                                            if trig in ("approve", "approved"):
+                                                add_event(r_name, "no_mistakes_db", step, msg, occ=0 if step in seen_steps else 1, app=1,
+                                                          task_id=rid, excerpt=f"run {rid} step={step} round={rnum} approve: {msg}")
+                                            elif (trig and trig != "initial") or rnum > 1:
+                                                if step in seen_steps:
+                                                    continue
+                                                add_event(r_name, "no_mistakes_db", step, msg, occ=1, task_id=rid,
+                                                          excerpt=f"run {rid} step={step} round={rnum} {trig or 'retry'}: {msg}")
+                                            else:
+                                                continue
                                             seen_steps.add(step)
                                             emitted = True
                             if not emitted and r_st.lower() not in ("completed", "passed", "ok", "success", "pending", "running"):
