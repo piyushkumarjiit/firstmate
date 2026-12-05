@@ -40,7 +40,12 @@
 # the away-posture record state/.afk-contract, read at every close and again
 # when a turn starts: only an away record is away, and no record or quiet
 # mode's record (fm_afk_contract_away_present, bin/fm-afk-contract.sh AWAY OR
-# QUIET) is a present captain. On each actionable close:
+# QUIET) is a present captain. While the stand-in record state/.standin
+# exists (bin/fm-standin.sh), every actionable close is a main-only
+# pass-through through the acknowledged hand-back, posture regardless, adding
+# one supervision-host: standin-expired line the first time a close finds a
+# given session (session_id:end_epoch) expired. Otherwise, on each actionable
+# close:
 #   - attended (no away record): the close reaches main exactly as the arm printed
 #     it, as without the host, unless the supervision session may take it: the
 #     home names a usable engine, its turns have every tool they need, this
@@ -214,6 +219,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-supervisor-target-lib.sh"
 # shellcheck source=bin/fm-warm-compact-lib.sh
 . "$SCRIPT_DIR/fm-warm-compact-lib.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
 
 FIRST_ARM_RESTART=0
 case "${1:-}" in
@@ -1270,6 +1277,29 @@ while :; do
   if [ -e "$STATE/.afk" ]; then
     log_line "pass-through	the away daemon's flag exists	$(printf '%s\n' "$REASON" | head -n 1)"
     emit
+    exit 0
+  fi
+  if fm_standin_present "$STATE"; then
+    EXPIRED_LINE=
+    if fm_standin_expired "$STATE" \
+      && STANDIN_SID=$(fm_standin_field "$STATE" session_id 2>/dev/null) \
+      && STANDIN_END=$(fm_standin_field "$STATE" end_epoch 2>/dev/null); then
+      NOTIFIED_SID=$(cat "$STATE/.standin-expired-notified" 2>/dev/null || true)
+      if [ "$NOTIFIED_SID" != "$STANDIN_SID:$STANDIN_END" ]; then
+        printf '%s\n' "$STANDIN_SID:$STANDIN_END" > "$STATE/.standin-expired-notified" 2>/dev/null || true
+        EXPIRED_LINE="supervision-host: standin-expired"
+      fi
+    fi
+    log_line "pass-through	standin	$(printf '%s\n' "$REASON" | head -n 1)"
+    acknowledged_handback ${EXPIRED_LINE:+"$EXPIRED_LINE"}
+    leave_successor_for_main
+    PASS_THROUGH_RC=$?
+    if [ "$PASS_THROUGH_RC" -eq 2 ]; then
+      [ -z "$EXPIRED_LINE" ] || printf '%s\n' "$EXPIRED_LINE"
+      printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
+      exit 1
+    fi
+    emit ${EXPIRED_LINE:+"$EXPIRED_LINE"}
     exit 0
   fi
   # Attended: the close reaches main exactly as the plain arm delivers it,
