@@ -906,7 +906,7 @@ The optional local, gitignored `config/optimizer.json` file opts this home into 
 Copy [`docs/examples/optimizer.json`](examples/optimizer.json) to `$FM_CONFIG_OVERRIDE/optimizer.json` (or `$FM_HOME/config/optimizer.json`) and set `"enabled": true` to opt in.
 When the file is absent or `"enabled"` is `false`, the optimizer stays off and does nothing.
 Each home owns its own telemetry and opts in independently, so `config/optimizer.json` is not inherited by secondmate homes.
-`bin/fm-optimizer-config-lib.sh` validates the file fail-closed and reports `OPTIMIZER: invalid config/optimizer.json - <reason>` on malformed JSON, unknown keys, or invalid field values.
+`bin/fm-optimizer-config-lib.sh` validates the file fail-closed and reports `OPTIMIZER: invalid config/optimizer.json - <reason>` on a symlinked or non-regular file, malformed JSON, unknown keys, or invalid field values.
 
 | Field | Type | Default | Rule |
 | --- | --- | --- | --- |
@@ -917,7 +917,7 @@ Each home owns its own telemetry and opts in independently, so `config/optimizer
 | `thresholds.min_occurrences` | integer | `3` | Optional integer `>= 1` for untracked cluster occurrences. |
 | `thresholds.min_manual_approvals` | integer | `2` | Optional integer `>= 1` for untracked manual approvals. |
 | `thresholds.min_failed_minutes` | number | `60` | Optional number `>= 1` for untracked failed or wasted minutes. |
-| `dispatch_hint` | string or null | `null` | Optional routing hint (`<= 200` chars, no control characters) for `config/crew-dispatch.json` matching; never a model or harness pin. |
+| `dispatch_hint` | string or null | `null` | Optional non-blank routing hint (`<= 200` chars, no control characters) for `config/crew-dispatch.json` matching; never a model or harness pin. |
 | `sources.drive_logs` | boolean | `true` | Optional boolean enabling `data/*/drive.log` input. |
 | `sources.pipeline_spend` | boolean | `true` | Optional boolean enabling `data/pipeline-spend.jsonl` input. |
 | `sources.no_mistakes_db` | boolean | `true` | Optional boolean enabling read-only `state.sqlite` input. |
