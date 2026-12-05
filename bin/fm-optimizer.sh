@@ -121,7 +121,11 @@ record_failure() {
   local emit_wake=$1 now=$2 date_str=$3 error=$4 key prev_key
   error=$(printf '%s' "$error" | tr '\n\r\t' '   ' | cut -c1-200)
   [ -n "$error" ] || error='digest failed without diagnostics'
-  key="$date_str:$(printf '%s' "$error" | cksum | cut -d' ' -f1)"
+  # Dedup on a normalized error so random temp-file suffixes (mkstemp/mktemp
+  # tokens) and long hex ids do not make one failure look distinct per retry.
+  key="$date_str:$(printf '%s' "$error" \
+    | sed -E 's/\.[A-Za-z0-9_]{6,8}([^A-Za-z0-9_.-]|$)/.*\1/g; s/[0-9A-Fa-f]{12,}/*/g' \
+    | cksum | cut -d' ' -f1)"
   prev_key=$(read_state_field last_error_wake "")
   if [ "$emit_wake" = "1" ]; then
     write_state_atomic last_status=failed "last_failed_at=$now" "last_error=$error" "last_error_wake=$key"
