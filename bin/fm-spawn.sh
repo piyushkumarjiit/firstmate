@@ -1006,6 +1006,7 @@ fm_refuse_if_gate_agent
 [ -n "${FM_SPAWN_NO_GUARD:-}" ] || "$FM_ROOT/bin/fm-guard.sh" || true
 KIND=ship
 KIND_SET=0
+STANDIN_SCOUT=0
 HARNESS_ARG=
 MODEL=
 EFFORT=
@@ -1107,6 +1108,9 @@ for a in "$@"; do
   --scout)
     KIND=scout
     KIND_SET=1
+    ;;
+  --standin-scout)
+    STANDIN_SCOUT=1
     ;;
   --secondmate)
     KIND=secondmate
@@ -1240,6 +1244,16 @@ if [ "$TRACEPARENT_SET" -eq 1 ]; then
   }
   fm_trace_context_valid "$TRACEPARENT_ARG" || {
     echo "error: --traceparent is not a valid W3C traceparent" >&2
+    exit 1
+  }
+fi
+if [ "$STANDIN_SCOUT" -eq 1 ]; then
+  [ "$RELAUNCH" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's recorded kind; --standin-scout cannot override it" >&2
+    exit 1
+  }
+  [ "$KIND" = scout ] || {
+    echo "error: --standin-scout applies only to --scout spawns" >&2
     exit 1
   }
 fi
@@ -1853,6 +1867,7 @@ spawn_abort_cleanup() {
             echo "project=$PROJ_ABS"
             echo "harness=$HARNESS"
             echo "kind=$KIND"
+  [ "$STANDIN_SCOUT" -eq 0 ] || echo "standin_scout=1"
             [ -z "${MODE:-}" ] || echo "mode=$MODE"
             [ -z "${YOLO:-}" ] || echo "yolo=$YOLO"
             [ -z "${BRANCH:-}" ] || echo "branch=$BRANCH"
@@ -2569,6 +2584,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
   RELAUNCH_PRIOR_HARNESS=$(fm_meta_get "$RELAUNCH_META" harness)
   KIND=$(fm_meta_get "$RELAUNCH_META" kind)
   [ -n "$KIND" ] || KIND=ship
+  [ "$(fm_meta_get "$RELAUNCH_META" standin_scout)" = 1 ] && STANDIN_SCOUT=1
   # A secondmate whose endpoint is gone already has ONE owner for that
   # recovery: the session-start liveness sweep respawns it with
   # `fm-spawn.sh <id> --secondmate`, which stands its home's own workspace back
@@ -4376,6 +4392,24 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ -e "$CONFIG/lane-capa
       ;;
     *)
       echo "error: spawn refused: this home's lane capacity cannot be read (bin/fm-capacity.sh --spawn-gate exited $SPAWN_LANE_RC); fix config/lane-capacity so the captain's limits are known (docs/configuration.md \"Lane capacity\")" >&2
+      exit 1
+      ;;
+  esac
+fi
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ -e "$STATE/.standin" ]; then
+  SPAWN_STANDIN_ARGS=()
+  [ "$STANDIN_SCOUT" -eq 0 ] || SPAWN_STANDIN_ARGS=(--standin-scout)
+  SPAWN_STANDIN_RC=0
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+    "$SCRIPT_DIR/fm-standin.sh" spawn-gate "${SPAWN_STANDIN_ARGS[@]+"${SPAWN_STANDIN_ARGS[@]}"}" </dev/null || SPAWN_STANDIN_RC=$?
+  case "$SPAWN_STANDIN_RC" in
+    0) ;;
+    75)
+      echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once stand-in capacity admits another worker" >&2
+      exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
+      ;;
+    *)
+      echo "error: spawn refused: stand-in spawn-gate exited $SPAWN_STANDIN_RC" >&2
       exit 1
       ;;
   esac
@@ -7477,6 +7511,7 @@ preserve_relaunch_meta() {
     esac
   fi
   echo "kind=$KIND"
+  [ "$STANDIN_SCOUT" -eq 0 ] || echo "standin_scout=1"
   [ -z "$MODE" ] || echo "mode=$MODE"
   [ -z "$YOLO" ] || echo "yolo=$YOLO"
   [ -z "${BRANCH:-}" ] || echo "branch=$BRANCH"

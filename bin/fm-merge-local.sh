@@ -58,6 +58,12 @@ META="$STATE/$ID.meta"
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
 fm_lease_forbid_branch "local-only landing (fm-merge-local)"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
+if fm_standin_active "$STATE"; then
+  echo "error: local-only landing refused while stand-in mode is active" >&2
+  exit 1
+fi
 
 [ -f "$META" ] || { echo "error: no meta for task $ID at $META" >&2; exit 1; }
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then

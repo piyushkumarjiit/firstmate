@@ -585,6 +585,12 @@ if [ "$FORCE" = --force ] && [ "$(fm_lease_actor)" = branch ]; then
   echo "error: forced teardown refused - the supervision branch cannot discard work" >&2
   exit "$FM_LEASE_REFUSE_EXIT"
 fi
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
+if [ "$FORCE" = --force ] && fm_standin_active "$STATE"; then
+  echo "error: forced teardown refused while stand-in mode is active" >&2
+  exit 1
+fi
 fm_lease_guard "$ID" "teardown (fm-teardown)"
 
 META="$STATE/$ID.meta"

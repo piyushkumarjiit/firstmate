@@ -260,6 +260,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
 
 if [ "$#" -lt 2 ]; then
   echo "error: invalid PR merge request" >&2
@@ -634,6 +636,33 @@ if [ "$PROVIDER" = gitlab ]; then
   done
 fi
 FM_PR_AWAY_POSTURE=false
+
+standin_refuse_unsafe_merge_flags() {
+  fm_standin_active "$STATE" || return 0
+  if [ "$PROVIDER" = github ] && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
+    echo "error: --auto is refused while stand-in mode is active; only synchronous green merges may run" >&2
+    return 2
+  fi
+  if [ "$PROVIDER" = gitlab ] \
+    && { [ "$FM_PR_GITLAB_ASYNC_REQUESTED" = true ] || [ "${FM_PR_GITLAB_ASYNC_CONFIGURED:-false}" = true ]; }; then
+    echo "error: GitLab auto-merge is refused while stand-in mode is active; only immediate green merges may run" >&2
+    return 2
+  fi
+  if [ "${#ALLOW_RED[@]}" -gt 0 ]; then
+    echo "error: --allow-red is refused while stand-in mode is active; the green check is absolute" >&2
+    return 2
+  fi
+  if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
+    echo "error: --allow-missing is refused while stand-in mode is active; every required check must report" >&2
+    return 2
+  fi
+  if [ "$ALLOW_NO_PIPELINE" = true ]; then
+    echo "error: --allow-no-pipeline is refused while stand-in mode is active; a GitLab merge requires a successful head pipeline" >&2
+    return 2
+  fi
+}
+
+standin_refuse_unsafe_merge_flags || exit $?
 
 fm_backlog_directory_present "$STATE" "state directory" || {
   echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
@@ -1625,6 +1654,7 @@ require_current_away_authority() {
     fi
   fi
   fm_lease_forbid_branch "PR merge (fm-pr-merge)" --away-relocated
+  standin_refuse_unsafe_merge_flags || return $?
   resolve_merge_authority || return 1
   if [ "$FM_PR_AWAY_POSTURE" = true ] && [ "${#ALLOW_RED[@]}" -gt 0 ]; then
     echo "error: --allow-red is attended-only; while the away-posture record exists the green check is absolute" >&2

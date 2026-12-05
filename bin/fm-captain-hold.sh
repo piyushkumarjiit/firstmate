@@ -282,6 +282,9 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # shellcheck source=bin/fm-afk-contract.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-afk-contract.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-standin-lib.sh"
 
 PARENT_HOLD_PUBLISHED=0
 publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date]
@@ -874,6 +877,33 @@ write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existin
 # The origin a hold was recorded for lives in the held task's own body, on a
 # line of its own, so `complete` can tell a call held for this origin from one
 # held for another. Omitting --origin leaves any existing association intact.
+body_hold_security_destructive() {  # <decoded-task-body>
+  printf '%s\n' "$1" | grep -qx 'Captain hold security-destructive: 1'
+}
+
+write_hold_security_destructive() {  # <task-id> <shown-body>
+  local id=$1 body=$2 stamp rest new_body tmp
+  body=$(decode_shown_value "$body") \
+    || fail "could not decode the existing body for $id"
+  body_hold_security_destructive "$body" && return 0
+  stamp=$(printf '%s\n' "$body" | sed -n 1p)
+  [ -n "$(body_hold_set_timestamp "$body")" ] \
+    || fail "task $id lost its hold-set stamp before recording security-destructive"
+  rest=$(printf '%s\n' "$body" | sed 1d | awk 'NF || started { started = 1; print }')
+  new_body=$(printf '%s\nCaptain hold security-destructive: 1' "$stamp")
+  if [ -n "$rest" ]; then
+    new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
+  fi
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-sec.XXXXXX") \
+    || fail "cannot stage the security-destructive marker"
+  if ! printf '%s\n' "$new_body" > "$tmp" \
+    || ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
+    rm -f -- "$tmp"
+    fail "could not record security-destructive marker on $id"
+  fi
+  rm -f -- "$tmp"
+}
+
 body_hold_origin() {  # <decoded-task-body>
   printf '%s\n' "$1" | sed -n 's/^Captain hold origin: \(.*\)$/\1/p' | head -1
 }
@@ -1229,6 +1259,10 @@ command_hold() {
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
+  if [ "$security_destructive" = 1 ]; then
+    task_show_or_fail "$id" "task $id disappeared before recording security-destructive"
+    write_hold_security_destructive "$id" "$(show_field "$show" body)"
+  fi
   if [ -e "$CONFIG/ntfy" ]; then
     FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
       "$SCRIPT_DIR/fm-notify.sh" hook captain-hold "$id" "$reason" "$until" "$security_destructive" "$origin" "$occurrence" || true
@@ -1370,6 +1404,26 @@ command_answer() {
   state=$(show_field "$show" state)
   hold_kind=$(show_field_value "$show" hold_kind)
   body=$(show_field "$show" body)
+  if [ "$release" = 1 ] && fm_standin_active "$STATE"; then
+    local standin_entered decoded_body hold_ts hold_ep
+    standin_entered=$(fm_standin_field "$STATE" entered_epoch) \
+      || fail "task $id stays held: cannot read stand-in entered_epoch"
+    decoded_body=$(decode_shown_value "$body") \
+      || fail "task $id stays held: cannot decode body for stand-in release check"
+    if body_hold_security_destructive "$decoded_body"; then
+      fail "task $id stays held: security-destructive captain holds cannot be released while stand-in mode is active"
+    fi
+    hold_ts=$(body_hold_set_timestamp "$decoded_body")
+    [ -n "$hold_ts" ] || fail "task $id stays held: missing hold-set timestamp while stand-in mode is active"
+    case "$hold_ts" in
+      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) hold_ts="${hold_ts}T00:00:00Z" ;;
+    esac
+    hold_ep=$(fm_standin_parse_iso_epoch "$hold_ts") \
+      || fail "task $id stays held: unparseable hold-set timestamp '$hold_ts'"
+    if [ "$hold_ep" -lt "$standin_entered" ]; then
+      fail "task $id stays held: holds created before stand-in entry cannot be released while stand-in mode is active"
+    fi
+  fi
   if [ "$release" = 1 ]; then outcome=released; else outcome=answered; fi
   # The occurrence the parent line names: the record about to be written is
   # one past those already in the body, and a retry names the newest one.
