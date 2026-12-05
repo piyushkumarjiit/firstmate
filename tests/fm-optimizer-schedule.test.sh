@@ -255,6 +255,25 @@ test_poll_timed_out_digest_is_recorded() {
   pass "timed-out digest is recorded and backs off"
 }
 
+test_poll_bounds_slow_digest_below_watcher_cut() {
+  local h bin out
+  h=$(make_home digestslow)
+  bin=$(make_stub_bin digestslow)
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+  printf 'hang\n' > "$h/state/stub-mode"
+
+  out=$(FM_CHECK_TIMEOUT=7 timeout 6 env FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" \
+    FM_CONFIG_OVERRIDE="$h/config" "$bin/fm-optimizer.sh" poll) || fail "slow digest poll must finish before the watcher cut"
+  [ "$out" = "optimizer-error: digest timed out after 2s" ] || fail "slow digest should emit one optimizer-error line: $out"
+  [ "$(state_get "$h" last_status)" = failed ] || fail "slow digest must record last_status=failed"
+
+  age_failure "$h"
+  out=$(FM_CHECK_TIMEOUT=7 run_stub "$bin" "$h" poll)
+  [ "$(stub_calls "$h")" = 2 ] || fail "poll after the backoff hour must retry the slow digest"
+  [ -z "$out" ] || fail "same-day repeat timeout must not wake again: $out"
+  pass "poll bounds a slow digest below the watcher cut and wakes once per day"
+}
+
 test_poll_failure_backoff_and_dedup() {
   local h bin out
   h=$(make_home digestbackoff)
@@ -313,5 +332,6 @@ test_run_force_and_status
 test_poll_lock_contention_and_malformed_dedup
 test_poll_digest_failure_records_and_wakes_once
 test_poll_timed_out_digest_is_recorded
+test_poll_bounds_slow_digest_below_watcher_cut
 test_poll_failure_backoff_and_dedup
 test_bootstrap_integration
