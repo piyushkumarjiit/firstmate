@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # fm-optimizer-digest.sh - build a deterministic, zero-token recurrence digest
-# from Firstmate's local operational logs and spend ledgers.
+# from Firstmate's local operational logs, spend ledger, fleet ledger, and the
+# no-mistakes state.sqlite (read-only), enriched with open backlog tasks and
+# data/learnings.md workarounds.
 #
 # Usage:
 #   fm-optimizer-digest.sh [--date YYYY-MM-DD] [--days N] [--out-dir <dir>]
