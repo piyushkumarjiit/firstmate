@@ -147,7 +147,7 @@ PY
 
 run_digest_and_update() {
   local emit_wake=$1
-  local now date_str digest_out digest_err err_file rc status actionable top_score digest_md prev_wake wake_date
+  local now date_str digest_out digest_err err_file rc budget='' status actionable top_score digest_md prev_wake wake_date
   local -a flags=()
 
   now=$(date +%s)
@@ -168,9 +168,20 @@ run_digest_and_update() {
   write_state_atomic last_status=failed "last_failed_at=$now" 'last_error=digest did not complete (timed out or interrupted)'
   err_file=$(umask 077; mktemp "$STATE/.optimizer-digest-err.XXXXXX")
   rc=0
-  digest_out=$("$SCRIPT_DIR/fm-optimizer-digest.sh" "${flags[@]}" 2>"$err_file") || rc=$?
+  if [ "$emit_wake" = "1" ]; then
+    budget=${FM_CHECK_TIMEOUT:-30}
+    case "$budget" in ''|*[!0-9]*) budget=30 ;; esac
+    budget=$((budget - 5))
+    [ "$budget" -ge 1 ] || budget=1
+    # shellcheck source=bin/fm-timeout-lib.sh
+    . "$SCRIPT_DIR/fm-timeout-lib.sh"
+    digest_out=$(fm_run_timed "$budget" "$SCRIPT_DIR/fm-optimizer-digest.sh" "${flags[@]}" 2>"$err_file") || rc=$?
+  else
+    digest_out=$("$SCRIPT_DIR/fm-optimizer-digest.sh" "${flags[@]}" 2>"$err_file") || rc=$?
+  fi
   digest_err=$(tail -n 1 "$err_file" 2>/dev/null || true)
   rm -f -- "$err_file"
+  [ "$rc" -ne 124 ] || digest_err="digest timed out after ${budget}s"
   if [ "$rc" -ne 0 ]; then
     record_failure "$emit_wake" "$now" "$date_str" "${digest_err:-digest exited with status $rc}"
     return 0
