@@ -127,6 +127,7 @@ test_merge_local_refuses_while_standin_active() {
 }
 
 test_teardown_force_refused_while_standin_active() {
+  command -v tasks-axi >/dev/null 2>&1 || skip "tasks-axi required"
   local home repo wt err rc=0
   home=$(make_home t3)
   setup_standin_home "$home"
@@ -140,10 +141,22 @@ test_teardown_force_refused_while_standin_active() {
   [ "$rc" -ne 0 ] || fail "fm-teardown.sh --force must refuse nonzero while stand-in active"
   [[ "$err" == *"stand-in"* ]] || fail "fm-teardown.sh --force error must mention stand-in, got: $err"
   [ -d "$wt" ] || fail "worktree must be preserved when --force is refused"
+  local fakebin="$home/fakebin" scout_wt="$home/wt-t3s"
+  mkdir -p "$fakebin"
+  fm_fake_exit0 "$fakebin" tmux treehouse gh gh-axi no-mistakes
+  git -C "$repo" worktree add -q -b fm/t3s "$scout_wt"
+  printf 'window=firstmate:fm-t3s\nendpoint_task_id=t3s\nkind=scout\nmode=local-only\nproject=%s\nworktree=%s\nharness=codex\ndecisions_reviewed=1\nspawn_gen=standin-guards-t3s\n' \
+    "$repo" "$scout_wt" >"$home/state/t3s.meta"
+  mkdir -p "$home/data/t3s"
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' >"$home/data/backlog.md"
+  tasks-axi add t3s "Completed scout" --kind scout --file "$home/data/backlog.md" >/dev/null
+  tasks-axi start t3s --file "$home/data/backlog.md" >/dev/null
+  printf '# Scout report\nFindings recorded.\n' >"$home/data/t3s/report.md"
   rc=0
   err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
-    FM_TEARDOWN_NO_DEFER=1 "$TEARDOWN" t3 2>&1) || rc=$?
-  [[ "$err" != *"stand-in"* ]] || fail "ordinary fm-teardown.sh must not be refused by stand-in, got: $err"
+    PATH="$fakebin:$PATH" "$TEARDOWN" t3s 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || { printf '%s\n' "$err" >&2; fail "ordinary fm-teardown.sh must succeed while stand-in active, got rc=$rc"; }
+  [ ! -e "$home/state/t3s.meta" ] || fail "ordinary fm-teardown.sh must remove the completed scout's task record while stand-in active"
   pass "fm-teardown.sh --force refused and worktree preserved while stand-in active"
 }
 
@@ -195,6 +208,31 @@ test_captain_hold_release_refused_for_preexisting_and_security() {
   [ "$rc" -eq 0 ] || fail "answer --release must allow non-security post-entry hold, got rc=$rc err=$err"
 
   pass "fm-captain-hold.sh refuses --release for pre-existing & security holds"
+}
+
+test_captain_hold_security_marker_ends_with_its_hold() {
+  command -v tasks-axi >/dev/null 2>&1 || skip "tasks-axi required"
+  local home dec err rc=0
+  home=$(make_home t4c)
+  : >"$home/data/backlog.md"
+  dec="$home/decision.txt"
+  printf 'Approved.\n' >"$dec"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    FM_CAPTAIN_HOLD_NOW="2026-12-05T07:00:00Z" \
+    "$CAPTAIN_HOLD" hold h-again --title "Again" --reason "drop table" --security-destructive >/dev/null \
+    || fail "could not create the first security-destructive hold"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    "$CAPTAIN_HOLD" answer h-again --decision-file "$dec" --release >/dev/null \
+    || fail "the captain could not release the first hold before stand-in"
+  setup_standin_home "$home" null "2026-12-05T08:00:00Z" "2099-12-31T23:59:59Z"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    FM_CAPTAIN_HOLD_NOW="2026-12-05T08:30:00Z" \
+    "$CAPTAIN_HOLD" hold h-again --reason "minor scope" >/dev/null \
+    || fail "could not hold the task again without --security-destructive"
+  err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    "$CAPTAIN_HOLD" answer h-again --decision-file "$dec" --release 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "an ordinary post-entry re-hold must be releasable under stand-in, got rc=$rc err=$err"
+  pass "fm-captain-hold.sh ends the security-destructive marker with the hold that set it"
 }
 
 test_captain_hold_settle_pr_release_deferred_while_standin_active() {
@@ -312,5 +350,6 @@ fm_test_run \
   test_teardown_force_refused_while_standin_active \
   test_captain_hold_release_refused_for_preexisting_and_security \
   test_captain_hold_settle_pr_release_deferred_while_standin_active \
+  test_captain_hold_security_marker_ends_with_its_hold \
   test_spawn_standin_cap_and_standin_scout \
   test_afk_launch_enter_refuses_while_standin_active

@@ -857,6 +857,8 @@ write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existin
       $'\n'*) body=${body#$'\n'} ;;
     esac
   fi
+  body=$(printf '%s\n' "$body" | awk '$0 != "Captain hold security-destructive: 1"' \
+    | awk 'NF || started { started = 1; print }')
   new_body=$(printf 'Captain hold set: %s' "$hold_set")
   if [ -n "$body" ]; then
     new_body=$(printf '%s\n\n%s' "$new_body" "$body")
