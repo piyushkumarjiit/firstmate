@@ -165,7 +165,27 @@ test_reject_invalid_configs() {
   pass "rejects malformed JSON, unknown keys, invalid types/bounds, and symlinks"
 }
 
+test_missing_home_reports_error() {
+  local err_file="$TMP_ROOT/nohome.err" err rc=0
+  (
+    unset FM_HOME FM_CONFIG_OVERRIDE
+    fm_optimizer_config_load 2>"$err_file" || rc=$?
+    err=$(cat "$err_file")
+    [ "$rc" -ne 0 ] || fail "missing FM_HOME: expected nonzero exit"
+    assert_eq "$FM_OPTIMIZER_CONFIG_ERROR" "OPTIMIZER: invalid config/optimizer.json - FM_CONFIG_OVERRIDE or FM_HOME must be set" "missing FM_HOME: error variable set in caller"
+    assert_eq "$err" "$FM_OPTIMIZER_CONFIG_ERROR" "missing FM_HOME: stderr matches error variable"
+    assert_eq "$FM_OPTIMIZER_ENABLED" "false" "missing FM_HOME: enabled stays false"
+    rc=0
+    fm_optimizer_config_path 2>/dev/null || rc=$?
+    [ "$rc" -ne 0 ] || fail "missing FM_HOME: path should fail"
+  ) || exit 1
+  assert_eq "$(FM_HOME=/tmp/fmh fm_optimizer_config_path)" "/tmp/fmh/config/optimizer.json" "path resolves from FM_HOME"
+  assert_eq "$(fm_optimizer_config_path /tmp/cfg/)" "/tmp/cfg/optimizer.json" "path resolves from explicit dir"
+  pass "missing FM_HOME and FM_CONFIG_OVERRIDE reports error to caller"
+}
+
 fm_test_run \
+  test_missing_home_reports_error \
   test_absent_config_defaults_off \
   test_explicit_disabled_config \
   test_weekly_minimal_defaults \

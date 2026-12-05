@@ -50,25 +50,30 @@ _fm_optimizer_config_fail() {
   return 1
 }
 
-fm_optimizer_config_path() {
+_fm_optimizer_config_resolve_path() {
   local config_dir="${1:-}"
   if [ -n "$config_dir" ]; then
-    printf '%s/optimizer.json\n' "${config_dir%/}"
+    FM_OPTIMIZER_CONFIG_PATH="${config_dir%/}/optimizer.json"
   elif [ -n "${FM_CONFIG_OVERRIDE:-}" ]; then
-    printf '%s/optimizer.json\n' "${FM_CONFIG_OVERRIDE%/}"
+    FM_OPTIMIZER_CONFIG_PATH="${FM_CONFIG_OVERRIDE%/}/optimizer.json"
   elif [ -n "${FM_HOME:-}" ]; then
-    printf '%s/config/optimizer.json\n' "${FM_HOME%/}"
+    FM_OPTIMIZER_CONFIG_PATH="${FM_HOME%/}/config/optimizer.json"
   else
     _fm_optimizer_config_fail "FM_CONFIG_OVERRIDE or FM_HOME must be set"
-    return 1
   fi
+}
+
+fm_optimizer_config_path() {
+  local FM_OPTIMIZER_CONFIG_PATH FM_OPTIMIZER_CONFIG_ERROR
+  _fm_optimizer_config_resolve_path "${1:-}" || return 1
+  printf '%s\n' "$FM_OPTIMIZER_CONFIG_PATH"
 }
 
 fm_optimizer_config_load() {
   local config_dir="${1:-}" path parsed rc
   _fm_optimizer_config_reset
-  path=$(fm_optimizer_config_path "$config_dir") || return 1
-  FM_OPTIMIZER_CONFIG_PATH="$path"
+  _fm_optimizer_config_resolve_path "$config_dir" || return 1
+  path="$FM_OPTIMIZER_CONFIG_PATH"
 
   if [ -L "$path" ]; then _fm_optimizer_config_fail "file must not be a symlink"; return 1; fi
   [ -e "$path" ] || return 0
