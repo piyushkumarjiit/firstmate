@@ -12,6 +12,10 @@
 #     [--fleet-ledger | --no-fleet-ledger]
 #     [--dry-run]
 #
+# Known limitation: drive.log windowing is by file mtime because fm-deliver
+# lines carry no timestamps, so a log touched in the window is counted in full
+# and a long-lived task can re-count older events.
+#
 # Exit status:
 #   0  digest built cleanly (stdout: status=..., digest_md=..., digest_json=...,
 #      actionable=..., total_clusters=..., top_score=...)
