@@ -1,0 +1,23 @@
+now=2026-12-05T19:27:38Z
+session-start exit=0
+STANDIN: expired (session=20261205-192627-1796498787, ended=2026-12-05T19:27:32Z, decisions=1, in_flight_scouts=none) - run bin/fm-standin.sh exit and present the morning ledger to the captain.
+NEXT STEP
+================================================================================
+Stand-in mode window has expired. Run bin/fm-standin.sh exit and present the
+morning ledger to the captain.
+
+$ bearings --json | jq .standin
+{"active":false,"expired":true,"session_id":"20261205-192627-1796498787","end_time":"2026-12-05T19:27:32Z","settled_count":1,"escalated_count":0,"ledger_path":"state/standin-sessions/20261205-192627-1796498787.jsonl"}
+--- corrupt record ---
+session-start exit=0
+STANDIN: present (corrupt or unreadable /tmp/fm-lab.q7EWOQ/state/.standin; in_flight_scouts=none)
+0
+$ bearings --json | jq .standin
+null
+exit=0
+--- absent record ---
+session-start exit=0
+STANDIN: none
+0
+null
+exit=0

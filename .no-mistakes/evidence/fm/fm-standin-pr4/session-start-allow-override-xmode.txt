@@ -1,0 +1,13 @@
+standin: updated overrides
+update rc=0
+session-start exit=0
+STANDIN: active (session=20261205-192520-1796498720, until=2026-12-06T03:25:20Z, decisions=2, overrides=max_workers=5,delegable=gate_oversized_diff,spec_scope_clarification,notes=1, in_flight_scouts=scout-standin-lab) - load the standin skill, reconcile any in-flight stand-in scouts, drain state/wakes/, and resume leading.
+NEXT STEP
+================================================================================
+Stand-in mode is active. Load the standin skill, reconcile any in-flight
+stand-in scouts, and follow the supervision operating instructions block above
+for harness 'claude'.
+X mode is active, so the emitted block's cadence instruction applies.
+
+The digest above is complete for this session start. The READ-ONCE CONTRACT
+section near the top of it governs what may still be read from disk.

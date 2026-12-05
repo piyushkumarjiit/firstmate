@@ -1,0 +1,22 @@
+$ bin/fm-bearings-snapshot.sh --json | jq .standin
+{
+  "active": true,
+  "expired": false,
+  "session_id": "20261205-192520-1796498720",
+  "end_time": "2026-12-06T03:25:20Z",
+  "settled_count": 1,
+  "escalated_count": 1,
+  "ledger_path": "state/standin-sessions/20261205-192520-1796498720.jsonl"
+}
+exit=0
+$ bin/fm-bearings-snapshot.sh (TOON, standin excerpt)
+exit=0
+standin: 
+  active: true
+  expired: false
+  session_id: 20261205-192520-1796498720
+  end_time: "2026-12-06T03:25:20Z"
+  settled_count: 1
+  escalated_count: 1
+  ledger_path: state/standin-sessions/20261205-192520-1796498720.jsonl
+omitted[6]{surface,reveal}:
