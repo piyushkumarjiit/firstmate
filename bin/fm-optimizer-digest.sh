@@ -288,7 +288,7 @@ if src_drive and data_dir.is_dir():
                     repo = repo_name(m.group(1))
                     break
         repo = repo or "unknown"
-        findings_left, desc_idx, pending, last_step = 0, -1, [], "unknown"
+        findings_left, desc_idx, desc_tail, pending, last_step = 0, -1, 0, [], "unknown"
         last_parked_keys: list[tuple[str, str, str, str]] = []
         approve_pending: tuple[str, str] | None = None
         approval_done = False
@@ -297,12 +297,13 @@ if src_drive and data_dir.is_dir():
             if m_hdr:
                 cols = [c.strip() for c in m_hdr.group(2).split(",")]
                 desc_idx = cols.index("description") if "description" in cols else -1
+                desc_tail = len(cols) - 1 - desc_idx if desc_idx >= 0 else 0
                 findings_left = int(m_hdr.group(1))
                 continue
             if findings_left > 0:
-                parts = [p.strip() for p in ln.strip().split(",", desc_idx)] if desc_idx >= 0 else []
+                parts = ln.strip().split(",", desc_idx) if desc_idx >= 0 else []
                 if len(parts) > desc_idx >= 0:
-                    pending.append((parts[desc_idx], ln.strip()))
+                    pending.append((parts[desc_idx].rsplit(",", desc_tail)[0].strip(), ln.strip()))
                 findings_left -= 1
                 continue
             m_park = PARK_RE.search(ln)

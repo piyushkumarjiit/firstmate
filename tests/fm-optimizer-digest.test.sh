@@ -234,6 +234,41 @@ PY
   pass "findings table description column clusters across actions and lines"
 }
 
+test_findings_table_description_before_trailing_columns() {
+  local h out
+  h=$(make_home findings_mid)
+  for t in g1 g2 g3; do
+    mkdir -p "$h/data/$t"
+    fm_write_meta "$h/state/$t.meta" "project=zeta"
+  done
+  cat > "$h/data/g1/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  F1,warning,bin/x.sh,12,missing quote, around variable,ask-user
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/g1.status
+LOG
+  cat > "$h/data/g2/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  F1,warning,bin/x.sh,40,missing quote, around variable,auto-fix
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/g2.status
+LOG
+  cat > "$h/data/g3/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  F2,info,bin/y.sh,7,missing quote, around variable,no-op
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/g3.status
+LOG
+  out=$(run_digest "$h" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected one merged finding cluster: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = d["actionable_clusters"]
+assert len(cs) == 1, cs
+assert cs[0]["signature"] == "missing quote, around variable", cs[0]["signature"]
+assert cs[0]["occurrences"] == 3
+PY2
+  pass "findings table description column excludes trailing columns"
+}
+
 test_date_anchors_window_for_backfill() {
   local h out
   h=$(make_home backfill)
@@ -361,6 +396,7 @@ test_generic_normalization_merges_variants
 test_pipeline_spend_aggregation_and_thresholds
 test_secret_scrubbing_and_cli_exits
 test_findings_table_parsed_by_header_columns
+test_findings_table_description_before_trailing_columns
 test_date_anchors_window_for_backfill
 test_fix_purpose_counts_invocations
 test_never_send_term_with_digits_is_scrubbed
