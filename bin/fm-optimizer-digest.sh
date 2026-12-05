@@ -1,0 +1,389 @@
+#!/usr/bin/env bash
+# fm-optimizer-digest.sh - build a deterministic, zero-token recurrence digest
+# from Firstmate's local operational logs and spend ledgers.
+#
+# Usage:
+#   fm-optimizer-digest.sh [--date YYYY-MM-DD] [--days N] [--out-dir <dir>]
+#     [--min-occurrences N] [--min-manual-approvals N]
+#     [--min-failed-minutes N] [--max-proposals N]
+#     [--drive-logs | --no-drive-logs]
+#     [--pipeline-spend | --no-pipeline-spend]
+#     [--no-mistakes-db | --no-no-mistakes-db]
+#     [--fleet-ledger | --no-fleet-ledger]
+#     [--dry-run]
+#
+# Exit status:
+#   0  digest built cleanly (stdout: status=..., digest_md=..., digest_json=...,
+#      actionable=..., total_clusters=..., top_score=...)
+#   1  invalid flag value, unreadable/unwritable output dir, or internal error
+#   2  bad CLI usage
+set -eu
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+FM_HOME="${FM_HOME:-$FM_ROOT}"
+STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+
+usage() { sed -n '2,/^set -eu$/s/^# \{0,1\}//p' "$0"; }
+need_arg() { [ "$#" -ge 2 ] || { echo "fm-optimizer-digest: missing value for $1" >&2; exit 2; }; }
+
+DATE_STR="" DAYS=7 OUT_DIR="$DATA/optimizer-digests"
+MIN_OCCURRENCES=3 MIN_MANUAL_APPROVALS=2 MIN_FAILED_MINUTES=60 MAX_PROPOSALS=5
+SRC_DRIVE_LOGS=1 SRC_PIPELINE_SPEND=1 SRC_NO_MISTAKES_DB=1 SRC_FLEET_LEDGER=1 DRY_RUN=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --date) need_arg "$@"; DATE_STR=$2; shift 2 ;;
+    --days) need_arg "$@"; DAYS=$2; shift 2 ;;
+    --out-dir) need_arg "$@"; OUT_DIR=$2; shift 2 ;;
+    --min-occurrences) need_arg "$@"; MIN_OCCURRENCES=$2; shift 2 ;;
+    --min-manual-approvals) need_arg "$@"; MIN_MANUAL_APPROVALS=$2; shift 2 ;;
+    --min-failed-minutes) need_arg "$@"; MIN_FAILED_MINUTES=$2; shift 2 ;;
+    --max-proposals) need_arg "$@"; MAX_PROPOSALS=$2; shift 2 ;;
+    --drive-logs) SRC_DRIVE_LOGS=1; shift ;;
+    --no-drive-logs) SRC_DRIVE_LOGS=0; shift ;;
+    --pipeline-spend) SRC_PIPELINE_SPEND=1; shift ;;
+    --no-pipeline-spend) SRC_PIPELINE_SPEND=0; shift ;;
+    --no-mistakes-db) SRC_NO_MISTAKES_DB=1; shift ;;
+    --no-no-mistakes-db) SRC_NO_MISTAKES_DB=0; shift ;;
+    --fleet-ledger) SRC_FLEET_LEDGER=1; shift ;;
+    --no-fleet-ledger) SRC_FLEET_LEDGER=0; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    *) echo "fm-optimizer-digest: unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+command -v python3 >/dev/null 2>&1 || { echo "fm-optimizer-digest: python3 is required" >&2; exit 1; }
+[ -n "$DATE_STR" ] || DATE_STR=$(TZ=UTC0 date +%Y-%m-%d)
+
+export FM_HOME STATE DATA CONFIG
+export OPT_DATE="$DATE_STR" OPT_DAYS="$DAYS" OPT_OUT_DIR="$OUT_DIR"
+export OPT_MIN_OCC="$MIN_OCCURRENCES" OPT_MIN_APP="$MIN_MANUAL_APPROVALS"
+export OPT_MIN_FAIL_MIN="$MIN_FAILED_MINUTES" OPT_MAX_PROP="$MAX_PROPOSALS"
+export OPT_SRC_DRIVE="$SRC_DRIVE_LOGS" OPT_SRC_SPEND="$SRC_PIPELINE_SPEND"
+export OPT_SRC_NM="$SRC_NO_MISTAKES_DB" OPT_SRC_LEDGER="$SRC_FLEET_LEDGER"
+export OPT_DRY_RUN="$DRY_RUN" OPT_TIMEOUT="${FM_OPTIMIZER_TIMEOUT:-20}"
+
+exec python3 - <<'PY'
+from __future__ import annotations
+import datetime as dt, glob, hashlib, json, os, re, signal, sys, tempfile, time
+from pathlib import Path
+
+def fail(msg: str) -> None:
+    sys.stderr.write(f"fm-optimizer-digest: {msg}\n")
+    sys.exit(1)
+
+def pos_int(raw: str, name: str, max_val: int | None = None) -> int:
+    if not re.fullmatch(r"[0-9]+", raw):
+        fail(f"invalid {name}: {raw!r}")
+    val = int(raw)
+    if val < 1 or (max_val is not None and val > max_val):
+        fail(f"invalid {name}: {raw!r}")
+    return val
+
+timeout_sec = pos_int(os.environ["OPT_TIMEOUT"], "FM_OPTIMIZER_TIMEOUT")
+signal.signal(signal.SIGALRM, lambda *_: fail(f"timed out after {timeout_sec}s"))
+signal.alarm(timeout_sec)
+
+date_str = os.environ["OPT_DATE"]
+if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_str):
+    fail(f"invalid --date: {date_str!r}")
+try:
+    dt.date.fromisoformat(date_str)
+except ValueError:
+    fail(f"invalid --date calendar date: {date_str!r}")
+
+days = pos_int(os.environ["OPT_DAYS"], "--days")
+min_occ = pos_int(os.environ["OPT_MIN_OCC"], "--min-occurrences")
+min_app = pos_int(os.environ["OPT_MIN_APP"], "--min-manual-approvals")
+min_fail_min = pos_int(os.environ["OPT_MIN_FAIL_MIN"], "--min-failed-minutes")
+max_prop = pos_int(os.environ["OPT_MAX_PROP"], "--max-proposals", max_val=5)
+
+fm_home = os.environ["FM_HOME"]
+state_dir, data_dir, config_dir = Path(os.environ["STATE"]), Path(os.environ["DATA"]), Path(os.environ["CONFIG"])
+out_dir, dry_run = Path(os.environ["OPT_OUT_DIR"]), os.environ["OPT_DRY_RUN"] == "1"
+src_drive, src_spend = os.environ["OPT_SRC_DRIVE"] == "1", os.environ["OPT_SRC_SPEND"] == "1"
+src_nm, src_ledger = os.environ["OPT_SRC_NM"] == "1", os.environ["OPT_SRC_LEDGER"] == "1"
+cutoff_epoch = time.time() - (days * 86400)
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07")
+TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
+UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+SHA_RE = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
+LINE_COL_RE = re.compile(r":\d+(?::\d+)?")
+LINE_WORD_RE = re.compile(r"\bline\s+\d+\b", re.IGNORECASE)
+DUR_RE = re.compile(r"\b\d+(?:\.\d+)?(?:ms|s|m)\b")
+PATH_RE = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|/tmp)(?:/[^\s:'\",)]*)?|[^\s]*\.treehouse(?:/[^\s:'\",)]*)?")
+SECRET_PATTERNS = [
+    (re.compile(r"\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]+\b"), "[REDACTED]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b"), "[REDACTED]"),
+    (re.compile(r"(?i)\bBearer\s+\S+"), "Bearer [REDACTED]"),
+    (re.compile(r"(?i)\bAuthorization:\s*[^\r\n,;]+"), "Authorization: [REDACTED]"),
+    (re.compile(r"(?i)\btoken=\S+"), "token=[REDACTED]"),
+]
+
+never_send_res: list[re.Pattern[str]] = []
+ns_path = config_dir / "dispatch-never-send"
+if ns_path.is_file() and not ns_path.is_symlink():
+    try:
+        for ln in ns_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = re.sub(r"\s+", " ", ln.strip())
+            if s and not s.startswith("#"):
+                never_send_res.append(re.compile(r"\s+".join(re.escape(p) for p in s.split(" ")), re.IGNORECASE))
+    except OSError:
+        pass
+
+def scrub(text: str) -> str:
+    for pat, repl in SECRET_PATTERNS:
+        text = pat.sub(repl, text)
+    for pat in never_send_res:
+        text = pat.sub("[REDACTED]", text)
+    return text
+
+def normalize_sig(text: str) -> str:
+    s = ANSI_RE.sub("", text)
+    if fm_home:
+        s = s.replace(fm_home, "<path>")
+    for pat, repl in ((PATH_RE, "<path>"), (TS_RE, "<ts>"), (UUID_RE, "<uuid>"), (SHA_RE, "<sha>"),
+                      (LINE_COL_RE, ":<n>"), (LINE_WORD_RE, "line <n>"), (DUR_RE, "<dur>")):
+        s = pat.sub(repl, s)
+    return re.sub(r"\s+", " ", s).strip().lower()[:120]
+
+def parse_iso_epoch(raw: str) -> float | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        s = raw.strip()
+        parsed = dt.datetime.fromisoformat(s[:-1] + "+00:00" if s.endswith("Z") else s)
+        return (parsed.replace(tzinfo=dt.timezone.utc) if parsed.tzinfo is None else parsed).timestamp()
+    except ValueError:
+        return None
+
+clusters: dict[tuple[str, str, str, str], dict] = {}
+def add_event(repo: str, kind: str, step: str, raw_sig: str, occ: int = 0, app: int = 0,
+              fmin: float = 0.0, task_id: str | None = None, excerpt: str | None = None) -> tuple[str, str, str, str]:
+    sig = normalize_sig(raw_sig) or "unspecified"
+    key = (repo or "unknown", kind, step or "unknown", sig)
+    c = clusters.get(key)
+    if c is None:
+        cid = "c-" + hashlib.sha256("|".join(key).encode("utf-8")).hexdigest()[:12]
+        c = {"cluster_id": cid, "repo": key[0], "source_kind": key[1], "step": key[2], "signature": sig,
+             "occurrences": 0, "manual_approvals": 0, "failed_minutes": 0.0, "sample_tasks": [],
+             "sample_excerpts": [], "workaround_in_learnings": None, "tracked": None}
+        clusters[key] = c
+    c["occurrences"] += occ
+    c["manual_approvals"] += app
+    c["failed_minutes"] += fmin
+    if task_id and task_id not in c["sample_tasks"] and len(c["sample_tasks"]) < 5:
+        c["sample_tasks"].append(task_id)
+    if excerpt:
+        clean = re.sub(r"\s+", " ", ANSI_RE.sub("", excerpt)).strip()[:240]
+        if clean and clean not in c["sample_excerpts"] and len(c["sample_excerpts"]) < 2:
+            c["sample_excerpts"].append(clean)
+    return key
+
+task_to_repo: dict[str, str] = {}
+sources_status = {
+    "drive_logs": "ok" if src_drive else "disabled",
+    "pipeline_spend": "ok" if src_spend else "disabled",
+    "no_mistakes_db": "skipped: pr3" if src_nm else "disabled",
+    "fleet_ledger": "skipped: pr3" if src_ledger else "disabled",
+}
+
+def repo_name(raw: str) -> str:
+    s = raw.strip().rstrip("/")
+    return os.path.basename(s) if "/" in s else (s or "unknown")
+
+def repo_from_meta(task_id: str) -> str | None:
+    meta = state_dir / f"{task_id}.meta"
+    if not meta.is_file() or meta.is_symlink():
+        return None
+    try:
+        for ln in meta.read_text(encoding="utf-8", errors="replace").splitlines():
+            if ln.startswith("project=") and ln.split("=", 1)[1].strip():
+                return repo_name(ln.split("=", 1)[1])
+    except OSError:
+        pass
+    return None
+
+spend_path = data_dir / "pipeline-spend.jsonl"
+if src_spend and spend_path.is_file() and not spend_path.is_symlink():
+    try:
+        for raw_line in spend_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not raw_line.strip():
+                continue
+            try:
+                rec = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict) or rec.get("source") != "no-mistakes-state":
+                continue
+            ts = parse_iso_epoch(rec.get("recorded_at", ""))
+            if ts is None or ts < cutoff_epoch:
+                continue
+            r_name, t_id = repo_name(str(rec.get("repo") or "unknown")), str(rec.get("task") or "")
+            if t_id:
+                task_to_repo[t_id] = r_name
+            for run in rec.get("runs") or []:
+                if isinstance(run, dict) and str(run.get("status") or "unknown") not in ("completed", "passed", "ok", "success"):
+                    st, dur = str(run.get("status") or "unknown"), float(run.get("duration_ms") or 0)
+                    add_event(r_name, "pipeline_spend", f"run:{st}", f"run status {st}", occ=1, fmin=dur / 60000.0,
+                              task_id=t_id or None, excerpt=f"run {run.get('id', '?')} status={st} duration_ms={int(dur)}")
+            for purp in rec.get("purposes") or []:
+                if isinstance(purp, dict):
+                    pn = str(purp.get("purpose") or "")
+                    if pn == "fix" or pn.endswith("-fix"):
+                        dur = float(purp.get("duration_ms") or 0)
+                        add_event(r_name, "pipeline_spend", pn, f"fix invocations ({pn})", occ=1, fmin=dur / 60000.0,
+                                  task_id=t_id or None, excerpt=f"purpose={pn} duration_ms={int(dur)}")
+    except OSError:
+        sources_status["pipeline_spend"] = "unavailable: read error"
+
+PARK_RE = re.compile(r"\[fm-deliver\]\s+Parked at gate '([^']+)'")
+RESOLVED_RE = re.compile(r"\[fm-deliver\]\s+Resolved gate '([^']+)':\s*(.+)$")
+RESPOND_RE = re.compile(r"\[fm-deliver\]\s+Running respond in (.+?):\s+no-mistakes axi respond\b.*--action\s+(\S+)")
+RUNNING_IN_RE = re.compile(r"\[fm-deliver\]\s+Running \S+ in ([^\s:]+)")
+TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{[^}]*\}:")
+ERR_LINE_RE = re.compile(r"^\s*(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$", re.IGNORECASE)
+
+if src_drive and data_dir.is_dir():
+    for log_str in sorted(glob.glob(str(data_dir / "*" / "drive.log"))):
+        lp = Path(log_str)
+        if not lp.is_file() or lp.is_symlink():
+            continue
+        try:
+            if lp.stat().st_mtime < cutoff_epoch:
+                continue
+            lines = lp.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        task_id = lp.parent.name
+        repo = task_to_repo.get(task_id) or repo_from_meta(task_id)
+        if not repo:
+            for ln in lines:
+                m = RUNNING_IN_RE.search(ln)
+                if m:
+                    repo = repo_name(m.group(1))
+                    break
+        repo = repo or "unknown"
+        in_findings, findings_left, pending, last_step = False, 0, [], "unknown"
+        last_parked_keys: list[tuple[str, str, str, str]] = []
+        last_respond_action: str | None = None
+        for ln in lines:
+            m_hdr = TOON_HDR_RE.match(ln)
+            if m_hdr:
+                in_findings, findings_left = True, int(m_hdr.group(1))
+                continue
+            if in_findings and findings_left > 0:
+                parts = [p.strip() for p in ln.strip().split(",", 4)]
+                if len(parts) >= 5:
+                    pending.append((parts[3], parts[4], ln.strip()))
+                findings_left -= 1
+                in_findings = findings_left > 0
+                continue
+            m_park = PARK_RE.search(ln)
+            if m_park:
+                last_step, last_parked_keys = m_park.group(1), []
+                for act, desc, raw in (pending or [("", f"parked at gate {last_step}", ln.strip())]):
+                    last_parked_keys.append(add_event(repo, "drive_log", last_step, desc, occ=1,
+                                                      app=1 if act == "approve" else 0, task_id=task_id, excerpt=raw))
+                pending.clear()
+                continue
+            m_resp = RESPOND_RE.search(ln)
+            if m_resp:
+                last_respond_action = m_resp.group(2)
+                if last_respond_action == "approve":
+                    if last_parked_keys:
+                        for k in last_parked_keys:
+                            clusters[k]["manual_approvals"] += 1
+                    else:
+                        add_event(repo, "drive_log", last_step, f"manual approval at {last_step}", app=1, task_id=task_id, excerpt=ln.strip())
+                continue
+            m_res = RESOLVED_RE.search(ln)
+            if m_res:
+                step = m_res.group(1)[5:] if m_res.group(1).startswith("gate-") else m_res.group(1)
+                if "approve" in m_res.group(2).lower() and last_respond_action != "approve":
+                    if last_parked_keys:
+                        for k in last_parked_keys:
+                            clusters[k]["manual_approvals"] += 1
+                    else:
+                        add_event(repo, "drive_log", step, f"manual approval at {step}", app=1, task_id=task_id, excerpt=ln.strip())
+                last_respond_action = None
+                continue
+            m_err = ERR_LINE_RE.match(ln)
+            if m_err:
+                add_event(repo, "drive_log", last_step, (m_err.group(1) or ln).strip(), occ=1, task_id=task_id, excerpt=ln.strip())
+        for act, desc, raw in pending:
+            add_event(repo, "drive_log", last_step, desc, occ=1, app=1 if act == "approve" else 0, task_id=task_id, excerpt=raw)
+
+actionable, tracked = [], []
+for c in clusters.values():
+    c["failed_minutes"] = round(c["failed_minutes"], 2)
+    c["score"] = round((c["manual_approvals"] * 3) + c["occurrences"] + (c["failed_minutes"] / 15.0), 2)
+    for k in ("repo", "step", "signature"):
+        c[k] = scrub(c[k])
+    c["sample_excerpts"] = [scrub(e) for e in c["sample_excerpts"]]
+    if c["tracked"] is not None:
+        tracked.append(c)
+    elif c["occurrences"] >= min_occ or c["manual_approvals"] >= min_app or c["failed_minutes"] >= min_fail_min:
+        actionable.append(c)
+
+actionable.sort(key=lambda x: (-x["score"], -x["occurrences"], x["cluster_id"]))
+tracked.sort(key=lambda x: (-x["score"], -x["occurrences"], x["cluster_id"]))
+top_score = actionable[0]["score"] if actionable else 0.0
+status = "ACTIONABLE_CLUSTERS" if actionable else "NO_ACTIONABLE_CLUSTERS"
+digest_json_path, digest_md_path = out_dir / f"{date_str}.json", out_dir / f"{date_str}.md"
+
+payload = {
+    "schema": "fm-optimizer-digest.v1",
+    "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "date": date_str, "window_days": days,
+    "thresholds": {"min_occurrences": min_occ, "min_manual_approvals": min_app,
+                   "min_failed_minutes": min_fail_min, "max_proposals": max_prop},
+    "sources_status": sources_status,
+    "summary": {"actionable_count": len(actionable), "tracked_count": len(tracked),
+                "total_clusters": len(clusters), "top_score": top_score},
+    "actionable_clusters": actionable[:15], "tracked_clusters": tracked[:15],
+}
+md_lines = [
+    f"# Optimizer Digest ({date_str})", "", f"- Status: `{status}`", f"- Window: `{days}` days",
+    f"- Thresholds: occurrences>={min_occ}, manual_approvals>={min_app}, failed_minutes>={min_fail_min}",
+    f"- Actionable clusters: {len(actionable)} (total: {len(clusters)})", "",
+]
+if actionable:
+    md_lines += ["| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |",
+                 "| ---: | :--- | :--- | ---: | ---: | ---: | :--- |"]
+    for c in actionable[:10]:
+        md_lines.append(f"| {c['score']} | {c['repo']} | {c['step']} | {c['occurrences']} | {c['manual_approvals']} | {c['failed_minutes']} | {c['signature'].replace('|', '\\|')} |")
+    md_lines += ["", "## Sample Excerpts", ""]
+    md_lines += [f"- `{c['cluster_id']}` ({c['repo']} / {c['step']}): `{c['sample_excerpts'][0]}`" for c in actionable[:10] if c["sample_excerpts"]]
+else:
+    md_lines.append("No actionable clusters met the configured thresholds.")
+
+def atomic_write(path: Path, content: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            os.chmod(tmp_name, 0o644)
+            os.replace(tmp_name, path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        fail(f"cannot write {path}: {exc}")
+
+if not dry_run:
+    atomic_write(digest_json_path, json.dumps(payload, indent=2) + "\n")
+    atomic_write(digest_md_path, "\n".join(md_lines) + "\n")
+
+print(f"status={status} digest_md={digest_md_path} digest_json={digest_json_path} actionable={len(actionable)} total_clusters={len(clusters)} top_score={top_score}")
+PY

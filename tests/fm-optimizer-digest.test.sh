@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Behavior tests for bin/fm-optimizer-digest.sh: empty homes, drive.log
+# windowing and approval/fix counting, generic normalization, pipeline-spend
+# aggregation, threshold gating, secret scrubbing, and CLI error exits.
+set -eu
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-optimizer-digest)
+DIGEST="$ROOT/bin/fm-optimizer-digest.sh"
+NOW=$(date +%s)
+OLD_EPOCH=$((NOW - 10 * 86400))
+
+make_home() {
+  local d=$TMP_ROOT/$1
+  mkdir -p "$d/data" "$d/state" "$d/config"
+  printf '%s\n' "$d"
+}
+
+run_digest() {
+  local h=$1; shift
+  FM_HOME="$h" "$DIGEST" --date 2026-12-05 "$@"
+}
+
+test_empty_data_produces_no_actionable_digest() {
+  local h out
+  h=$(make_home empty)
+  out=$(run_digest "$h")
+  printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "expected NO_ACTIONABLE_CLUSTERS: $out"
+  [ -f "$h/data/optimizer-digests/2026-12-05.json" ] || fail "missing .json digest"
+  [ -f "$h/data/optimizer-digests/2026-12-05.md" ] || fail "missing .md digest"
+  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["schema"] == "fm-optimizer-digest.v1"
+assert d["summary"]["actionable_count"] == 0
+assert d["actionable_clusters"] == []
+PY
+  pass "empty data produces NO_ACTIONABLE_CLUSTERS and valid json/md"
+}
+
+test_drive_logs_window_and_approve_vs_fix() {
+  local h out
+  h=$(make_home drivelog)
+  mkdir -p "$h/data/t1" "$h/data/t2" "$h/data/t_old"
+  fm_write_meta "$h/state/t1.meta" "project=/tmp/repos/alpha"
+  fm_write_meta "$h/state/t2.meta" "project=/tmp/repos/alpha"
+  fm_write_meta "$h/state/t_old.meta" "project=/tmp/repos/alpha"
+
+  cat > "$h/data/t1/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/t1.status
+[fm-deliver] Running respond in /tmp/wt1: no-mistakes axi respond --step review --action approve
+LOG
+  cat > "$h/data/t2/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/t2.status
+[fm-deliver] Running respond in /tmp/wt2: no-mistakes axi respond --step review --action fix
+LOG
+  cat > "$h/data/t_old/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/t_old.status
+[fm-deliver] Running respond in /tmp/wt_old: no-mistakes axi respond --step review --action approve
+LOG
+  fm_touch_epoch "$OLD_EPOCH" "$h/data/t_old/drive.log"
+
+  # 1 approval in window (<2) and 2 occurrences (<3) -> NO_ACTIONABLE_CLUSTERS
+  out=$(run_digest "$h" --days 7 --min-occurrences 3 --min-manual-approvals 2)
+  printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "expected NO_ACTIONABLE_CLUSTERS when old log excluded: $out"
+
+  # Add a second approval in window -> trips min-manual-approvals=2
+  mkdir -p "$h/data/t3"
+  fm_write_meta "$h/state/t3.meta" "project=/tmp/repos/alpha"
+  cat > "$h/data/t3/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/t3.status
+[fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+LOG
+  out=$(run_digest "$h" --days 7 --min-occurrences 5 --min-manual-approvals 2)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ACTIONABLE_CLUSTERS on 2 approvals: $out"
+  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+c = d["actionable_clusters"][0]
+assert c["repo"] == "alpha"
+assert c["occurrences"] == 3
+assert c["manual_approvals"] == 2
+PY
+  pass "drive.log filters old mtimes and counts parks and approve vs fix"
+}
+
+test_generic_normalization_merges_variants() {
+  local h out
+  h=$(make_home norm)
+  mkdir -p "$h/data/n1" "$h/data/n2" "$h/data/n3"
+  fm_write_meta "$h/state/n1.meta" "project=beta"
+  fm_write_meta "$h/state/n2.meta" "project=beta"
+  fm_write_meta "$h/state/n3.meta" "project=beta"
+
+  cat > "$h/data/n1/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/n1.status
+error: /home/alice/work/beta/src/main.py:12:4 failed at 2026-12-01T10:00:00Z on commit deadbeef1234
+LOG
+  cat > "$h/data/n2/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/n2.status
+error: /Users/bob/work/beta/src/main.py:99:1 failed at 2026-12-02T11:22:33Z on commit 0123456789ab
+LOG
+  cat > "$h/data/n3/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/n3.status
+error: /tmp/wt3/.treehouse/beta/src/main.py:5 failed at 2026-12-03T01:02:03Z on commit cafe0000beef
+LOG
+
+  out=$(run_digest "$h" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected merged cluster: $out"
+  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+errs = [c for c in d["actionable_clusters"] if "<path>" in c["signature"]]
+assert len(errs) == 1, errs
+assert errs[0]["occurrences"] == 3
+assert "<sha>" in errs[0]["signature"] and "<ts>" in errs[0]["signature"]
+PY
+  pass "generic normalization merges path, sha, line, and timestamp variants"
+}
+
+test_pipeline_spend_aggregation_and_thresholds() {
+  local h out recent_iso old_iso
+  h=$(make_home spend)
+  recent_iso=$(TZ=UTC0 date -d "@$((NOW - 3600))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$((NOW - 3600))" +%Y-%m-%dT%H:%M:%SZ)
+  old_iso=$(TZ=UTC0 date -d "@$OLD_EPOCH" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$OLD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)
+
+  cat > "$h/data/pipeline-spend.jsonl" <<JSONL
+{"task":"t1","recorded_at":"$recent_iso","source":"no-mistakes-state","repo":"/repos/gamma","runs":[{"id":"r1","status":"failed","duration_ms":3900000}],"purposes":[]}
+{"task":"t2","recorded_at":"$old_iso","source":"no-mistakes-state","repo":"/repos/gamma","runs":[{"id":"r0","status":"cancelled","duration_ms":9000000}],"purposes":[]}
+not-json
+JSONL
+
+  # Below threshold (65 < 90)
+  out=$(run_digest "$h" --min-occurrences 10 --min-manual-approvals 10 --min-failed-minutes 90)
+  printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "expected NO_ACTIONABLE_CLUSTERS below threshold: $out"
+
+  # Meeting failed_minutes threshold (65 >= 60)
+  out=$(run_digest "$h" --min-occurrences 10 --min-manual-approvals 10 --min-failed-minutes 60)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ACTIONABLE_CLUSTERS on failed_minutes: $out"
+  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+c = d["actionable_clusters"][0]
+assert c["repo"] == "gamma"
+assert c["failed_minutes"] == 65.0
+PY
+  pass "pipeline-spend.jsonl aggregates failed_minutes and gates on thresholds"
+}
+
+test_secret_scrubbing_and_cli_exits() {
+  local h rc
+  h=$(make_home scrub)
+  mkdir -p "$h/data/s1" "$h/data/s2" "$h/data/s3"
+  fm_write_meta "$h/state/s1.meta" "project=delta"
+  fm_write_meta "$h/state/s2.meta" "project=delta"
+  fm_write_meta "$h/state/s3.meta" "project=delta"
+  printf '%s\n' "top-secret-codename" > "$h/config/dispatch-never-send"
+
+  for s in s1 s2 s3; do
+    cat > "$h/data/$s/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'sec', appended needs-decision to state/s.status
+error: failed auth ghp_1234567890abcdef and Bearer mySecretTok99 for top-secret-codename
+LOG
+  done
+
+  run_digest "$h" --min-occurrences 3 >/dev/null
+  for f in "$h/data/optimizer-digests/2026-12-05.json" "$h/data/optimizer-digests/2026-12-05.md"; do
+    ! grep -q 'ghp_1234567890abcdef' "$f" || fail "ghp_ token leaked in $f"
+    ! grep -q 'mySecretTok99' "$f" || fail "Bearer token leaked in $f"
+    ! grep -q 'top-secret-codename' "$f" || fail "never-send literal leaked in $f"
+    grep -q '\[REDACTED\]' "$f" || fail "expected [REDACTED] in $f"
+  done
+
+  # --dry-run writes nothing
+  rm -rf "$h/data/optimizer-digests"
+  run_digest "$h" --dry-run --min-occurrences 3 >/dev/null
+  [ ! -e "$h/data/optimizer-digests/2026-12-05.json" ] || fail "--dry-run wrote json"
+
+  set +e
+  FM_HOME="$h" "$DIGEST" --days 0 >/dev/null 2>&1; rc=$?
+  set -e
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on --days 0, got $rc"
+
+  set +e
+  FM_HOME="$h" "$DIGEST" --bogus-flag >/dev/null 2>&1; rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || fail "expected exit 2 on unknown flag, got $rc"
+
+  pass "secret scrubbing, dry-run, and CLI exit codes behave as specified"
+}
+
+test_empty_data_produces_no_actionable_digest
+test_drive_logs_window_and_approve_vs_fix
+test_generic_normalization_merges_variants
+test_pipeline_spend_aggregation_and_thresholds
+test_secret_scrubbing_and_cli_exits
