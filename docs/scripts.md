@@ -80,6 +80,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-pool-exit.sh`        | Free a finished pool task's account slot by stopping the agent once its latest status is `done` (a scout: once its report exists) |
 | `fm-pool-builder-close.sh` | Close a finished pool builder's exited pane once its delivery tab owns the Herdr workspace ([Herdr](herdr-backend.md#pool-delivery-tab)) |
 | `fm-deliver.sh`          | Drive no-mistakes validation, gates, and outcome for a pool-built ship as the operator account, refusing a blind restart after a non-code failure |
+| `fm-standin.sh`          | Manage stand-in mode: validate its config, resolve the stand-in profile, enter or exit, gate spawns, and record verdicts to the morning ledger |
+| `fm-standin-lib.sh`      | Read-only stand-in state helpers and the delegable and never-delegable decision class lists |
 | `fm-git-strip-ai-trailers.sh` | Strip known AI commit trailers at commit-msg time and install that hook, plus any forge=external push guard, for a fleet launch |
 | `fm-git-push-guard.sh`  | Refuse a forge=external task's pushes to the shared origin and of task-prefixed branches, and write its per-task guard record ([design](external-review-forge.md)) |
 | `fm-backend.sh`          | Runtime-backend selection, meta helpers, selector resolution, and operation dispatch |
