@@ -1,0 +1,77 @@
+## S11 actionable digest wakes once per day via armed check
+$ env -u NO_MISTAKES_GATE -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=/tmp/fm-lab.qITv5L bin/fm-optimizer.sh arm
+registered: state/optimizer.check.sh
+[exit=0]
+$ /tmp/fm-lab.qITv5L/state/optimizer.check.sh
+optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=12.0
+[exit=0]
+$ /tmp/fm-lab.qITv5L/state/optimizer.check.sh
+[exit=0]
+(forced due again same day by zeroing last_run_at)
+$ /tmp/fm-lab.qITv5L/state/optimizer.check.sh
+[exit=0]
+{
+  "last_status": "ACTIONABLE_CLUSTERS",
+  "last_failed_at": 1796498164,
+  "last_error": "",
+  "version": 1,
+  "last_run_at": 1796498164,
+  "last_digest_date": "2026-12-05",
+  "last_digest_md": "data/optimizer-digests/2026-12-05.md",
+  "last_actionable_count": 1,
+  "last_wake_digest": "2026-12-05"
+}
+# Optimizer Digest (2026-12-05)
+
+- Status: `ACTIONABLE_CLUSTERS`
+- Window: `7` days
+- Thresholds: occurrences>=3, manual_approvals>=2, failed_minutes>=60
+- Actionable clusters: 1 (total: 1)
+
+| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+| ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+| 12.0 | alpha | review | 3 | 3 | 0.0 | parked at gate review |
+
+## Sample Excerpts
+
+- `c-c9a4d2ffa10a` (alpha / review): `[fm-deliver] Parked at gate 'review', appended needs-decision to state/t1.status`
+
+## S12 digest failure (unwritable digest dir): one optimizer-error line, backoff, status shows error
+$ /tmp/fm-lab.qITv5L/state/optimizer.check.sh
+optimizer-error: fm-optimizer-digest: cannot write /tmp/fm-lab.qITv5L/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.qITv5L/data/optimizer-digests/.2026-12-05.json._cdgaw64'
+[exit=0]
+$ /tmp/fm-lab.qITv5L/state/optimizer.check.sh
+[exit=0]
+(simulate 2h later: rewind last_failed_at)
+$ /tmp/fm-lab.qITv5L/state/optimizer.check.sh
+optimizer-error: fm-optimizer-digest: cannot write /tmp/fm-lab.qITv5L/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.qITv5L/data/optimizer-digests/.2026-12-05.json.emoi06e2'
+[exit=0]
+$ env -u NO_MISTAKES_GATE -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=/tmp/fm-lab.qITv5L bin/fm-optimizer.sh status
+enabled=true
+cadence=weekly
+last_run_at=0
+next_due_at=0
+armed=true
+last_status=failed
+last_digest_md=none
+last_failed_at=1796498167
+last_error=fm-optimizer-digest: cannot write /tmp/fm-lab.qITv5L/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.qITv5L/data/optimizer-digests/.2026-12-05.json.emoi06e2'
+[exit=0]
+$ env -u NO_MISTAKES_GATE -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=/tmp/fm-lab.qITv5L bin/fm-optimizer.sh run --force
+fm-optimizer: digest failed: fm-optimizer-digest: cannot write /tmp/fm-lab.qITv5L/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.qITv5L/data/optimizer-digests/.2026-12-05.json.8a1u1ked'
+[exit=1]
+(repair dir, rewind backoff again -> recovery)
+$ /tmp/fm-lab.qITv5L/state/optimizer.check.sh
+optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=12.0
+[exit=0]
+$ env -u NO_MISTAKES_GATE -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=/tmp/fm-lab.qITv5L bin/fm-optimizer.sh status
+enabled=true
+cadence=weekly
+last_run_at=1796498170
+next_due_at=1797102970
+armed=true
+last_status=ACTIONABLE_CLUSTERS
+last_digest_md=data/optimizer-digests/2026-12-05.md
+last_failed_at=1796498170
+last_error=
+[exit=0]

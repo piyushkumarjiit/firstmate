@@ -1,0 +1,22 @@
+== B1 enabled config -> bootstrap auto-arms
+[bootstrap exit=0]
+(no optimizer lines in bootstrap output)
+/tmp/fm-lab.Xg9LRI/state/optimizer.check.sh
+armed
+== B2 enabled=false -> bootstrap disarms
+[bootstrap exit=0]
+(no optimizer lines in bootstrap output)
+not armed
+== B3 re-enable then invalid config -> bootstrap prints OPTIMIZER error line
+[bootstrap exit=0]
+(no optimizer lines in bootstrap output)
+/tmp/fm-lab.Xg9LRI/state/optimizer.check.sh
+armed
+[bootstrap exit=0]
+OPTIMIZER: invalid config/optimizer.json - unknown top-level key(s): bogus
+/tmp/fm-lab.Xg9LRI/state/optimizer.check.sh
+armed
+== B4 config removed -> bootstrap disarms
+[bootstrap exit=0]
+(no optimizer lines in bootstrap output)
+not armed

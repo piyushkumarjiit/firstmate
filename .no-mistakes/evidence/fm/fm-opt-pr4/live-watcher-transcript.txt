@@ -1,0 +1,15 @@
+## S13 real watcher sweep runs armed optimizer check and wakes
+check: /tmp/fm-lab.qITv5L/state/optimizer.check.sh: optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=12.0
+[watch exit=0]
+-rw-rw-r-- 1 agentic agentic  199 Dec  5 13:16 .wake-queue
+-rw-rw-r-- 1 agentic agentic    2 Dec  5 13:16 .wake-queue.seq
+-rw------- 1 agentic agentic  302 Dec  5 13:16 optimizer-state.json
+-rw------- 1 agentic agentic   84 Dec  5 13:16 optimizer.check-trust
+-rwx------ 1 agentic agentic  311 Dec  5 13:16 optimizer.check.sh
+(eval):6: no matches found: /tmp/fm-lab.qITv5L/state/*wake*
+--- .wake-queue after first watcher run
+1796498202	1	check	/tmp/fm-lab.qITv5L/state/optimizer.check.sh	check: /tmp/fm-lab.qITv5L/state/optimizer.check.sh: optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=12.0
+## second watcher run, check due again but optimizer not due -> no optimizer wake (watcher should block; 25s timeout)
+check: rearm-resurface
+[watch exit=0 (124 = blocked with no wake)]
+(no wake queued)

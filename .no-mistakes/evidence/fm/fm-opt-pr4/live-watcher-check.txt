@@ -1,0 +1,20 @@
+== S3 (re-driven, bash) arm, then run armed check through the watcher's custom-check snapshot path (fm-check-lib)
+registered: state/optimizer.check.sh
+sweep 1 check-output=[optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=12.0
+rc=0]
+sweep 2 check-output=[rc=0]
+{
+    "last_status": "ACTIONABLE_CLUSTERS",
+    "last_failed_at": 1796498665,
+    "last_error": "",
+    "version": 1,
+    "last_run_at": 1796498665,
+    "last_digest_date": "2026-12-05",
+    "last_digest_md": "data/optimizer-digests/2026-12-05.md",
+    "last_actionable_count": 1,
+    "last_wake_digest": "2026-12-05"
+}
+2026-12-05.json
+2026-12-05.md
+-- tamper check script -> watcher rejects it (trust binding)
+tampered check rejected

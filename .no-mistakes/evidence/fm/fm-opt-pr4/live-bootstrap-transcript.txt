@@ -1,0 +1,13 @@
+## S14a bootstrap, enabled config -> armed
+[bootstrap exit=0]
+enabled=true
+cadence=monthly
+armed=true
+## S14b bootstrap, disabled -> disarmed
+(no optimizer check files)
+armed=false
+## S14c bootstrap, invalid config -> OPTIMIZER diagnostic
+OPTIMIZER: invalid config/optimizer.json - field 'enabled' must be a boolean
+## S14d bootstrap, config absent -> nothing armed, no diagnostic
+(no optimizer output)
+(no optimizer check files)

@@ -1,0 +1,9 @@
+## S15 lock held by another run: poll silent no-op, run errors, state untouched
+held
+[poll exit=0]
+fm-optimizer: optimizer lock is held by another run
+[run exit=1]
+(no state written while locked)
+after release:
+optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=12.0
+[poll exit=0]

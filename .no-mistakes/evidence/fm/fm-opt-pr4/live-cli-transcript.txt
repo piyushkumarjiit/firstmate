@@ -1,0 +1,155 @@
+== S1 absent config: off by default
+
+$ bin/fm-optimizer.sh poll
+[exit=0]
+
+$ bin/fm-optimizer.sh status
+enabled=false
+cadence=weekly
+last_run_at=0
+next_due_at=0
+armed=false
+last_status=none
+last_digest_md=none
+last_failed_at=0
+last_error=
+[exit=0]
+
+$ bin/fm-optimizer.sh arm
+fm-optimizer: config/optimizer.json is absent or disabled; optimizer stays off
+[exit=1]
+== S2 enabled weekly: arm registers watcher check; status armed=true
+
+$ bin/fm-optimizer.sh arm
+registered: state/optimizer.check.sh
+[exit=0]
+-rw------- 1 agentic agentic  84 Dec  5 13:23 /tmp/fm-lab.Xg9LRI/state/optimizer.check-trust
+-rwx------ 1 agentic agentic 311 Dec  5 13:23 /tmp/fm-lab.Xg9LRI/state/optimizer.check.sh
+#!/usr/bin/env bash
+export FM_HOME=/tmp/fm-lab.Xg9LRI
+export FM_STATE_OVERRIDE=/tmp/fm-lab.Xg9LRI/state
+export FM_DATA_OVERRIDE=/tmp/fm-lab.Xg9LRI/data
+export FM_CONFIG_OVERRIDE=/tmp/fm-lab.Xg9LRI/config
+exec {run-worktree}/bin/fm-optimizer.sh poll
+
+$ bin/fm-optimizer.sh status
+enabled=true
+cadence=weekly
+last_run_at=0
+next_due_at=0
+armed=true
+last_status=none
+last_digest_md=none
+last_failed_at=0
+last_error=
+[exit=0]
+== S3 watcher runs the armed check (real fm-check-lib snapshot path), quiet first digest
+bin/fm-check-lib.sh: line 20: fm_pr_task_id_valid: command not found
+SNAPSHOT REJECTED
+cat: /tmp/fm-lab.Xg9LRI/state/optimizer-state.json: No such file or directory
+ls: cannot access '/tmp/fm-lab.Xg9LRI/data/optimizer-digests': No such file or directory
+== S3b immediate re-poll is a no-op (not due)
+
+$ bin/fm-optimizer.sh poll
+[exit=0]
+== S4 actionable clusters -> one optimizer-due wake, deduped same day
+
+$ bin/fm-optimizer.sh run
+status=SKIPPED_NOT_DUE last_run_at=1796498629 next_due_at=1797103429
+[exit=0]
+
+$ bin/fm-optimizer.sh run --force
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-lab.Xg9LRI/data/optimizer-digests/2026-12-05.md digest_json=/tmp/fm-lab.Xg9LRI/data/optimizer-digests/2026-12-05.json actionable=1 total_clusters=1 top_score=12.0
+[exit=0]
+
+$ bin/fm-optimizer.sh poll
+optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=12.0
+[exit=0]
+
+$ bin/fm-optimizer.sh poll
+[exit=0]
+
+$ bin/fm-optimizer.sh status
+enabled=true
+cadence=weekly
+last_run_at=1796498632
+next_due_at=1797103432
+armed=true
+last_status=ACTIONABLE_CLUSTERS
+last_digest_md=data/optimizer-digests/2026-12-05.md
+last_failed_at=1796498632
+last_error=
+[exit=0]
+== S5 invalid config -> one optimizer-config-error, deduped; run/status fail closed
+
+$ bin/fm-optimizer.sh poll
+optimizer-config-error: field 'cadence' must be 'weekly' or 'monthly'
+[exit=0]
+
+$ bin/fm-optimizer.sh poll
+[exit=0]
+
+$ bin/fm-optimizer.sh status
+OPTIMIZER: invalid config/optimizer.json - field 'cadence' must be 'weekly' or 'monthly'
+[exit=1]
+== S6 real digest failure (unwritable digest dir) -> recorded, one wake, hourly backoff, temp-suffix dedup
+
+$ bin/fm-optimizer.sh poll
+optimizer-error: fm-optimizer-digest: cannot write /tmp/fm-lab.Xg9LRI/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.Xg9LRI/data/optimizer-digests/.2026-12-05.json.qyh34hlh'
+[exit=0]
+{'last_status': 'failed', 'last_run_at': 0, 'last_failed_at': 1796498634, 'last_error': "fm-optimizer-digest: cannot write /tmp/fm-lab.Xg9LRI/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.Xg9LRI/data/optimizer-digests/.2026-12-05.json.qyh34hlh'", 'last_error_wake': '2026-12-05:3538880086'}
+-- within backoff: silent
+
+$ bin/fm-optimizer.sh poll
+[exit=0]
+-- aged past 1h backoff: retries, same failure (new temp suffix) -> no second wake
+
+$ bin/fm-optimizer.sh poll
+[exit=0]
+{'last_status': 'failed', 'last_failed_at': 1796498635, 'last_error': "fm-optimizer-digest: cannot write /tmp/fm-lab.Xg9LRI/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.Xg9LRI/data/optimizer-digests/.2026-12-05.json.clf_izkr'"}
+
+$ bin/fm-optimizer.sh status
+enabled=true
+cadence=monthly
+last_run_at=0
+next_due_at=0
+armed=true
+last_status=failed
+last_digest_md=data/optimizer-digests/2026-12-05.md
+last_failed_at=1796498635
+last_error=fm-optimizer-digest: cannot write /tmp/fm-lab.Xg9LRI/data/optimizer-digests/2026-12-05.json: [Errno 13] Permission denied: '/tmp/fm-lab.Xg9LRI/data/optimizer-digests/.2026-12-05.json.clf_izkr'
+[exit=0]
+-- recover: digest dir writable again, after backoff -> succeeds, failure cleared
+
+$ bin/fm-optimizer.sh poll
+[exit=0]
+
+$ bin/fm-optimizer.sh status
+enabled=true
+cadence=monthly
+last_run_at=1796498637
+next_due_at=1799090637
+armed=true
+last_status=ACTIONABLE_CLUSTERS
+last_digest_md=data/optimizer-digests/2026-12-05.md
+last_failed_at=1796498637
+last_error=
+[exit=0]
+== S7 disable -> bootstrap-equivalent disarm
+
+$ bin/fm-optimizer.sh disarm
+unregistered: state/optimizer.check.sh
+[exit=0]
+ls: cannot access '/tmp/fm-lab.Xg9LRI/state/optimizer.check*': No such file or directory
+
+$ bin/fm-optimizer.sh status
+enabled=true
+cadence=monthly
+last_run_at=1796498637
+next_due_at=1799090637
+armed=false
+last_status=ACTIONABLE_CLUSTERS
+last_digest_md=data/optimizer-digests/2026-12-05.md
+last_failed_at=1796498637
+last_error=
+[exit=0]
