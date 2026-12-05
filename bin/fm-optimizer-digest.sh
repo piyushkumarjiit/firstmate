@@ -408,7 +408,7 @@ if src_nm:
                                 cols_q = ["status"] + [c for c in (sr_step, sr_msg, sr_dur) if c]
                                 for sr in db.execute(f"SELECT {', '.join(cols_q)} FROM step_results WHERE run_id = ?", (rid,)):
                                     st = str(sr["status"] or "").lower()
-                                    if st in ("completed", "passed", "ok", "success", "skipped"):
+                                    if st in ("completed", "passed", "ok", "success", "skipped", "pending", "running"):
                                         continue
                                     step = str(sr[sr_step] or "unknown") if sr_step else "unknown"
                                     msg = str(sr[sr_msg]) if sr_msg and sr[sr_msg] else f"step {step} {st or 'failed'}"
@@ -435,7 +435,7 @@ if src_nm:
                                                       excerpt=f"run {rid} step={step} round={rnum} {dec or 'retry'}: {msg}")
                                             seen_steps.add(step)
                                             emitted = True
-                            if not emitted and r_st.lower() not in ("completed", "passed", "ok", "success"):
+                            if not emitted and r_st.lower() not in ("completed", "passed", "ok", "success", "pending", "running"):
                                 add_event(r_name, "no_mistakes_db", f"run:{r_st}", f"run status {r_st}", occ=1,
                                           task_id=rid, excerpt=f"run {rid} status={r_st}")
         except (OSError, sqlite3.Error, ValueError) as exc:

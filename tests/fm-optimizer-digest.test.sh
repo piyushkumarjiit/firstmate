@@ -11,6 +11,9 @@ TMP_ROOT=$(fm_test_tmproot fm-optimizer-digest)
 DIGEST="$ROOT/bin/fm-optimizer-digest.sh"
 NOW=$(date +%s)
 OLD_EPOCH=$((NOW - 10 * 86400))
+# Keep the no-mistakes state.sqlite source off the operator's real
+# ~/.no-mistakes database; these fixtures only seed drive.log and spend data.
+export NM_HOME="$TMP_ROOT/no-mistakes-absent"
 
 make_home() {
   local d=$TMP_ROOT/$1

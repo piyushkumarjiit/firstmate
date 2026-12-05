@@ -348,6 +348,45 @@ PY
   pass "state.sqlite counts a failing step once per run and reads only known no-mistakes columns"
 }
 
+test_sqlite_ignores_unreached_pending_steps() {
+  # Real no-mistakes layout: a failed run leaves its downstream steps in
+  # 'pending' (never reached) and a live run has 'running' steps. Only the
+  # step that actually failed is a recurring failure.
+  local d
+  d=$(make_home sqlite_pending)
+  python3 - "$d/nm/state.sqlite" "$NOW" <<'PY2'
+import sqlite3, sys
+db_path, now = sys.argv[1], int(sys.argv[2])
+db = sqlite3.connect(db_path)
+db.executescript("""
+    CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL UNIQUE);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
+                               step_order INTEGER NOT NULL, status TEXT NOT NULL, duration_ms INTEGER);
+    INSERT INTO repos VALUES ('r1', '/tmp/repos/eta');
+""")
+for i in range(3):
+    rid = f"run-{i}"
+    db.execute("INSERT INTO runs VALUES (?, 'r1', 'failed', ?)", (rid, now - 100 + i))
+    for order, (step, st) in enumerate([("review", "completed"), ("lint", "failed"), ("push", "pending"), ("ci", "pending")]):
+        db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?, ?, ?)", (f"{rid}-{step}", rid, step, order, st, 60000))
+for i in range(3):
+    rid = f"live-{i}"
+    db.execute("INSERT INTO runs VALUES (?, 'r1', 'running', ?)", (rid, now - 50 + i))
+    db.execute("INSERT INTO step_results VALUES (?, ?, 'test', 0, 'running', NULL)", (f"{rid}-test", rid))
+db.commit()
+PY2
+  run_digest "$d" --min-occurrences 3 >/dev/null
+  python3 - "$(latest_json "$d")" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["sources_status"]["no_mistakes_db"] == "ok", d["sources_status"]
+steps = sorted(c["step"] for c in d["actionable_clusters"] + d["tracked_clusters"])
+assert steps == ["lint"], steps
+PY2
+  pass "state.sqlite ignores unreached pending and in-flight running steps"
+}
+
 test_sqlite_reads_and_dedups_drive_log
 test_sqlite_missing_and_partial_schema_fail_open
 test_fleet_ledger_clusters_direct_pr_blocks
@@ -355,3 +394,4 @@ test_backlog_and_learnings_cross_reference
 test_tasks_axi_backlog_fallback_suppresses_tracked
 test_fleet_ledger_skips_drive_log_tasks_and_dedups
 test_sqlite_counts_step_once_per_run_and_ignores_alias_columns
+test_sqlite_ignores_unreached_pending_steps
