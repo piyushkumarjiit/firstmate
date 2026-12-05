@@ -1,0 +1,17 @@
+=== BASE 816ae8ad (before fix) ===
+pool pid 2958770 alive: yes
+RESULT: select.lock STILL HELD while agy runs (second caller blocked >1s)
+kernel flock entries on select.lock: 1
+pool still running agy: yes
+processes holding select.lock while agy still runs:
+pool exit=0
+  pool: [fm-agy-pool] Routing model 'default' to 'gpro1' (90% remaining, floor=15%)...
+
+=== TARGET c3de000c (after fix) ===
+pool pid 2963425 alive: yes
+RESULT: second caller acquired select.lock within 1s (lock released)
+kernel flock entries on select.lock: 0
+pool still running agy: yes
+processes holding select.lock while agy still runs:
+pool exit=0
+  pool: [fm-agy-pool] Routing model 'default' to 'gpro1' (90% remaining, floor=15%)...

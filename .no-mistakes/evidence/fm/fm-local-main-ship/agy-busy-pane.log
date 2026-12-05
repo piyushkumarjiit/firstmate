@@ -1,0 +1,27 @@
+=== BASE 816ae8ad (before) ===
+SCREEN               CLASSIFY                 DELIVERY-GUARD
+bg-running           unknown agy-regex        not-busy
+echo-running-word    unknown agy-regex        not-busy
+finished             unknown agy-regex        not-busy
+footer-only          unknown agy-regex        not-busy
+idle                 unknown agy-regex        not-busy
+row-only             unknown agy-regex        not-busy
+turn-running         busy agy-regex           busy
+zero-tasks           unknown agy-regex        not-busy
+--- harness scoping on the bg-running pane:
+grok: not-busy
+kimi: not-busy
+
+=== TARGET c3de000c (after) ===
+SCREEN               CLASSIFY                 DELIVERY-GUARD
+bg-running           busy agy-regex           busy
+echo-running-word    unknown agy-regex        not-busy
+finished             unknown agy-regex        not-busy
+footer-only          busy agy-regex           busy
+idle                 unknown agy-regex        not-busy
+row-only             busy agy-regex           busy
+turn-running         busy agy-regex           busy
+zero-tasks           unknown agy-regex        not-busy
+--- harness scoping on the bg-running pane:
+grok: not-busy
+kimi: not-busy
