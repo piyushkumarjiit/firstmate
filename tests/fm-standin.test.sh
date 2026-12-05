@@ -242,6 +242,121 @@ test_expiry_detection() {
   pass "expiry detection via FM_STANDIN_NOW"
 }
 
+test_spawn_gate_reserve_disabled_counts_scouts() {
+  local home rc=0
+  home=$(make_home t9)
+  write_standin_config "$home" '["gate_oversized_diff"]' 2 false
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  [ "$(jq -r '.reserve_standin_slot' "$home/state/.standin")" = "false" ] || fail "reserve_standin_slot=false not preserved"
+
+  fm_write_meta "$home/state/ship-1.meta" "kind=ship"
+  fm_write_meta "$home/state/scout-1.meta" "kind=scout" "standin_scout=1"
+  FM_STANDIN_NOW="2026-12-05T09:00:00Z" run_standin "$home" spawn-gate >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 75 ] || fail "expected ordinary spawn deferred when ship+scout fill cap without reserve, got $rc"
+  rc=0
+  FM_STANDIN_NOW="2026-12-05T09:00:00Z" run_standin "$home" spawn-gate --standin-scout >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 75 ] || fail "expected scout deferred at cap without reserve, got $rc"
+  pass "reserve_standin_slot=false makes scouts share the worker cap"
+}
+
+test_spawn_gate_reserve_admits_scout_below_cap() {
+  local home
+  home=$(make_home t10)
+  write_standin_config "$home" '["gate_oversized_diff"]' 6 true
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  fm_write_meta "$home/state/scout-1.meta" "kind=scout" "standin_scout=1"
+  FM_STANDIN_NOW="2026-12-05T09:00:00Z" run_standin "$home" spawn-gate --standin-scout >/dev/null 2>&1 \
+    || fail "second scout should be admitted while fleet is well below cap"
+  pass "reserved slot does not limit scouts below the builder cap"
+}
+
+test_enter_refuses_existing_session() {
+  local home rc=0 before
+  home=$(make_home t11)
+  write_standin_config "$home"
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  before=$(cat "$home/state/.standin")
+  FM_STANDIN_NOW="2026-12-05T08:05:00Z" run_standin "$home" enter >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "second enter should fail while a session exists"
+  [ "$before" = "$(cat "$home/state/.standin")" ] || fail "second enter replaced the active session"
+  pass "enter refuses to overwrite an existing session"
+}
+
+test_record_verdict_rejects_malformed() {
+  local home rc sid jsonl
+  home=$(make_home t12)
+  write_standin_config "$home"
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  sid=$(fm_standin_field "$home/state" session_id)
+  jsonl="$home/state/standin-sessions/$sid.jsonl"
+  rc=0
+  run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff --question q --verdict escalate >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "lowercase verdict should exit 2, got $rc"
+  rc=0
+  run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff --question q --verdict APPROVE --confidence sure >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "bad confidence should exit 2, got $rc"
+  rc=0
+  run_standin "$home" record-verdict --task-id t-1 --repo demo --class red_ci_merge --question q --verdict APPROVE >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "never-delegable class approved should exit 2, got $rc"
+  rc=0
+  run_standin "$home" record-verdict --task-id t-1 --repo demo --class bogus --question q --verdict APPROVE >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "unknown class should exit 2, got $rc"
+  [ ! -s "$jsonl" ] || fail "rejected verdicts must not be written to the ledger"
+  run_standin "$home" record-verdict --task-id t-2 --repo demo --class red_ci_merge --question q --verdict ESCALATED_BY_POLICY >/dev/null \
+    || fail "never-delegable class with ESCALATED_BY_POLICY should be recorded"
+  pass "record-verdict rejects malformed verdict, confidence and class"
+}
+
+test_update_overrides_allow_after_deny() {
+  local home rc=0 status_out
+  home=$(make_home t13)
+  write_standin_config "$home"
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  run_standin "$home" update-overrides --deny-class spec_scope_clarification >/dev/null || fail "deny failed"
+  run_standin "$home" update-overrides --allow-class spec_scope_clarification >/dev/null || fail "allow failed"
+  status_out=$(FM_STANDIN_NOW="2026-12-05T09:00:00Z" run_standin "$home" status)
+  grep -qx 'denied_classes: ' <<<"$status_out" || fail "re-allowed class still reported as denied: $status_out"
+  FM_STANDIN_NOW="2026-12-05T09:00:00Z" fm_standin_class_allowed "$home/state" spec_scope_clarification || fail "re-allowed class not delegable"
+  run_standin "$home" update-overrides --dispatch-rule foo >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "update-overrides --dispatch-rule should exit 2, got $rc"
+  pass "update-overrides allow after deny clears the denial"
+}
+
+test_exit_keeps_session_on_corrupt_ledger() {
+  local home rc=0 sid
+  home=$(make_home t14)
+  write_standin_config "$home"
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  sid=$(fm_standin_field "$home/state" session_id)
+  printf 'not json\n' >"$home/state/standin-sessions/$sid.jsonl"
+  FM_STANDIN_NOW="2026-12-05T10:00:00Z" run_standin "$home" exit >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "exit should fail when the ledger cannot be parsed"
+  [ -f "$home/state/.standin" ] || fail "session must stay active when ledger render fails"
+  [ ! -e "$home/data/standin-ledger-2026-12-05-$sid.md" ] || fail "empty morning ledger written"
+  pass "exit leaves session intact when ledger rendering fails"
+}
+
+test_ledger_escapes_table_cells() {
+  local home md row_count
+  home=$(make_home t15)
+  write_standin_config "$home"
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff \
+    --question "keep flag A | B?"$'\n'"second line" --verdict APPROVE >/dev/null || fail "record failed"
+  md=$(run_standin "$home" ledger --markdown)
+  row_count=$(grep -c '^| t-1' <<<"$md")
+  [ "$row_count" -eq 1 ] || fail "expected one table row for t-1: $md"
+  grep -q 'keep flag A \\| B? second line' <<<"$md" || fail "pipe/newline not escaped in ledger row: $md"
+  pass "morning ledger escapes pipes and newlines in table cells"
+}
+
 fm_test_run \
   test_reject_absent_config \
   test_reject_invalid_classes \
@@ -250,4 +365,11 @@ fm_test_run \
   test_resolve_profile \
   test_spawn_gate_and_reserved_slot \
   test_record_verdict_and_ledger_exit \
-  test_expiry_detection
+  test_expiry_detection \
+  test_spawn_gate_reserve_disabled_counts_scouts \
+  test_spawn_gate_reserve_admits_scout_below_cap \
+  test_enter_refuses_existing_session \
+  test_record_verdict_rejects_malformed \
+  test_update_overrides_allow_after_deny \
+  test_exit_keeps_session_on_corrupt_ledger \
+  test_ledger_escapes_table_cells

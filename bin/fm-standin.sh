@@ -55,14 +55,28 @@ acquire_lock() {
 }
 
 write_atomic() {
-  local target=$1 tmp
-  mkdir -p "$(dirname "$target")"
+  local target=$1 content=$2 tmp
+  mkdir -p "$(dirname "$target")" || die 1 "cannot create directory for $target"
   tmp=$(mktemp "${target}.XXXXXX") || die 1 "mktemp failed for $target"
   TMP_CLEANUP=$tmp
-  cat >"$tmp"
-  chmod 0600 "$tmp"
-  mv -f "$tmp" "$target"
+  printf '%s\n' "$content" >"$tmp" || die 1 "cannot write $tmp"
+  chmod 0600 "$tmp" || die 1 "cannot chmod $tmp"
+  mv -f "$tmp" "$target" || die 1 "cannot move $tmp to $target"
   TMP_CLEANUP=""
+}
+
+ledger_file_for() {
+  local sid
+  sid=$(jq -er '.session_id' "$1" 2>/dev/null) || die 1 "cannot read session_id from $1"
+  printf '%s/standin-sessions/%s.jsonl\n' "$STATE" "$sid"
+}
+
+read_ledger_rows() {
+  if [ -s "$1" ]; then
+    jq -s '.' "$1"
+  else
+    printf '[]\n'
+  fi
 }
 
 epoch_to_iso() {
@@ -102,7 +116,7 @@ validate_config() {
   jq -e '
     ((.limits // {}) | type == "object") and
     ((.limits.max_concurrent_workers // null) | . == null or (type == "number" and . > 0 and (. == floor))) and
-    ((.limits.reserve_standin_slot // true) | type == "boolean") and
+    (.limits.reserve_standin_slot | . == null or type == "boolean") and
     ((.limits.standin_timeout_seconds // 600) | type == "number" and . >= 60 and . <= 3600 and (. == floor)) and
     ((.limits.max_standin_rounds_per_decision // 1) | type == "number" and . >= 1 and . <= 2 and (. == floor))
   ' "$cfg" >/dev/null 2>&1 || die 2 "invalid $cfg: limits out of contract"
@@ -189,7 +203,11 @@ cmd_enter() {
   local cfg="$CONFIG/standin.json"
   validate_config "$cfg"
   parse_override_flags "$@"
+  acquire_lock
 
+  if [ -f "$STATE/.standin" ]; then
+    die 1 "stand-in session already present; use update-overrides or exit first"
+  fi
   if [ -f "$STATE/.afk" ] || { [ -f "$STATE/.afk-contract" ] && [ "$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-afk-contract.sh" mode 2>/dev/null || printf 'away')" = away ]; }; then
     die 3 "cannot enter stand-in mode while away posture is active"
   fi
@@ -230,12 +248,8 @@ cmd_enter() {
   notes_json=$(printf '%s\n' "${OV_NOTES[@]+"${OV_NOTES[@]}"}" | jq -R . | jq -s 'map(select(length > 0))')
   deny_json=$(printf '%s\n' "${OV_DENY[@]+"${OV_DENY[@]}"}" | jq -R . | jq -s 'map(select(length > 0))')
 
-  acquire_lock
-  mkdir -p "$STATE/standin-sessions"
-  : >"$STATE/standin-sessions/$sid.jsonl"
-  chmod 0600 "$STATE/standin-sessions/$sid.jsonl"
-
-  jq -n \
+  local record
+  record=$(jq -n \
     --arg sid "$sid" \
     --arg entered "$now_iso" \
     --argjson entered_epoch "$now_ep" \
@@ -245,7 +259,7 @@ cmd_enter() {
     --argjson auto_chat "$(jq -c '.schedule.auto_exit_on_captain_chat // false' "$cfg")" \
     --argjson eff_classes "$eff_classes" \
     --argjson eff_max "$eff_max" \
-    --argjson reserve "$(jq -c '.limits.reserve_standin_slot // true' "$cfg")" \
+    --argjson reserve "$(jq -c '.limits.reserve_standin_slot | if . == null then true else . end' "$cfg")" \
     --argjson timeout "$(jq -c '.limits.standin_timeout_seconds // 600' "$cfg")" \
     --argjson rounds "$(jq -c '.limits.max_standin_rounds_per_decision // 1' "$cfg")" \
     --arg src "$src" \
@@ -276,7 +290,11 @@ cmd_enter() {
         notes: $notes
       },
       ledger_path: $ledger
-    }' | write_atomic "$STATE/.standin"
+    }') || die 1 "cannot build stand-in session record"
+  mkdir -p "$STATE/standin-sessions"
+  : >"$STATE/standin-sessions/$sid.jsonl"
+  chmod 0600 "$STATE/standin-sessions/$sid.jsonl"
+  write_atomic "$STATE/.standin" "$record"
   rm -f "$STATE/.standin-expired-notified"
   printf 'standin: entered session=%s until=%s max_workers=%s source=%s\n' \
     "$sid" "${end_iso//\"/}" "$eff_max" "$src"
@@ -286,7 +304,9 @@ cmd_update_overrides() {
   need_jq
   fm_standin_present "$STATE" || die 1 "stand-in mode is not active"
   parse_override_flags "$@"
+  [ -z "$OV_RULE" ] || die 2 "--dispatch-rule is only valid with enter"
   acquire_lock
+  fm_standin_present "$STATE" || die 1 "stand-in mode is not active"
   local path="$STATE/.standin" cur_classes eff_classes end_ep end_iso
   cur_classes=$(jq -c '.effective_delegable_classes' "$path")
   eff_classes=$(apply_class_overrides "$cur_classes")
@@ -296,14 +316,16 @@ cmd_update_overrides() {
     end_ep=$(fm_standin_parse_iso_epoch "$OV_UNTIL") || die 2 "invalid --until timestamp: $OV_UNTIL"
     end_iso=$(jq -Rn --arg s "$(epoch_to_iso "$end_ep")" '$s')
   fi
-  local deny_json notes_json
+  local deny_json allow_json notes_json updated
+  allow_json=$(printf '%s\n' "${OV_ALLOW[@]+"${OV_ALLOW[@]}"}" | jq -R . | jq -s 'map(select(length > 0))')
   deny_json=$(printf '%s\n' "${OV_DENY[@]+"${OV_DENY[@]}"}" | jq -R . | jq -s 'map(select(length > 0))')
   notes_json=$(printf '%s\n' "${OV_NOTES[@]+"${OV_NOTES[@]}"}" | jq -R . | jq -s 'map(select(length > 0))')
-  jq \
+  updated=$(jq \
     --argjson eff_classes "$eff_classes" \
     --argjson end_ep "$end_ep" \
     --argjson end_iso "$end_iso" \
     --argjson ov_max "${OV_MAX_WORKERS:-null}" \
+    --argjson allow "$allow_json" \
     --argjson deny "$deny_json" \
     --argjson notes "$notes_json" \
     '
@@ -312,9 +334,10 @@ cmd_update_overrides() {
       .end_time = $end_iso |
       (if $ov_max != null then (.effective_max_concurrent_workers = $ov_max | .overrides.max_workers = $ov_max) else . end) |
       (if $end_iso != null then (.overrides.until = $end_iso) else . end) |
-      .overrides.denied_classes = ((.overrides.denied_classes + $deny) | unique) |
-      .overrides.notes = (.overrides.notes + $notes)
-    ' "$path" | write_atomic "$path"
+      .overrides.denied_classes = (((.overrides.denied_classes // []) + $deny) - ($allow - $deny) | unique) |
+      .overrides.notes = ((.overrides.notes // []) + $notes)
+    ' "$path") || die 1 "cannot update $path"
+  write_atomic "$path" "$updated"
   printf 'standin: updated overrides\n'
 }
 
@@ -325,7 +348,7 @@ cmd_status() {
   local state_word="active"
   fm_standin_expired "$STATE" && state_word="expired"
   local ledger_abs count=0
-  ledger_abs="$FM_HOME/$(jq -r '.ledger_path' "$path")"
+  ledger_abs=$(ledger_file_for "$path")
   [ -f "$ledger_abs" ] && count=$(wc -l <"$ledger_abs" | tr -d ' ')
   jq -r --arg st "$state_word" --arg cnt "$count" '
     "standin: \($st) session=\(.session_id) until=\(.end_time // "none") max_workers=\(.effective_max_concurrent_workers // "lane-capacity")",
@@ -372,7 +395,7 @@ cmd_spawn_gate() {
 
   local standin_cap reserve lane_cap="" eff_cap=""
   standin_cap=$(jq -r '.effective_max_concurrent_workers // empty' "$path")
-  reserve=$(jq -r '.reserve_standin_slot // true' "$path")
+  reserve=$(jq -r '.reserve_standin_slot | if . == null then true else . end' "$path")
   if [ -f "$CONFIG/lane-capacity" ]; then
     local first_line
     first_line=$(head -n 1 "$CONFIG/lane-capacity" 2>/dev/null | tr -d '[:space:]')
@@ -397,23 +420,21 @@ cmd_spawn_gate() {
     fi
   done
 
+  [ -n "$eff_cap" ] || return 0
+  local reserved=0 used
+  [ "$reserve" = "true" ] && reserved=1
   if [ "$is_scout" -eq 1 ]; then
-    if [ "$reserve" = "true" ]; then
-      if [ "$scouts" -ge 1 ]; then
-        log "reserved stand-in scout slot already in use ($scouts/1)"
-        return 75
-      fi
-      return 0
-    fi
-    if [ -n "$eff_cap" ] && [ $((ordinary + scouts)) -ge "$eff_cap" ]; then
-      log "stand-in cap reached ($((ordinary + scouts))/$eff_cap)"
+    used=$((ordinary + scouts))
+    if [ "$used" -ge $((eff_cap + reserved)) ]; then
+      log "stand-in cap reached ($used/$eff_cap + $reserved reserved scout slot)"
       return 75
     fi
     return 0
   fi
 
-  if [ -n "$eff_cap" ] && [ "$ordinary" -ge "$eff_cap" ]; then
-    log "stand-in worker cap reached ($ordinary/$eff_cap); deferring spawn"
+  used=$((ordinary + (scouts > reserved ? scouts - reserved : 0)))
+  if [ "$used" -ge "$eff_cap" ]; then
+    log "stand-in worker cap reached ($used/$eff_cap); deferring spawn"
     return 75
   fi
   return 0
@@ -441,15 +462,29 @@ cmd_record_verdict() {
       *) die 2 "unknown option: $1" ;;
     esac
   done
-  [ -n "$task_id" ] && [ -n "$verdict" ] || die 2 "--task-id and --verdict are required"
+  [ -n "$task_id" ] && [ -n "$repo" ] && [ -n "$question" ] && [ -n "$verdict" ] \
+    || die 2 "--task-id, --repo, --question and --verdict are required"
+  case "$verdict" in
+    APPROVE|FIX|REJECT|ESCALATE|ESCALATED_BY_POLICY) ;;
+    *) die 2 "invalid --verdict '$verdict' (APPROVE|FIX|REJECT|ESCALATE|ESCALATED_BY_POLICY)" ;;
+  esac
+  case "$confidence" in
+    high|medium|low) ;;
+    *) die 2 "invalid --confidence '$confidence' (high|medium|low)" ;;
+  esac
+  if fm_standin_never_delegable "$cls"; then
+    [ "$verdict" = ESCALATED_BY_POLICY ] || die 2 "never-delegable class '$cls' requires --verdict ESCALATED_BY_POLICY"
+  elif ! fm_standin_known_class "$cls"; then
+    die 2 "unknown --class '$cls'"
+  fi
 
   local path="$STATE/.standin" sid ledger_abs now_ep now_iso row
   now_ep=$(fm_standin_now_epoch) || die 1 "cannot read clock"
   now_iso=$(epoch_to_iso "$now_ep")
   acquire_lock
+  fm_standin_present "$STATE" || die 1 "stand-in mode is not active"
   sid=$(jq -r '.session_id' "$path")
-  ledger_abs="$FM_HOME/$(jq -r '.ledger_path' "$path")"
-  mkdir -p "$(dirname "$ledger_abs")"
+  ledger_abs=$(ledger_file_for "$path")
   row=$(jq -cn \
     --arg ts "$now_iso" \
     --argjson epoch "$now_ep" \
@@ -472,15 +507,21 @@ cmd_record_verdict() {
       standin_profile: $profile, verdict: $verdict, confidence: $confidence,
       action_taken: $action, evidence: $evidence, report_path: $report,
       override_applied: $override
-    }')
-  { [ -f "$ledger_abs" ] && cat "$ledger_abs"; printf '%s\n' "$row"; } | write_atomic "$ledger_abs"
+    }') || die 1 "cannot build ledger row"
+  local content="$row"
+  if [ -s "$ledger_abs" ]; then
+    content="$(cat "$ledger_abs")" || die 1 "cannot read $ledger_abs"
+    content="$content"$'\n'"$row"
+  fi
+  write_atomic "$ledger_abs" "$content"
 }
 
 render_ledger_markdown() {
   local rec_path=$1 ledger_abs=$2
-  local rows="[]"
-  [ -f "$ledger_abs" ] && [ -s "$ledger_abs" ] && rows=$(jq -s '.' "$ledger_abs")
+  local rows
+  rows=$(read_ledger_rows "$ledger_abs") || return 1
   jq -r --argjson rows "$rows" '
+    def cell: tostring | gsub("\\|"; "\\|") | gsub("\r?\n"; " ");
     ($rows | map(select(.verdict != "ESCALATE" and .verdict != "ESCALATED_BY_POLICY"))) as $settled |
     ($rows | map(select(.verdict == "ESCALATE" or .verdict == "ESCALATED_BY_POLICY"))) as $esc |
     "# Stand-In Morning Ledger (\(.session_id))\n",
@@ -493,11 +534,11 @@ render_ledger_markdown() {
     (if ($settled | length) == 0 then "_None._" else
       "| Task / Repo | Class | Question | Verdict | Action Taken | Evidence |",
       "|---|---|---|---|---|---|",
-      ($settled[] | "| \(.task_id) (\(.repo)) | \(.decision_class) | \(.question) | \(.verdict) | \(.action_taken) | \(.evidence) \(.report_path) |")
+      ($settled[] | "| \(.task_id | cell) (\(.repo | cell)) | \(.decision_class | cell) | \(.question | cell) | \(.verdict | cell) | \(.action_taken | cell) | \(.evidence | cell) \(.report_path | cell) |")
     end),
     "\n## Escalated / Waiting on Captain",
     (if ($esc | length) == 0 then "_None._" else
-      ($esc[] | "- **\(.task_id)** (\(.repo), \(.decision_class)): \(.question) - \(.verdict) (\(.action_taken))")
+      ($esc[] | "- **\(.task_id | cell)** (\(.repo | cell), \(.decision_class | cell)): \(.question | cell) - \(.verdict | cell) (\(.action_taken | cell))")
     end),
     "\n## Landed & Blocked Outcomes",
     "_See fleet status and PR links above._"
@@ -520,10 +561,10 @@ cmd_ledger() {
   fi
   [ -f "$rec_path" ] || die 1 "no stand-in session record found"
   local ledger_abs
-  ledger_abs="$FM_HOME/$(jq -r '.ledger_path' "$rec_path")"
+  ledger_abs=$(ledger_file_for "$rec_path")
   if [ "$fmt" = "json" ]; then
-    local rows="[]"
-    [ -f "$ledger_abs" ] && [ -s "$ledger_abs" ] && rows=$(jq -s '.' "$ledger_abs")
+    local rows
+    rows=$(read_ledger_rows "$ledger_abs") || die 1 "cannot parse $ledger_abs"
     jq --argjson entries "$rows" '{session: ., entries: $entries}' "$rec_path"
   else
     render_ledger_markdown "$rec_path" "$ledger_abs"
@@ -534,17 +575,19 @@ cmd_exit() {
   need_jq
   fm_standin_present "$STATE" || die 1 "stand-in mode is not active"
   acquire_lock
-  local path="$STATE/.standin" sid ledger_abs now_ep date_str out_md arch_path
+  fm_standin_present "$STATE" || die 1 "stand-in mode is not active"
+  local path="$STATE/.standin" sid ledger_abs now_ep date_str out_md arch_path md
   sid=$(jq -r '.session_id' "$path")
-  ledger_abs="$FM_HOME/$(jq -r '.ledger_path' "$path")"
+  ledger_abs=$(ledger_file_for "$path")
   now_ep=$(fm_standin_now_epoch) || die 1 "cannot read clock"
   date_str=$(epoch_to_date "$now_ep")
   mkdir -p "$DATA" "$STATE/standin-sessions"
   out_md="$DATA/standin-ledger-${date_str}-${sid}.md"
   arch_path="$STATE/standin-sessions/${sid}.standin"
 
-  render_ledger_markdown "$path" "$ledger_abs" | write_atomic "$out_md"
-  mv -f "$path" "$arch_path"
+  md=$(render_ledger_markdown "$path" "$ledger_abs") || die 1 "cannot render morning ledger from $ledger_abs; session left active"
+  write_atomic "$out_md" "$md"
+  mv -f "$path" "$arch_path" || die 1 "cannot archive $path"
   rm -f "$STATE/.standin-expired-notified"
   printf 'standin: exited session=%s ledger=%s\n' "$sid" "$out_md"
 }
