@@ -1699,12 +1699,18 @@ persist_accepted_merge_authority() {
 # stays synchronous (--auto is refused earlier) and every other gate still
 # applies.
 refuse_github_queue_while_away() {
-  [ "$FM_PR_AWAY_POSTURE" = true ] || return 0
+  local standin=false
+  fm_standin_active "$STATE" && standin=true
+  [ "$FM_PR_AWAY_POSTURE" = true ] || [ "$standin" = true ] || return 0
   # Accepted confused-agent-grade limitation, as in bin/fm-lease-lib.sh, not an
   # oversight: a queue rule or PR base change after this preflight can still
   # enqueue the merge, which can land after its away authority lapses.
   github_read_queue_method
   [ "$FM_PR_GITHUB_QUEUE_STATUS" = none ] && return 0
+  if [ "$standin" = true ]; then
+    echo "error: GitHub merge refused while stand-in mode is active because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
+    return 2
+  fi
   echo "error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
   return 2
 }
@@ -1770,6 +1776,10 @@ github_report_queue_rules() {
   local queue_method methods_display
   if [ "$FM_PR_AWAY_POSTURE" = true ]; then
     printf 'error: the direct merge did not land while the away-posture record exists; merge-queue retry flags are unavailable because a queued merge would outlive its authority\n' >&2
+    return 0
+  fi
+  if fm_standin_active "$STATE"; then
+    printf 'error: the direct merge did not land while stand-in mode is active; merge-queue retry flags are unavailable because queued merges are refused under stand-in\n' >&2
     return 0
   fi
   github_read_queue_method

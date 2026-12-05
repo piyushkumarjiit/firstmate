@@ -140,6 +140,10 @@ test_teardown_force_refused_while_standin_active() {
   [ "$rc" -ne 0 ] || fail "fm-teardown.sh --force must refuse nonzero while stand-in active"
   [[ "$err" == *"stand-in"* ]] || fail "fm-teardown.sh --force error must mention stand-in, got: $err"
   [ -d "$wt" ] || fail "worktree must be preserved when --force is refused"
+  rc=0
+  err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    FM_TEARDOWN_NO_DEFER=1 "$TEARDOWN" t3 2>&1) || rc=$?
+  [[ "$err" != *"stand-in"* ]] || fail "ordinary fm-teardown.sh must not be refused by stand-in, got: $err"
   pass "fm-teardown.sh --force refused and worktree preserved while stand-in active"
 }
 
@@ -178,6 +182,13 @@ test_captain_hold_release_refused_for_preexisting_and_security() {
     "$CAPTAIN_HOLD" answer h-sec --decision-file "$dec" --release 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release must refuse security-destructive hold while stand-in active"
 
+  local held
+  for held in h-pre h-sec; do
+    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+      "$CAPTAIN_HOLD" open "$held" \
+      || fail "$held must remain an open captain hold after its --release was refused"
+  done
+
   rc=0
   err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     "$CAPTAIN_HOLD" answer h-ok --decision-file "$dec" --release 2>&1) || rc=$?
@@ -186,9 +197,35 @@ test_captain_hold_release_refused_for_preexisting_and_security() {
   pass "fm-captain-hold.sh refuses --release for pre-existing & security holds"
 }
 
+test_captain_hold_settle_pr_release_deferred_while_standin_active() {
+  command -v tasks-axi >/dev/null 2>&1 || skip "tasks-axi required"
+  local home url out rc=0
+  home=$(make_home t4b)
+  : >"$home/data/backlog.md"
+  touch "$home/config/hold-pr-settle"
+  url=https://github.com/o/r/pull/8
+  setup_standin_home "$home" null "2026-12-05T08:00:00Z" "2099-12-31T23:59:59Z"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    FM_CAPTAIN_HOLD_NOW="2026-12-05T08:30:00Z" \
+    "$CAPTAIN_HOLD" hold h-sec --title "Security" --reason "drop table" --security-destructive >/dev/null \
+    || fail "could not create the security-destructive hold"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    "$CAPTAIN_HOLD" pr-policy h-sec "$url" merged release >/dev/null || fail "could not declare the release policy"
+  jq -n --arg url "$url" '{schema:"fm-contributions.v1",task:"h-sec",records:[{url:$url,kind:"pr",pending:[],seen:[],error:null,checked_at:"2026-12-05T09:00:00Z",observation:{state:"merged",checks:[],reviews:[],events:[],head:"abababababababababababababababababababab",draft:false,mergeable:"unknown",can_merge:false,review_decision:""}}]}' \
+    >"$home/data/h-sec/contributions.json"
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    "$CAPTAIN_HOLD" settle-pr h-sec "$url" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "settle-pr must defer, not fail, while stand-in refuses the release: rc=$rc out=$out"
+  [[ "$out" != *"pr-settled"* ]] || fail "settle-pr released a security-destructive hold under stand-in: $out"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    "$CAPTAIN_HOLD" open h-sec || fail "a merged PR released a security-destructive hold while stand-in was active"
+  [ -f "$home/data/h-sec/hold-pr-policy.json" ] || fail "the deferred release policy must be kept for after stand-in"
+  pass "fm-captain-hold.sh settle-pr defers a security-destructive release while stand-in active"
+}
+
 test_spawn_standin_cap_and_standin_scout() {
   command -v tasks-axi >/dev/null 2>&1 || skip "tasks-axi required"
-  local home repo wt_ship wt_scout fakebin err rc=0
+  local home repo wt_ship wt_scout fakebin err rc=0 scout_id="standin-scout-$$-$RANDOM"
   home=$(make_home t5)
   setup_standin_home "$home" 1
   rm -f "$home/config/crew-dispatch.json"
@@ -205,12 +242,12 @@ test_spawn_standin_cap_and_standin_scout() {
   wt_ship="$home/wt-ship"
   wt_scout="$home/wt-scout"
   git -C "$repo" worktree add -q -b fm/ship1 "$wt_ship"
-  git -C "$repo" worktree add -q -b fm/scout1 "$wt_scout"
-  mkdir -p "$home/data/ship1" "$home/data/scout1"
+  git -C "$repo" worktree add -q -b fm/$scout_id "$wt_scout"
+  mkdir -p "$home/data/ship1" "$home/data/$scout_id"
   printf '# Task\n## Captain'\''s intent\nx\n## Firstmate spec\ny\n' >"$home/data/ship1/brief.md"
-  printf '# Task\n## Captain'\''s intent\nx\n## Firstmate spec\ny\n' >"$home/data/scout1/brief.md"
+  printf '# Task\n## Captain'\''s intent\nx\n## Firstmate spec\ny\n' >"$home/data/$scout_id/brief.md"
   tasks-axi add ship1 "Ship 1" --kind ship --repo demo --file "$home/data/backlog.md" >/dev/null
-  tasks-axi add scout1 "Scout 1" --kind scout --repo demo --file "$home/data/backlog.md" >/dev/null
+  tasks-axi add $scout_id "Scout 1" --kind scout --repo demo --file "$home/data/backlog.md" >/dev/null
 
   fakebin="$home/fakebin"
   mkdir -p "$fakebin"
@@ -251,9 +288,10 @@ EOF
   rc=0
   err=$(FM_ROOT_OVERRIDE='' FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     FM_SPAWN_NO_GUARD=1 TMUX="fake,1,0" FM_BACKEND=tmux FM_FAKE_PANE_PATH="$wt_scout" PATH="$fakebin:$PATH" \
-    "$SPAWN" scout1 "$repo" --scout --standin-scout --harness codex --dispatch-override test 2>&1) || rc=$?
+    "$SPAWN" $scout_id "$repo" --scout --standin-scout --harness codex --dispatch-override test 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "--scout --standin-scout must be admitted via reserved slot, got rc=$rc err=$err"
-  grep -qx 'standin_scout=1' "$home/state/scout1.meta" || fail "scout1.meta must record standin_scout=1"
+  grep -qx 'standin_scout=1' "$home/state/$scout_id.meta" || fail "$scout_id.meta must record standin_scout=1"
+  rm -rf -- "/tmp/fm-$scout_id"
   pass "fm-spawn.sh enforces stand-in cap with exit 75 & honors --standin-scout"
 }
 
@@ -273,5 +311,6 @@ fm_test_run \
   test_merge_local_refuses_while_standin_active \
   test_teardown_force_refused_while_standin_active \
   test_captain_hold_release_refused_for_preexisting_and_security \
+  test_captain_hold_settle_pr_release_deferred_while_standin_active \
   test_spawn_standin_cap_and_standin_scout \
   test_afk_launch_enter_refuses_while_standin_active

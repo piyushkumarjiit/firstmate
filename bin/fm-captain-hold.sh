@@ -874,9 +874,6 @@ write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existin
   rm -f -- "$tmp"
 }
 
-# The origin a hold was recorded for lives in the held task's own body, on a
-# line of its own, so `complete` can tell a call held for this origin from one
-# held for another. Omitting --origin leaves any existing association intact.
 body_hold_security_destructive() {  # <decoded-task-body>
   printf '%s\n' "$1" | grep -qx 'Captain hold security-destructive: 1'
 }
@@ -904,6 +901,9 @@ write_hold_security_destructive() {  # <task-id> <shown-body>
   rm -f -- "$tmp"
 }
 
+# The origin a hold was recorded for lives in the held task's own body, on a
+# line of its own, so `complete` can tell a call held for this origin from one
+# held for another. Omitting --origin leaves any existing association intact.
 body_hold_origin() {  # <decoded-task-body>
   printf '%s\n' "$1" | sed -n 's/^Captain hold origin: \(.*\)$/\1/p' | head -1
 }
@@ -1235,6 +1235,9 @@ command_hold() {
   task_show_or_fail "$id" "task $id disappeared while recording its hold-set stamp"
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id did not retain its hold-set stamp"
+  if [ "$security_destructive" = 1 ]; then
+    write_hold_security_destructive "$id" "$(show_field "$show" body)"
+  fi
   if [ -n "$until" ]; then
     tasks_axi hold "$id" --reason "$stored_reason" --kind captain --until "$until" >/dev/null \
       || hold_status=$?
@@ -1258,10 +1261,6 @@ command_hold() {
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
-  fi
-  if [ "$security_destructive" = 1 ]; then
-    task_show_or_fail "$id" "task $id disappeared before recording security-destructive"
-    write_hold_security_destructive "$id" "$(show_field "$show" body)"
   fi
   if [ -e "$CONFIG/ntfy" ]; then
     FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
@@ -1345,6 +1344,32 @@ release_attended() {
   ! fm_afk_contract_away_present "$STATE"
 }
 
+# While stand-in mode is active a release never lifts a security-destructive
+# hold or one set before stand-in entry. Every release path asks this first.
+STANDIN_RELEASE_REASON=
+standin_release_refused() {  # <shown-body>
+  local entered body hold_ts hold_ep
+  fm_standin_active "$STATE" || return 1
+  STANDIN_RELEASE_REASON='cannot read stand-in entered_epoch'
+  entered=$(fm_standin_field "$STATE" entered_epoch) || return 0
+  STANDIN_RELEASE_REASON='cannot decode body for stand-in release check'
+  body=$(decode_shown_value "$1") || return 0
+  STANDIN_RELEASE_REASON='security-destructive captain holds cannot be released while stand-in mode is active'
+  body_hold_security_destructive "$body" && return 0
+  STANDIN_RELEASE_REASON='missing hold-set timestamp while stand-in mode is active'
+  hold_ts=$(body_hold_set_timestamp "$body")
+  [ -n "$hold_ts" ] || return 0
+  case "$hold_ts" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) hold_ts="${hold_ts}T00:00:00Z" ;;
+  esac
+  STANDIN_RELEASE_REASON="unparseable hold-set timestamp '$hold_ts'"
+  hold_ep=$(fm_standin_parse_iso_epoch "$hold_ts") || return 0
+  STANDIN_RELEASE_REASON='holds created before stand-in entry cannot be released while stand-in mode is active'
+  [ "$hold_ep" -lt "$entered" ] && return 0
+  STANDIN_RELEASE_REASON=
+  return 1
+}
+
 close_answered() {  # <task-id> <release-0-or-1>
   if [ "$2" = 1 ]; then
     tasks_axi unhold "$1" >/dev/null
@@ -1404,25 +1429,8 @@ command_answer() {
   state=$(show_field "$show" state)
   hold_kind=$(show_field_value "$show" hold_kind)
   body=$(show_field "$show" body)
-  if [ "$release" = 1 ] && fm_standin_active "$STATE"; then
-    local standin_entered decoded_body hold_ts hold_ep
-    standin_entered=$(fm_standin_field "$STATE" entered_epoch) \
-      || fail "task $id stays held: cannot read stand-in entered_epoch"
-    decoded_body=$(decode_shown_value "$body") \
-      || fail "task $id stays held: cannot decode body for stand-in release check"
-    if body_hold_security_destructive "$decoded_body"; then
-      fail "task $id stays held: security-destructive captain holds cannot be released while stand-in mode is active"
-    fi
-    hold_ts=$(body_hold_set_timestamp "$decoded_body")
-    [ -n "$hold_ts" ] || fail "task $id stays held: missing hold-set timestamp while stand-in mode is active"
-    case "$hold_ts" in
-      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) hold_ts="${hold_ts}T00:00:00Z" ;;
-    esac
-    hold_ep=$(fm_standin_parse_iso_epoch "$hold_ts") \
-      || fail "task $id stays held: unparseable hold-set timestamp '$hold_ts'"
-    if [ "$hold_ep" -lt "$standin_entered" ]; then
-      fail "task $id stays held: holds created before stand-in entry cannot be released while stand-in mode is active"
-    fi
+  if [ "$release" = 1 ] && standin_release_refused "$body"; then
+    fail "task $id stays held: $STANDIN_RELEASE_REASON"
   fi
   if [ "$release" = 1 ]; then outcome=released; else outcome=answered; fi
   # The occurrence the parent line names: the record about to be written is
@@ -1978,6 +1986,10 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
   require_tasks_axi
   task_show_or_fail "$id" "task $id is absent while settling its PR hold"
   body=$(show_field "$show" body)
+  if [ "$action" = release ] && standin_release_refused "$body"; then
+    printf 'fm-captain-hold: PR settlement for %s deferred: %s; the hold stays open\n' "$id" "$STANDIN_RELEASE_REASON" >&2
+    return 0
+  fi
   if [ "$(recorded_decision_digest "$body" || true)" = "$DECISION_DIGEST" ] \
     && [ "$(recorded_resolution_mode "$body" || true)" = "$mode" ] \
     && [ "$(resolution_record_count "$body")" = "$occurrence" ]; then
