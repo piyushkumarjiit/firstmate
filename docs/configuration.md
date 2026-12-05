@@ -906,6 +906,9 @@ The optional local, gitignored `config/optimizer.json` file opts this home into 
 Copy [`docs/examples/optimizer.json`](examples/optimizer.json) to `$FM_CONFIG_OVERRIDE/optimizer.json` (or `$FM_HOME/config/optimizer.json`) and set `"enabled": true` to opt in.
 When the file is absent or `"enabled"` is `false`, the optimizer stays off and does nothing.
 Each home owns its own telemetry and opts in independently, so `config/optimizer.json` is not inherited by secondmate homes.
+Enabling takes effect at the next session start, or immediately after `bin/fm-optimizer.sh arm`: session start arms `state/optimizer.check.sh` through the existing watcher-check mechanism and disarms it when the file is removed or disabled, so no separate scheduler is installed.
+Once the cadence is due, the watcher's check sweep runs the digest and wakes with one `optimizer-due` line only when it finds actionable clusters; an invalid config wakes once per distinct file content with `optimizer-config-error:`.
+`bin/fm-optimizer.sh status` prints the cadence, last and next run, and armed state, and `bin/fm-optimizer.sh run --force` runs the digest on demand.
 `bin/fm-optimizer-config-lib.sh` validates the file fail-closed and reports `OPTIMIZER: invalid config/optimizer.json - <reason>` on a symlinked or non-regular file, malformed JSON, unknown keys, or invalid field values.
 
 | Field | Type | Default | Rule |
