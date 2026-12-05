@@ -65,6 +65,7 @@ Repeat and edge cases:
 - Re-holding released work starts a new timestamped lifecycle.
 - A closed task is refused rather than reopened.
 - `--until` stores the captain's own deferral date through tasks-axi's date gate.
+- `--security-destructive` records a `Captain hold security-destructive: 1` line under the hold-set stamp; a hold without the flag starts a lifecycle that does not carry it.
 - `--origin` resolves the backend origin identity before writing the hold-set stamp.
   The association lives on its own `Captain hold origin:` body line; [completion inventory checks](#recording-a-reviewed-inventory-complete) own how it is verified.
   The ordering above prevents an interrupted or refused backend hold from publishing the new association, even when an old captain hold is still active or date-expired.
@@ -91,6 +92,7 @@ The `answer` subcommand records the captain's exact words and resolves the call 
 It requires a non-empty captain decision file of at most 8192 bytes.
 `answer --release` is attended-only: while the away-posture record exists it is refused before anything is written, and the keyed-answer intake refuses a `release` line the same way, because only the captain in an attended session releases a captain hold.
 A quiet record is a present captain and does not refuse.
+While `state/.standin` exists, including after its end time until `bin/fm-standin.sh exit`, `answer --release` is also refused for a security-destructive hold, for a hold set before stand-in entry, and whenever the stand-in record or the hold-set stamp cannot be read.
 It then works in this order:
 
 1. It durably writes a resolution block carrying the decision digest and a `Resolution mode:`.
@@ -339,6 +341,7 @@ It records evidence before applying the declared task transition, under the task
 A retry uses that evidence to finish an interrupted transition without writing a second resolution.
 The existing parent channel receives the resolution before the declaration is retired.
 A `release` declaration follows the attended-only rule of [Answering a call](#answering-a-call-answer): while the home is away or the away-posture record is locked the hold stays unchanged, and a later poll applies the declaration after the captain returns.
+The stand-in release refusal there applies too: a refused release leaves the hold open and prints a deferral line.
 When another command holds the task, for example a captain answer in progress, settlement leaves the declaration unchanged and a later poll applies it.
 Linking a follow-up PR to the held task keeps its declaration valid.
 A declaration that can no longer settle is removed, and the observer prints one diagnostic line when the question changed or the PR ended in the other terminal state.

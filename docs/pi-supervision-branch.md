@@ -100,6 +100,7 @@ What is never offered, or falls back to main:
   Check-kind closes are merge-confirmation polls, Relay mentions, credential/auth failures, and every other legitimately main-only class.
 - When a triggering close has no acceptor (extension absent, branch broken), it keeps today's wake-to-main path.
 - Watcher-failure alarms always go to main, because only main can repair the watcher cycle.
+- While the stand-in record `state/.standin` exists (`bin/fm-standin.sh`), in either posture, the branch accepts no offer, so every wake reaches main.
 
 Under the away-posture record, the check-kind and decision-owned exclusions lift and every actionable row is offered ("Postures" below).
 The no-acceptor fallback and the alarms still reach main in that posture.

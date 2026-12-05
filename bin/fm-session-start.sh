@@ -290,6 +290,8 @@ stage() {  # <stage-name>: breadcrumb for the parent's truncation banner
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
 
 if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
   SESSION_START_BUDGET=${FM_SESSION_START_TIMEOUT:-120}
@@ -1032,6 +1034,48 @@ else
   printf 'absent\n'
 fi
 
+subsection "STANDIN"
+STANDIN_STATE=none
+if fm_standin_present "$STATE"; then
+  STANDIN_PATH=$(fm_standin_path "$STATE")
+  STANDIN_SCOUTS=""
+  for meta in "$STATE"/*.meta; do
+    [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+    if grep -qx 'standin_scout=1' "$meta" 2>/dev/null; then
+      STANDIN_SCOUTS="${STANDIN_SCOUTS:+$STANDIN_SCOUTS,}$(basename "$meta" .meta)"
+    fi
+  done
+  [ -n "$STANDIN_SCOUTS" ] || STANDIN_SCOUTS=none
+  if command -v jq >/dev/null 2>&1 && jq -e . "$STANDIN_PATH" >/dev/null 2>&1; then
+    STANDIN_SID=$(jq -r '.session_id // "unknown"' "$STANDIN_PATH")
+    STANDIN_END=$(jq -r '.end_time // "none"' "$STANDIN_PATH")
+    STANDIN_LEDGER="$STATE/standin-sessions/$STANDIN_SID.jsonl"
+    STANDIN_DECISIONS=0
+    [ -f "$STANDIN_LEDGER" ] && STANDIN_DECISIONS=$(wc -l <"$STANDIN_LEDGER" | tr -d ' ')
+    STANDIN_OVERRIDES=$(jq -r '
+      [ (if (.overrides.max_workers // null) != null then "max_workers=\(.overrides.max_workers)" else empty end),
+        (if ((.overrides.denied_classes // []) | length) > 0 then "denied=\(.overrides.denied_classes | join(","))" else empty end),
+        (if ((.effective_delegable_classes // []) | length) > 0 then "delegable=\(.effective_delegable_classes | join(","))" else empty end),
+        (if ((.overrides.notes // []) | length) > 0 then "notes=\(.overrides.notes | length)" else empty end)
+      ] | if length == 0 then "none" else join(",") end
+    ' "$STANDIN_PATH" 2>/dev/null || printf 'none')
+    if fm_standin_expired "$STATE"; then
+      STANDIN_STATE=expired
+      printf 'STANDIN: expired (session=%s, ended=%s, decisions=%s, in_flight_scouts=%s) - run bin/fm-standin.sh exit and present the morning ledger to the captain.\n' \
+        "$STANDIN_SID" "$STANDIN_END" "$STANDIN_DECISIONS" "$STANDIN_SCOUTS"
+    else
+      STANDIN_STATE=active
+      printf 'STANDIN: active (session=%s, until=%s, decisions=%s, overrides=%s, in_flight_scouts=%s) - load the standin skill, reconcile any in-flight stand-in scouts, drain state/wakes/, and resume leading.\n' \
+        "$STANDIN_SID" "$STANDIN_END" "$STANDIN_DECISIONS" "$STANDIN_OVERRIDES" "$STANDIN_SCOUTS"
+    fi
+  else
+    STANDIN_STATE=corrupt
+    printf 'STANDIN: present (corrupt or unreadable %s; in_flight_scouts=%s)\n' "$STANDIN_PATH" "$STANDIN_SCOUTS"
+  fi
+else
+  printf 'STANDIN: none\n'
+fi
+
 # Public commitments made through the myfirstmate relay. A promise to reply in a
 # public thread must survive compaction and restart, so it is surfaced from disk
 # here rather than from conversation memory. fm-public-followup-lib.sh owns both
@@ -1107,7 +1151,25 @@ load /afk and ensure the daemon is running, because the daemon owns watcher
 supervision.
 
 EOF
-elif [ -f "$CONFIG/x-mode.env" ]; then
+elif [ "$STANDIN_STATE" = expired ] || [ "$STANDIN_STATE" = active ]; then
+  if [ "$STANDIN_STATE" = expired ]; then
+    cat <<'EOF'
+Stand-in mode window has expired. Run bin/fm-standin.sh exit and present the
+morning ledger to the captain.
+
+EOF
+  else
+    cat <<EOF
+Stand-in mode is active. Load the standin skill, reconcile any in-flight
+stand-in scouts, and follow the supervision operating instructions block above
+for harness '$PRIMARY_HARNESS'.
+EOF
+    if [ "$X_MODE_PRESENT" -eq 1 ]; then
+      echo "X mode is active, so the emitted block's cadence instruction applies."
+    fi
+    echo
+  fi
+elif [ "$X_MODE_PRESENT" -eq 1 ]; then
   cat <<EOF
 Follow the supervision operating instructions block above for harness '$PRIMARY_HARNESS'.
 X mode is active, so the emitted block's cadence instruction applies.

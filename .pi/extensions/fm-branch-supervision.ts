@@ -114,6 +114,7 @@ import {
 import {
   activateEligibleRowsOwner,
   afkPostureRecordPresent,
+  standinPostureRecordPresent,
   awayPostureTailFor,
   branchWakePrompt,
   deactivateEligibleRowsOwner,
@@ -1670,6 +1671,7 @@ ${context.command}
   pi.events?.on?.(FM_BRANCH_DISPATCH_EVENT, (data) => {
     const offer = data as BranchDispatchOffer;
     if (!offer || typeof offer.accept !== "function") return;
+    if (standinPostureRecordPresent(state)) return;
     // Check eligibility before the ownership read so an out-of-scope wake
     // gets neither branch routing nor branch-owned state/lease cleanup side
     // effects.

@@ -4645,6 +4645,34 @@ test_away_branch_refuses_when_record_archived_during_preflight() {
   pass "a branch merge refuses under the lock when the away record is archived during preflight"
 }
 
+test_standin_refuses_github_merge_queue() {
+  local case_dir rc url head
+  head=abababababababababababababababababababab
+  url=https://github.com/example/repo/pull/89
+  case_dir=$(make_case standin-queue-refused)
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" "$head"
+  printf 'merge_method=MERGE\n' > "$case_dir/github-rules"
+  printf '%s\n' '{"version":1,"dispatch":{"role":"standin"},"delegable_classes":[],"limits":{"max_concurrent_workers":null,"reserve_standin_slot":true,"standin_timeout_seconds":600,"max_standin_rounds_per_decision":1},"schedule":{"default_duration_hours":8,"default_end_local":null,"end_behavior":"auto_exit","auto_exit_on_captain_chat":false}}' \
+    > "$case_dir/home/config/standin.json"
+  printf '%s\n' '{"roles":{"standin":[{"harness":"codex","model":"gpt-5","effort":"medium"}]}}' \
+    > "$case_dir/home/config/crew-dispatch.json"
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
+    FM_DATA_OVERRIDE="$case_dir/home/data" "$ROOT/bin/fm-standin.sh" enter --until 2099-12-31T23:59:59Z >/dev/null \
+    || fail "standin-queue-refused: could not enter stand-in mode"
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 2 "$rc" "standin-queue-refused: a required merge queue must refuse before submission under stand-in"
+  assert_grep 'stand-in' "$case_dir/stderr" \
+    "standin-queue-refused: refusal did not name stand-in mode"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" \
+    "standin-queue-refused: gh received a merge that could enter its queue"
+  pass "fm-pr-merge refuses a GitHub merge-queue base while stand-in is active"
+}
+
 test_away_posture_refuses_asynchronous_merge_paths() {
   local case_dir rc url head merge_line
   head=abababababababababababababababababababab
@@ -5529,6 +5557,7 @@ test_away_record_permits_any_green_merge_under_away_authority
 test_away_branch_actor_merges_green_under_the_record
 test_away_branch_refuses_when_record_archived_during_preflight
 test_away_posture_refuses_asynchronous_merge_paths
+test_standin_refuses_github_merge_queue
 test_away_plan_gated_403_does_not_block_the_merge
 test_away_record_does_not_bypass_red_or_identity
 test_unreadable_away_record_refuses_merge
