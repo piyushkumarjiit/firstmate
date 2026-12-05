@@ -107,10 +107,13 @@ The completed turn showed the reply, then the idle composer:
 ? for shortcuts                                                         Gemini 3.8 Flash · low
 ```
 
-`fm_busy_agy_tail_busy` and the delivery guard in `bin/fm-composer-lib.sh` match the `esc to cancel` token alone: the TUI pins that status row to the bottom of the pane for the whole turn, and the idle row replaces it with `? for shortcuts`.
+`fm_busy_agy_tail_busy` and the delivery guard in `bin/fm-composer-lib.sh` match the `esc to cancel` token for a running turn: the TUI pins that status row to the bottom of the pane for the whole turn, and the idle row replaces it with `? for shortcuts`.
 The `Generating...` spinner word is deliberately not a signal: it is a free-floating output line, so ordinary worker output such as `Generating report...` would otherwise classify an idle worker as busy or acknowledge a submit that did not land.
-No busy phase without the status row was observed live; every captured mid-turn frame carried it.
-`fm_busy_classify` reports `unknown agy-regex` when the token is absent, because a long turn can scroll the marker out of the captured tail.
+No model turn without the status row was observed live; every captured mid-turn frame carried it.
+While agy waits on a background command (verified live on agy 1.5.14), the pinned row can read `? for shortcuts` although the worker is not idle, so both signatures also match a live background-task indicator: a `  ● [HH:MM:SS] <command> running` row above the bottom rule, or a `<N> task(s) · /tasks` footer cell with N >= 1.
+Either indicator alone carries busy; completed and failed tasks remove both, and a `0 task(s)` footer does not match.
+`tests/fm-agy-harness.test.sh` (`test_agy_busy_detects_running_background_tasks`) pins these cases.
+`fm_busy_classify` reports `unknown agy-regex` when every busy signature is absent, because a long turn can scroll the marker out of the captured tail.
 The signature is hardcoded with no environment override, so a stray variable can never change worker-state classification.
 Herdr's own registry agreed throughout: `agent get` reported `agent_status=working` mid-turn and `idle` after, so on Herdr the native verdict carries busy with no new code.
 

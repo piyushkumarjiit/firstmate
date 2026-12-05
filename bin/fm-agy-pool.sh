@@ -1492,7 +1492,7 @@ keep_group_access() {
       find "$d" -user "$me" ! -perm -g=rw -exec chmod g+rwX {} + 2>/dev/null
       find "$d" -user "$me" -type f -exec setfacl -m "u:$OP:rwX" {} + 2>/dev/null
       find "$d" -user "$me" -type d -exec setfacl -m "u:$OP:rwx" -m "d:u:$OP:rwx" {} + 2>/dev/null
-    done' _ "${dirs[@]}" </dev/null >/dev/null 2>&1 &
+    done' _ "${dirs[@]}" </dev/null >/dev/null 2>&1 8>&- &
   # shellcheck disable=SC2016  # expanded by the helper's bash, not here
   setsid /usr/bin/env WATCH_PID=$$ ME="$me" STATE_DIR="$home/state" TASK="$task" bash -c '
     sweep() {
@@ -1502,7 +1502,7 @@ keep_group_access() {
         find "$STATE_DIR/$TASK.inbox" -maxdepth 2 -user "$ME" ! -perm -g=rw -exec chmod g+rwX {} + 2>/dev/null
     }
     while [ -d "/proc/$WATCH_PID" ]; do sweep; sleep 0.5; done
-    sweep' </dev/null >/dev/null 2>&1 &
+    sweep' </dev/null >/dev/null 2>&1 8>&- &
 }
 
 IS_INTERACTIVE=0

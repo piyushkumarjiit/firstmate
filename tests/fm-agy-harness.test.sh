@@ -205,6 +205,49 @@ esc to cancel                                                           Gemini 3
   pass "fm-busy-lib: agy classifies busy on its marker and unknown without it"
 }
 
+test_agy_busy_detects_running_background_tasks() {
+  local statedir busy task_only footer_only idle zero_tasks finished
+  statedir="$TMP_ROOT/classify-tasks"; mkdir -p "$statedir"
+
+  busy=$(fm_busy_classify tmux fake:win agy agy-task-1 "$statedir" '>
+────────────────────────────────────────────────────────────────────────────
+  ● [22:20:14] ( cd /path/arch-indexer && .venv/bin/pytest -q -n 4 ) running
+────────────────────────────────────────────────────────────────────────────
+? for shortcuts      Gemini 4 Hydrogen · medium · 1 task(s) · /tasks')
+  [ "$busy" = "busy agy-regex" ] || fail "a running background task must classify busy agy-regex, got '$busy'"
+  printf '  ● [22:20:14] ( cd /path/arch-indexer && .venv/bin/pytest -q -n 4 ) running\n? for shortcuts      Gemini 4 Hydrogen · medium · 1 task(s) · /tasks\n' \
+    | fm_busy_lines_match agy || fail "delivery guard must read running agy background task as busy"
+
+  # Independent signal survival: either the running task row or the non-zero task footer carries busy.
+  task_only=$(fm_busy_classify tmux fake:win agy agy-task-2 "$statedir" '  ● [22:20:14] pytest running
+? for shortcuts      Gemini 4 Hydrogen · medium')
+  [ "$task_only" = "busy agy-regex" ] || fail "a running task line alone must classify busy agy-regex, got '$task_only'"
+
+  footer_only=$(fm_busy_classify tmux fake:win agy agy-task-3 "$statedir" '? for shortcuts      Gemini 4 Hydrogen · medium · 2 task(s) · /tasks')
+  [ "$footer_only" = "busy agy-regex" ] || fail "a non-zero task footer alone must classify busy agy-regex, got '$footer_only'"
+
+  # Idle prompt with no running task, 0 task(s), and completed/failed task lines must classify unknown.
+  idle=$(fm_busy_classify tmux fake:win agy agy-task-4 "$statedir" '>
+────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                    Gemini 4 Hydrogen · high')
+  [ "$idle" = "unknown agy-regex" ] || fail "an idle prompt with no running task must classify unknown, got '$idle'"
+
+  zero_tasks=$(fm_busy_classify tmux fake:win agy agy-task-5 "$statedir" '? for shortcuts      Gemini 4 Hydrogen · medium · 0 task(s) · /tasks')
+  [ "$zero_tasks" = "unknown agy-regex" ] || fail "a 0 task(s) footer must classify unknown, got '$zero_tasks'"
+
+  finished=$(fm_busy_classify tmux fake:win agy agy-task-6 "$statedir" '  ● [22:20:14] pytest completed
+  ● [22:20:15] pytest failed
+? for shortcuts      Gemini 4 Hydrogen · medium')
+  [ "$finished" = "unknown agy-regex" ] || fail "completed or failed task lines must classify unknown, got '$finished'"
+
+  printf '? for shortcuts      Gemini 4 Hydrogen · medium · 1 task(s) · /tasks\n' | fm_busy_lines_match grok \
+    && fail "harness=grok must never borrow agy's task footer" || true
+  printf '  ● [22:20:14] pytest running\n' | fm_busy_lines_match kimi \
+    && fail "harness=kimi must never borrow agy's task row" || true
+
+  pass "fm-busy-lib: agy detects running background tasks as busy and finished/idle as unknown"
+}
+
 test_agy_tmux_names_the_native_binary_an_agent() {
   local got
   # shellcheck source=/dev/null
@@ -1137,6 +1180,7 @@ test_agy_control_mechanics_are_the_verified_ones
 test_agy_busy_tail_needs_the_pinned_status_row
 test_agy_busy_signatures_are_harness_scoped
 test_agy_classify_reports_unknown_when_the_marker_scrolls_out
+test_agy_busy_detects_running_background_tasks
 test_agy_tmux_names_the_native_binary_an_agent
 test_herdr_done_with_live_registry_stays_live
 test_herdr_registered_status_over_a_shell_only_pane_is_stale_not_live
