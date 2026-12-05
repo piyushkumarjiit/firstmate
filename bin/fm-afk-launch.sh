@@ -164,6 +164,8 @@ set +e
 # command for every record mutation so its output reaches the captain.
 # shellcheck source=bin/fm-afk-contract.sh
 . "$FM_AFK_LAUNCH_DIR/fm-afk-contract.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$FM_AFK_LAUNCH_DIR/fm-standin-lib.sh"
 FM_AFK_CONTRACT_CMD="$FM_AFK_LAUNCH_DIR/fm-afk-contract.sh"
 # The supervision host's home gate and attended readiness check.
 # shellcheck source=bin/fm-supervision-engine-lib.sh
@@ -376,6 +378,10 @@ fm_afk_launch_record_require() {
 
 fm_afk_launch_enter() {
   fm_afk_launch_catchup_pending && return 1
+  if fm_standin_present "$FM_AFK_LAUNCH_STATE"; then
+    fm_afk_launch_log "stand-in mode is active ($FM_AFK_LAUNCH_STATE/.standin); run bin/fm-standin.sh exit before entering away or quiet mode"
+    return 3
+  fi
   if [ "${FM_AFK_MODE:-}" = quiet ]; then
     fm_afk_launch_quiet_needs_nothing
     case $? in

@@ -116,6 +116,7 @@
 # method and exact --attended-override -- --auto --<method> retry flags. While
 # the away-posture record exists, asynchronous merge requests are refused and
 # queue retry flags are not offered because they would outlive away authority.
+# The same holds while state/.standin exists (see docs/architecture.md).
 # An attended caller that already passed the configured method with --auto is
 # told instead that the accepted request has not entered the queue and its queue
 # state has to be re-checked.
@@ -260,6 +261,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
 
 if [ "$#" -lt 2 ]; then
   echo "error: invalid PR merge request" >&2
@@ -634,6 +637,33 @@ if [ "$PROVIDER" = gitlab ]; then
   done
 fi
 FM_PR_AWAY_POSTURE=false
+
+standin_refuse_unsafe_merge_flags() {
+  fm_standin_present "$STATE" || return 0
+  if [ "$PROVIDER" = github ] && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
+    echo "error: --auto is refused while stand-in mode is active; only synchronous green merges may run" >&2
+    return 2
+  fi
+  if [ "$PROVIDER" = gitlab ] \
+    && { [ "$FM_PR_GITLAB_ASYNC_REQUESTED" = true ] || [ "${FM_PR_GITLAB_ASYNC_CONFIGURED:-false}" = true ]; }; then
+    echo "error: GitLab auto-merge is refused while stand-in mode is active; only immediate green merges may run" >&2
+    return 2
+  fi
+  if [ "${#ALLOW_RED[@]}" -gt 0 ]; then
+    echo "error: --allow-red is refused while stand-in mode is active; the green check is absolute" >&2
+    return 2
+  fi
+  if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
+    echo "error: --allow-missing is refused while stand-in mode is active; every required check must report" >&2
+    return 2
+  fi
+  if [ "$ALLOW_NO_PIPELINE" = true ]; then
+    echo "error: --allow-no-pipeline is refused while stand-in mode is active; a GitLab merge requires a successful head pipeline" >&2
+    return 2
+  fi
+}
+
+standin_refuse_unsafe_merge_flags || exit $?
 
 fm_backlog_directory_present "$STATE" "state directory" || {
   echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
@@ -1625,6 +1655,7 @@ require_current_away_authority() {
     fi
   fi
   fm_lease_forbid_branch "PR merge (fm-pr-merge)" --away-relocated
+  standin_refuse_unsafe_merge_flags || return $?
   resolve_merge_authority || return 1
   if [ "$FM_PR_AWAY_POSTURE" = true ] && [ "${#ALLOW_RED[@]}" -gt 0 ]; then
     echo "error: --allow-red is attended-only; while the away-posture record exists the green check is absolute" >&2
@@ -1669,12 +1700,18 @@ persist_accepted_merge_authority() {
 # stays synchronous (--auto is refused earlier) and every other gate still
 # applies.
 refuse_github_queue_while_away() {
-  [ "$FM_PR_AWAY_POSTURE" = true ] || return 0
+  local standin=false
+  fm_standin_present "$STATE" && standin=true
+  [ "$FM_PR_AWAY_POSTURE" = true ] || [ "$standin" = true ] || return 0
   # Accepted confused-agent-grade limitation, as in bin/fm-lease-lib.sh, not an
   # oversight: a queue rule or PR base change after this preflight can still
   # enqueue the merge, which can land after its away authority lapses.
   github_read_queue_method
   [ "$FM_PR_GITHUB_QUEUE_STATUS" = none ] && return 0
+  if [ "$standin" = true ]; then
+    echo "error: GitHub merge refused while stand-in mode is active because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
+    return 2
+  fi
   echo "error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
   return 2
 }
@@ -1740,6 +1777,10 @@ github_report_queue_rules() {
   local queue_method methods_display
   if [ "$FM_PR_AWAY_POSTURE" = true ]; then
     printf 'error: the direct merge did not land while the away-posture record exists; merge-queue retry flags are unavailable because a queued merge would outlive its authority\n' >&2
+    return 0
+  fi
+  if fm_standin_present "$STATE"; then
+    printf 'error: the direct merge did not land while stand-in mode is active; merge-queue retry flags are unavailable because queued merges are refused under stand-in\n' >&2
     return 0
   fi
   github_read_queue_method
