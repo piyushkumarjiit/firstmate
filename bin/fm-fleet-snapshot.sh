@@ -232,6 +232,8 @@ esac
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-hold-reason-lib.sh
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
 
 usage() {
   cat <<'EOF'
@@ -1997,6 +1999,57 @@ scout_report_lines() {
     | jq -s 'sort_by(.id)'
 }
 
+standin_json() {
+  if ! fm_standin_present "$STATE"; then
+    printf 'null\n'
+    return 0
+  fi
+  local path sid end_time active=false expired=false ledger_path ledger_abs
+  local settled=0 escalated=0
+  path=$(fm_standin_path "$STATE")
+  if ! jq -e . "$path" >/dev/null 2>&1; then
+    printf 'null\n'
+    return 0
+  fi
+  if fm_standin_expired "$STATE"; then
+    expired=true
+  elif fm_standin_active "$STATE"; then
+    active=true
+  fi
+  sid=$(jq -r '.session_id // empty' "$path")
+  end_time=$(jq -r '.end_time // empty' "$path")
+  ledger_path=$(jq -r '.ledger_path // empty' "$path")
+  if [ -n "$sid" ]; then
+    ledger_abs="$STATE/standin-sessions/$sid.jsonl"
+    [ -n "$ledger_path" ] || ledger_path="state/standin-sessions/$sid.jsonl"
+    if [ -s "$ledger_abs" ]; then
+      read -r settled escalated < <(jq -rs '
+        [ (map(select(.verdict != "ESCALATE" and .verdict != "ESCALATED_BY_POLICY")) | length),
+          (map(select(.verdict == "ESCALATE" or .verdict == "ESCALATED_BY_POLICY")) | length) ] | @tsv
+      ' "$ledger_abs" 2>/dev/null || printf '0\t0\n')
+      case "$settled" in ''|*[!0-9]*) settled=0 ;; esac
+      case "$escalated" in ''|*[!0-9]*) escalated=0 ;; esac
+    fi
+  fi
+  jq -n \
+    --argjson active "$active" \
+    --argjson expired "$expired" \
+    --arg sid "$sid" \
+    --arg end_time "$end_time" \
+    --argjson settled "$settled" \
+    --argjson escalated "$escalated" \
+    --arg ledger_path "$ledger_path" \
+    '{
+      active: $active,
+      expired: $expired,
+      session_id: (if $sid == "" then null else $sid end),
+      end_time: (if $end_time == "" then null else $end_time end),
+      settled_count: $settled,
+      escalated_count: $escalated,
+      ledger_path: (if $ledger_path == "" then null else $ledger_path end)
+    }'
+}
+
 BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
 contribution_tasks_json() {
   local meta id merge_authority
@@ -2059,6 +2112,9 @@ if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
   exit 0
 fi
 
+STANDIN_JSON_FILE="$JSON_TRANSPORT_DIR/standin.json"
+standin_json > "$STANDIN_JSON_FILE" \
+  || { echo "fm-fleet-snapshot: standin snapshot failed" >&2; exit 1; }
 scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
 main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" > "$MAIN_INVENTORY_JSON_FILE" \
@@ -2083,6 +2139,7 @@ jq -n \
   --slurpfile scout_reports "$SCOUT_REPORTS_JSON_FILE" \
   --slurpfile secondmate_current "$SECONDMATE_CURRENT_JSON_FILE" \
   --slurpfile secondmate_landed "$SECONDMATE_LANDED_JSON_FILE" \
+  --slurpfile standin "$STANDIN_JSON_FILE" \
   '($backlog[0]) as $backlog
    | ($tasks[0]) as $tasks
    | ($main_inventory[0]) as $main_inventory
@@ -2104,6 +2161,7 @@ jq -n \
      scout_reports:($scout_reports | map(. + {kind:report_kind(.id)})),
      secondmate_current:$secondmate_current,
      secondmate_landed:$secondmate_landed,
+     standin:$standin[0],
      secondmate_guidance:{
        note:"For kind=secondmate, bearings selects validated structured state from that registered home; parent events and bounded terminal evidence are fallback-only supplements and never current-state authority."
      }
