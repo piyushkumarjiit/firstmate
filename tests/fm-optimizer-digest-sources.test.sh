@@ -292,9 +292,66 @@ PY
   pass "fleet-ledger skips gate parks already in drive.log, keeps worker blockers, merges per-task keys, and dedups repeated records"
 }
 
+test_sqlite_counts_step_once_per_run_and_ignores_alias_columns() {
+  local d
+  d=$(make_home sqlite_rounds)
+  python3 - "$d/nm/state.sqlite" "$NOW" <<'PY'
+import sqlite3, sys
+db_path, now = sys.argv[1], int(sys.argv[2])
+db = sqlite3.connect(db_path)
+db.executescript("""
+    CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL UNIQUE);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
+                               status TEXT NOT NULL, summary TEXT, duration_ms INTEGER);
+    CREATE TABLE step_rounds (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
+                              round INTEGER NOT NULL, decision TEXT, summary TEXT);
+    INSERT INTO repos VALUES ('r1', '/tmp/repos/epsilon');
+    INSERT INTO runs VALUES ('run-a', 'r1', 'failed', %d);
+    INSERT INTO step_results VALUES ('s1', 'run-a', 'lint', 'failed', 'unused import bar', 60000);
+    INSERT INTO step_rounds VALUES ('x1', 'run-a', 'lint', 1, 'fix', 'unused import bar');
+    INSERT INTO step_rounds VALUES ('x2', 'run-a', 'lint', 2, 'fix', 'unused import bar');
+    INSERT INTO step_rounds VALUES ('x3', 'run-a', 'lint', 3, 'fix', 'unused import bar');
+""" % (now - 100,))
+db.commit()
+PY
+  run_digest "$d" --min-occurrences 3 >/dev/null
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["sources_status"]["no_mistakes_db"] == "ok", d["sources_status"]
+assert not d["actionable_clusters"], d["actionable_clusters"]
+PY
+
+  d=$(make_home sqlite_alias)
+  python3 - "$d/nm/state.sqlite" "$NOW" <<'PY'
+import sqlite3, sys
+db_path, now = sys.argv[1], int(sys.argv[2])
+db = sqlite3.connect(db_path)
+db.executescript("""
+    CREATE TABLE repos (id TEXT PRIMARY KEY, path TEXT NOT NULL);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL);
+    INSERT INTO repos VALUES ('r1', '/tmp/repos/zeta');
+    INSERT INTO runs VALUES ('run-1', 'r1', 'failed', %d);
+    INSERT INTO runs VALUES ('run-2', 'r1', 'failed', %d);
+    INSERT INTO runs VALUES ('run-3', 'r1', 'failed', %d);
+""" % (now - 30, now - 20, now - 10))
+db.commit()
+PY
+  run_digest "$d" --min-occurrences 3 >/dev/null
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["sources_status"]["no_mistakes_db"].startswith("unavailable"), d["sources_status"]
+assert not d["actionable_clusters"], d["actionable_clusters"]
+PY
+  pass "state.sqlite counts a failing step once per run and reads only known no-mistakes columns"
+}
+
 test_sqlite_reads_and_dedups_drive_log
 test_sqlite_missing_and_partial_schema_fail_open
 test_fleet_ledger_clusters_direct_pr_blocks
 test_backlog_and_learnings_cross_reference
 test_tasks_axi_backlog_fallback_suppresses_tracked
 test_fleet_ledger_skips_drive_log_tasks_and_dedups
+test_sqlite_counts_step_once_per_run_and_ignores_alias_columns

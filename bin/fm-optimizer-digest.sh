@@ -357,11 +357,8 @@ if src_drive and data_dir.is_dir():
         for desc, raw in pending:
             add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
 
-def pick_col(cols: set[str], candidates: tuple[str, ...]) -> str | None:
-    for c in candidates:
-        if c in cols:
-            return c
-    return None
+def known_col(cols: set[str], name: str) -> str | None:
+    return name if name in cols else None
 
 def parse_db_epoch(val: object) -> float | None:
     if isinstance(val, (int, float)):
@@ -386,17 +383,17 @@ if src_nm:
                     db.row_factory = sqlite3.Row
                     tcols = lambda t: {r["name"] for r in db.execute(f"PRAGMA table_info({t})")}
                     repos_c, runs_c, sr_c, rnd_c = tcols("repos"), tcols("runs"), tcols("step_results"), tcols("step_rounds")
-                    repo_path_c = pick_col(repos_c, ("working_path", "path", "name"))
+                    repo_path_c = known_col(repos_c, "working_path")
                     if not ({"id"}.issubset(repos_c) and repo_path_c and {"id", "repo_id", "status"}.issubset(runs_c)):
                         sources_status["no_mistakes_db"] = "unavailable: missing required tables"
                     else:
                         repo_map = {str(r["id"]): repo_name(str(r[repo_path_c] or "unknown"))
                                     for r in db.execute(f"SELECT id, {repo_path_c} FROM repos")}
-                        t_col = pick_col(runs_c, ("created_at", "started_at", "updated_at"))
+                        t_col = known_col(runs_c, "created_at")
                         run_sel = f"id, repo_id, status{', ' + t_col if t_col else ''}"
-                        sr_step, sr_msg, sr_dur = pick_col(sr_c, ("step_name", "step")), pick_col(sr_c, ("summary", "error", "message", "reason")), pick_col(sr_c, ("duration_ms",))
-                        rnd_step, rnd_dec = pick_col(rnd_c, ("step_name", "step")), pick_col(rnd_c, ("decision", "action", "status"))
-                        rnd_msg, rnd_num_c = pick_col(rnd_c, ("summary", "reason", "error", "message")), pick_col(rnd_c, ("round",))
+                        sr_step, sr_msg, sr_dur = known_col(sr_c, "step_name"), known_col(sr_c, "summary"), known_col(sr_c, "duration_ms")
+                        rnd_step, rnd_dec = known_col(rnd_c, "step_name"), known_col(rnd_c, "decision")
+                        rnd_msg, rnd_num_c = known_col(rnd_c, "summary"), known_col(rnd_c, "round")
                         for run in db.execute(f"SELECT {run_sel} FROM runs"):
                             rid = str(run["id"])
                             if rid in drive_run_ids:
@@ -434,7 +431,7 @@ if src_nm:
                                             seen_steps.add(step)
                                             emitted = True
                                         elif dec in ("fix", "retry", "failed", "error") or rnum > 1:
-                                            add_event(r_name, "no_mistakes_db", step, msg, occ=1, task_id=rid,
+                                            add_event(r_name, "no_mistakes_db", step, msg, occ=0 if step in seen_steps else 1, task_id=rid,
                                                       excerpt=f"run {rid} step={step} round={rnum} {dec or 'retry'}: {msg}")
                                             seen_steps.add(step)
                                             emitted = True
