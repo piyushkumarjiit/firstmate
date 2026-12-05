@@ -113,6 +113,12 @@
 #     Which closed rows a home contributes is bin/fm-landed-lib.sh's rule, shared
 #     with the bearings projection so one Recently Landed section has one owner.
 #   contributions: cached owned-contribution coverage; fm-contributions.sh owns it.
+#   standin: null when state/.standin is absent or not valid JSON, else
+#     {active,expired,session_id,end_time,settled_count,escalated_count,
+#     ledger_path}. Counts come from the session's morning ledger
+#     state/standin-sessions/<session_id>.jsonl, where ESCALATE and
+#     ESCALATED_BY_POLICY verdicts are escalated and every other verdict settled.
+#     fm-standin-lib.sh owns the active and expired reads.
 #   secondmate_guidance: return-channel action note for renderers and bearings.
 #
 # --contribution-input prints only the canonical backlog/tasks ownership pair,
