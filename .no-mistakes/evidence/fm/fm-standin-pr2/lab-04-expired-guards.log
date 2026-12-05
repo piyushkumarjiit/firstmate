@@ -1,0 +1,39 @@
+### PHASE B: stand-in EXPIRED but not exited (2026-12-05T21:06:33Z)
+standin: expired session=20261205-210447-1796504687 until=2026-12-05T21:05:49Z max_workers=lane-capacity
+dispatch_source: roles.standin
+delegable_classes: gate_oversized_diff
+denied_classes: 
+notes: 
+decisions: 0 ledger=state/standin-sessions/20261205-210447-1796504687.jsonl
+active rc=1
+### answer --release h-pre (pre-existing)
+fm-captain-hold: task h-pre stays held: holds created before stand-in entry cannot be released while stand-in mode is active
+rc=1
+### answer --release h-sec (security-destructive)
+fm-captain-hold: task h-sec stays held: security-destructive captain holds cannot be released while stand-in mode is active
+rc=1
+### fm-pr-merge github --allow-red ci
+error: --allow-red is refused while stand-in mode is active; the green check is absolute
+rc=2
+### fm-pr-merge github --allow-missing ci
+error: --allow-missing is refused while stand-in mode is active; every required check must report
+rc=2
+### fm-pr-merge github --attended-override -- --auto
+error: --auto is refused while stand-in mode is active; only synchronous green merges may run
+rc=2
+### fm-pr-merge gitlab --allow-no-pipeline
+error: --allow-no-pipeline is refused while stand-in mode is active; a GitLab merge requires a successful head pipeline
+rc=2
+### forge calls:
+(none)
+### fm-teardown t7 --force
+error: forced teardown refused while stand-in mode is active
+rc=1
+worktree preserved
+### fm-merge-local t8
+error: local-only landing refused while stand-in mode is active
+rc=1
+### fm-afk-launch enter
+fm-afk-launch: stand-in mode is active (/tmp/fm-lab.yPjoCz/state/.standin); run bin/fm-standin.sh exit before entering away or quiet mode
+rc=3
+no .afk-contract written

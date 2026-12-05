@@ -1,0 +1,21 @@
+### lab home: /tmp/fm-lab.yPjoCz
+### pre-existing captain hold, set before stand-in entry
+h-pre
+rc=0
+### fm-standin.sh enter --until 2026-12-05T21:05:49Z
+standin: entered session=20261205-210447-1796504687 until=2026-12-05T21:05:49Z max_workers=null source=roles.standin
+rc=0
+### fm-standin.sh status
+standin: active session=20261205-210447-1796504687 until=2026-12-05T21:05:49Z max_workers=lane-capacity
+dispatch_source: roles.standin
+delegable_classes: gate_oversized_diff
+denied_classes: 
+notes: 
+decisions: 0 ledger=state/standin-sessions/20261205-210447-1796504687.jsonl
+rc=0
+### security-destructive hold created during stand-in
+h-sec
+rc=0
+### new ordinary hold created during stand-in
+h-new
+rc=0

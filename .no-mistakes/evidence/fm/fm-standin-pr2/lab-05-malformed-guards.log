@@ -1,0 +1,33 @@
+### PHASE C: MALFORMED state/.standin record
+not json
+### answer --release h-pre (pre-existing)
+fm-captain-hold: task h-pre stays held: cannot read stand-in entered_epoch
+rc=1
+### answer --release h-sec (security-destructive)
+fm-captain-hold: task h-sec stays held: cannot read stand-in entered_epoch
+rc=1
+### fm-pr-merge github --allow-red ci
+error: --allow-red is refused while stand-in mode is active; the green check is absolute
+rc=2
+### fm-pr-merge github --allow-missing ci
+error: --allow-missing is refused while stand-in mode is active; every required check must report
+rc=2
+### fm-pr-merge github --attended-override -- --auto
+error: --auto is refused while stand-in mode is active; only synchronous green merges may run
+rc=2
+### fm-pr-merge gitlab --allow-no-pipeline
+error: --allow-no-pipeline is refused while stand-in mode is active; a GitLab merge requires a successful head pipeline
+rc=2
+### forge calls:
+(none)
+### fm-teardown t7 --force
+error: forced teardown refused while stand-in mode is active
+rc=1
+worktree preserved
+### fm-merge-local t8
+error: local-only landing refused while stand-in mode is active
+rc=1
+### fm-afk-launch enter
+fm-afk-launch: stand-in mode is active (/tmp/fm-lab.yPjoCz/state/.standin); run bin/fm-standin.sh exit before entering away or quiet mode
+rc=3
+no .afk-contract written

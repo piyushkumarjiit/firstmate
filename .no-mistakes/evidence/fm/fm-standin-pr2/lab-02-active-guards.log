@@ -1,0 +1,48 @@
+### PHASE A: stand-in ACTIVE (2026-12-05T21:05:11Z)
+active rc=0
+### answer --release h-pre (pre-existing)
+fm-captain-hold: task h-pre stays held: holds created before stand-in entry cannot be released while stand-in mode is active
+rc=1
+### answer --release h-sec (security-destructive)
+fm-captain-hold: task h-sec stays held: security-destructive captain holds cannot be released while stand-in mode is active
+rc=1
+### fm-pr-merge github --allow-red ci
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: named head 285e8d09a5f873e146ecd514c4a3125f5094a1fc is unreachable outside the worker copy
+rc=1
+### fm-pr-merge github --allow-missing ci
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: named head 285e8d09a5f873e146ecd514c4a3125f5094a1fc is unreachable outside the worker copy
+rc=1
+### fm-pr-merge github --attended-override -- --auto
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: named head 285e8d09a5f873e146ecd514c4a3125f5094a1fc is unreachable outside the worker copy
+rc=1
+### fm-pr-merge gitlab --allow-no-pipeline
+error: --allow-no-pipeline is refused while stand-in mode is active; a GitLab merge requires a successful head pipeline
+rc=2
+### forge calls so far:
+gh pr view https://github.com/org/repo/pull/1 --json headRefOid -q .headRefOid
+gh pr view https://github.com/org/repo/pull/1 --json headRefOid -q .headRefOid
+gh pr view https://github.com/org/repo/pull/1 --json headRefOid -q .headRefOid
+### fm-teardown t7 --force
+error: forced teardown refused while stand-in mode is active
+rc=1
+worktree preserved
+### fm-merge-local t8
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: local-only landing refused while stand-in mode is active
+rc=1
+### fm-afk-launch enter
+fm-afk-launch: stand-in mode is active (/tmp/fm-lab.yPjoCz/state/.standin); run bin/fm-standin.sh exit before entering away or quiet mode
+rc=3
+no .afk-contract written
+### answer --release h-new (created during stand-in; allowed)
+released: h-new
+rc=0

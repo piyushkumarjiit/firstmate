@@ -1,0 +1,18 @@
+### PHASE D: fm-standin.sh exit
+standin: exited session=20261205-210447-1796504687 ledger=/tmp/fm-lab.yPjoCz/data/standin-ledger-2026-12-05-20261205-210447-1796504687.md
+exit rc=0
+.standin removed
+### answer --release h-pre after exit
+released: h-pre
+rc=0
+### answer --release h-sec after exit
+released: h-sec
+rc=0
+### fm-pr-merge github --allow-red ci after exit (no stand-in refusal expected; reaches forge)
+error: named head 285e8d09a5f873e146ecd514c4a3125f5094a1fc is unreachable outside the worker copy
+rc=1
+### fm-afk-launch enter after exit
+  reach: hold-for-return only. No phone channel is configured; anything that needs you waits for your return.
+  your words (verbatim):
+    check things
+rc=0

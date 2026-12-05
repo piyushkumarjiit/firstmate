@@ -1,0 +1,3 @@
+ok - fm-pr-merge refuses a GitHub merge-queue base while stand-in is active
+ok - away posture permits immediate merges but refuses every asynchronous path
+FOCUSED_DONE

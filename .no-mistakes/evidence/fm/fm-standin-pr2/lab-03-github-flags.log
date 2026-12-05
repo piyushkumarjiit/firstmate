@@ -1,0 +1,13 @@
+### PHASE A2 (rerun under bash; earlier zsh run passed flags as one word): GitHub flag refusals, task t7 with worker copy (2026-12-05T21:06:19Z)
+standin active rc=1 (1=expired, file still present)
+### fm-pr-merge t7 github --allow-red ci
+error: --allow-red is refused while stand-in mode is active; the green check is absolute
+rc=2
+### fm-pr-merge t7 github --allow-missing ci
+error: --allow-missing is refused while stand-in mode is active; every required check must report
+rc=2
+### fm-pr-merge t7 github --attended-override -- --auto
+error: --auto is refused while stand-in mode is active; only synchronous green merges may run
+rc=2
+### forge calls:
+(none)
