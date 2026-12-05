@@ -14,6 +14,9 @@ set -eu
 
 TMP_ROOT=$(fm_test_tmproot fm-optimizer-schedule)
 OPT="$ROOT/bin/fm-optimizer.sh"
+# Keep the no-mistakes state.sqlite source off the operator's real
+# ~/.no-mistakes database; these fixtures only seed drive.log data.
+export NM_HOME="$TMP_ROOT/no-mistakes-absent"
 
 make_home() {
   local h=$TMP_ROOT/$1
