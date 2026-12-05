@@ -14,7 +14,8 @@
 #
 # Known limitation: drive.log windowing is by file mtime because fm-deliver
 # lines carry no timestamps, so a log touched in the window is counted in full
-# and a long-lived task can re-count older events.
+# and a long-lived task can re-count older events, while a --date backfill
+# leaves out any log still being written after the window ended.
 #
 # Exit status:
 #   0  digest built cleanly (stdout: status=..., digest_md=..., digest_json=...,
@@ -306,6 +307,8 @@ if src_drive and data_dir.is_dir():
                 continue
             m_park = PARK_RE.search(ln)
             if m_park:
+                if approve_pending:
+                    credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
                 last_step, last_parked_keys = m_park.group(1), []
                 approve_pending, approval_done = None, False
                 for desc, raw in (pending or [(f"parked at gate {last_step}", ln.strip())]):
@@ -314,6 +317,8 @@ if src_drive and data_dir.is_dir():
                 continue
             m_resp = RESPOND_RE.search(ln)
             if m_resp:
+                if approve_pending:
+                    credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
                 approve_pending = (last_step, ln.strip()) if m_resp.group(2) == "approve" else None
                 approval_done = False
                 continue

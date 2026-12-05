@@ -325,6 +325,36 @@ PY
   pass "failed approve respond is not counted and a retry with several Resolved lines counts once"
 }
 
+test_unresolved_approve_is_credited_before_next_park_or_respond() {
+  local h
+  h=$(make_home flush)
+  mkdir -p "$h/data/p1" "$h/data/p2"
+  fm_write_meta "$h/state/p1.meta" "project=lambda"
+  fm_write_meta "$h/state/p2.meta" "project=mu"
+  cat > "$h/data/p1/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/p1.status
+[fm-deliver] Running respond in /tmp/wp1: no-mistakes axi respond --step review --action approve
+[fm-deliver] Parked at gate 'document', appended needs-decision to state/p1.status
+LOG
+  cat > "$h/data/p2/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/p2.status
+[fm-deliver] Running respond in /tmp/wp2: no-mistakes axi respond --step review --action approve
+[fm-deliver] Running respond in /tmp/wp2: no-mistakes axi respond --step review --action approve
+LOG
+  run_digest "$h" --min-occurrences 1 --min-manual-approvals 1 >/dev/null
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+by = {(c["repo"], c["step"], c["signature"]): c for c in d["actionable_clusters"]}
+assert by[("lambda", "review", "parked at gate review")]["manual_approvals"] == 1, by
+assert by[("lambda", "document", "parked at gate document")]["manual_approvals"] == 0, by
+mu = [c for c in d["actionable_clusters"] if c["repo"] == "mu"]
+assert sum(c["manual_approvals"] for c in mu) == 2, mu
+assert by[("mu", "review", "parked at gate review")]["manual_approvals"] == 1, by
+PY
+  pass "an approve respond without a Resolved line is credited before the next park or respond"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
@@ -335,3 +365,4 @@ test_date_anchors_window_for_backfill
 test_fix_purpose_counts_invocations
 test_never_send_term_with_digits_is_scrubbed
 test_failed_then_retried_approval_counts_once
+test_unresolved_approve_is_credited_before_next_park_or_respond
