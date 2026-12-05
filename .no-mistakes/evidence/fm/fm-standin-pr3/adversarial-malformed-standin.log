@@ -1,0 +1,8 @@
+--- host.out (delivered to main):
+watcher: started pid=576640 (beacon fresh)
+signal: /tmp/fm-supervision-host.dX5s4C/standin-malformed/state/demo.status
+--- engine calls: 0
+--- log:
+1796498109	pass-through	standin	signal: /tmp/fm-supervision-host.dX5s4C/standin-malformed/state/demo.status
+--- notified marker exists? no
+ok - malformed expired .standin (no session_id): passes through to main, no expiry notice

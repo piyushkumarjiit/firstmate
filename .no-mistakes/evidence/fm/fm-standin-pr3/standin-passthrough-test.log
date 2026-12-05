@@ -1,0 +1,6 @@
+ok - supervision-host passes wakes straight to main with 0 engine calls while state/.standin is active
+ok - warm_compact_tick still fires while state/.standin is active
+ok - standin-expired notice fires once per session on the first wake after end_time
+ok - standin-expired notice fires again once an extended end time passes
+ok - Pi branch dispatch classifies wakes as main-only when state/.standin exists
+ok - normal host and Pi branch dispatch restored after fm-standin.sh exit
