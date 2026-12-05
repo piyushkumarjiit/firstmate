@@ -406,6 +406,10 @@
       "audience": "operator-example"
     },
     {
+      "path": "docs/examples/optimizer.json",
+      "audience": "operator-example"
+    },
+    {
       "path": "docs/examples/usage-warner",
       "audience": "operator-example"
     },

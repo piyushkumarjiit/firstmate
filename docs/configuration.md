@@ -900,6 +900,31 @@ The optional local, gitignored `config/pipeline-spend` presence flag opts this h
 When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
 An existing ledger is left untouched while recording is disabled.
 
+## Recurring-failure optimizer (config/optimizer.json)
+
+The optional local, gitignored `config/optimizer.json` file opts this home into periodic recurring-failure optimization reviews.
+Copy [`docs/examples/optimizer.json`](examples/optimizer.json) to `$FM_CONFIG_OVERRIDE/optimizer.json` (or `$FM_HOME/config/optimizer.json`) and set `"enabled": true` to opt in.
+When the file is absent or `"enabled"` is `false`, the optimizer stays off and does nothing.
+Each home owns its own telemetry and opts in independently, so `config/optimizer.json` is not inherited by secondmate homes.
+`bin/fm-optimizer-config-lib.sh` validates the file fail-closed and reports `OPTIMIZER: invalid config/optimizer.json - <reason>` on a symlinked or non-regular file, malformed JSON, unknown keys, or invalid field values.
+
+| Field | Type | Default | Rule |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Required boolean when the file is present. |
+| `cadence` | string | `"weekly"` | `"weekly"` (604,800s) or `"monthly"` (2,592,000s). |
+| `lookback_days` | integer | `7` / `30` | Optional integer `1..365`; defaults to `7` for `"weekly"` and `30` for `"monthly"`. |
+| `max_proposals` | integer | `5` | Optional integer `1..5`. |
+| `thresholds.min_occurrences` | integer | `3` | Optional integer `>= 1` for untracked cluster occurrences. |
+| `thresholds.min_manual_approvals` | integer | `2` | Optional integer `>= 1` for untracked manual approvals. |
+| `thresholds.min_failed_minutes` | number | `60` | Optional number `>= 1` for untracked failed or wasted minutes. |
+| `dispatch_hint` | string or null | `null` | Optional non-blank routing hint (`<= 200` chars, no control characters) for `config/crew-dispatch.json` matching; never a model or harness pin. |
+| `sources.drive_logs` | boolean | `true` | Optional boolean enabling `data/*/drive.log` input. |
+| `sources.pipeline_spend` | boolean | `true` | Optional boolean enabling `data/pipeline-spend.jsonl` input. |
+| `sources.no_mistakes_db` | boolean | `true` | Optional boolean enabling read-only `state.sqlite` input. |
+| `sources.fleet_ledger` | boolean | `true` | Optional boolean enabling `state/fleet-ledger.jsonl` input. |
+
+Reviewer model and harness selection stay in `config/crew-dispatch.json` (or `config/crew-harness`), never in `config/optimizer.json`.
+
 ## No-mistakes home resolver (config/nm-home-resolver)
 
 The optional local, gitignored `config/nm-home-resolver` file opts this home into finding each task's no-mistakes home through a site-provided resolver, for sites that run one no-mistakes daemon per isolated workspace, each against its own `NM_HOME`.

@@ -1,0 +1,18 @@
+{
+  "enabled": false,
+  "cadence": "weekly",
+  "lookback_days": 7,
+  "max_proposals": 5,
+  "thresholds": {
+    "min_occurrences": 3,
+    "min_manual_approvals": 2,
+    "min_failed_minutes": 60
+  },
+  "dispatch_hint": "recurring failure optimization review",
+  "sources": {
+    "drive_logs": true,
+    "pipeline_spend": true,
+    "no_mistakes_db": true,
+    "fleet_ledger": true
+  }
+}
