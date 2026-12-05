@@ -1035,6 +1035,7 @@ else
 fi
 
 subsection "STANDIN"
+STANDIN_STATE=none
 if fm_standin_present "$STATE"; then
   STANDIN_PATH=$(fm_standin_path "$STATE")
   STANDIN_SCOUTS=""
@@ -1059,13 +1060,16 @@ if fm_standin_present "$STATE"; then
       ] | if length == 0 then "none" else join(",") end
     ' "$STANDIN_PATH" 2>/dev/null || printf 'none')
     if fm_standin_expired "$STATE"; then
+      STANDIN_STATE=expired
       printf 'STANDIN: expired (session=%s, ended=%s, decisions=%s, in_flight_scouts=%s) - run bin/fm-standin.sh exit and present the morning ledger to the captain.\n' \
         "$STANDIN_SID" "$STANDIN_END" "$STANDIN_DECISIONS" "$STANDIN_SCOUTS"
     else
+      STANDIN_STATE=active
       printf 'STANDIN: active (session=%s, until=%s, decisions=%s, overrides=%s, in_flight_scouts=%s) - load the standin skill, reconcile any in-flight stand-in scouts, drain state/wakes/, and resume leading.\n' \
         "$STANDIN_SID" "$STANDIN_END" "$STANDIN_DECISIONS" "$STANDIN_OVERRIDES" "$STANDIN_SCOUTS"
     fi
   else
+    STANDIN_STATE=corrupt
     printf 'STANDIN: present (corrupt or unreadable %s; in_flight_scouts=%s)\n' "$STANDIN_PATH" "$STANDIN_SCOUTS"
   fi
 else
@@ -1147,8 +1151,8 @@ load /afk and ensure the daemon is running, because the daemon owns watcher
 supervision.
 
 EOF
-elif fm_standin_present "$STATE"; then
-  if fm_standin_expired "$STATE"; then
+elif [ "$STANDIN_STATE" = expired ] || [ "$STANDIN_STATE" = active ]; then
+  if [ "$STANDIN_STATE" = expired ]; then
     cat <<'EOF'
 Stand-in mode window has expired. Run bin/fm-standin.sh exit and present the
 morning ledger to the captain.

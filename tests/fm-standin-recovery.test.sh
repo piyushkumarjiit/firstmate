@@ -148,6 +148,20 @@ test_session_start_expired_standin() {
   pass "session-start reports expired stand-in and exit instruction"
 }
 
+test_session_start_corrupt_standin_not_reported_active() {
+  local world root home fakebin out
+  world=$(new_world t2c)
+  IFS='|' read -r root home fakebin <<<"$world"
+  seed_standin_home "$home"
+  printf '{not json\n' >"$home/state/.standin"
+
+  out=$(run_session_start "$root" "$home" "$fakebin" "2026-12-05T10:00:00Z") || fail "session-start failed"
+  [[ "$out" == *"STANDIN: present (corrupt or unreadable"* ]] || fail "missing corrupt STANDIN line: $out"
+  [[ "$out" != *"Stand-in mode is active"* ]] || fail "NEXT STEP must not call a corrupt record active: $out"
+  [[ "$out" != *"Stand-in mode window has expired"* ]] || fail "NEXT STEP must not call a corrupt record expired: $out"
+  pass "session-start does not tell the session to resume a corrupt stand-in record"
+}
+
 test_session_start_absent_standin() {
   local world root home fakebin out
   world=$(new_world t3)
@@ -206,5 +220,6 @@ test_bearings_projects_standin_summary() {
 test_session_start_active_standin
 test_session_start_active_standin_keeps_xmode_cadence
 test_session_start_expired_standin
+test_session_start_corrupt_standin_not_reported_active
 test_session_start_absent_standin
 test_bearings_projects_standin_summary
