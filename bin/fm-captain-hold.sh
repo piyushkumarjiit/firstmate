@@ -1351,7 +1351,7 @@ release_attended() {
 STANDIN_RELEASE_REASON=
 standin_release_refused() {  # <shown-body>
   local entered body hold_ts hold_ep
-  fm_standin_active "$STATE" || return 1
+  fm_standin_present "$STATE" || return 1
   STANDIN_RELEASE_REASON='cannot read stand-in entered_epoch'
   entered=$(fm_standin_field "$STATE" entered_epoch) || return 0
   STANDIN_RELEASE_REASON='cannot decode body for stand-in release check'

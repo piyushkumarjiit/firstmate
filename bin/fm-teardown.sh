@@ -587,7 +587,7 @@ if [ "$FORCE" = --force ] && [ "$(fm_lease_actor)" = branch ]; then
 fi
 # shellcheck source=bin/fm-standin-lib.sh
 . "$SCRIPT_DIR/fm-standin-lib.sh"
-if [ "$FORCE" = --force ] && fm_standin_active "$STATE"; then
+if [ "$FORCE" = --force ] && fm_standin_present "$STATE"; then
   echo "error: forced teardown refused while stand-in mode is active" >&2
   exit 1
 fi

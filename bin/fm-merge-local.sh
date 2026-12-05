@@ -60,7 +60,7 @@ META="$STATE/$ID.meta"
 fm_lease_forbid_branch "local-only landing (fm-merge-local)"
 # shellcheck source=bin/fm-standin-lib.sh
 . "$SCRIPT_DIR/fm-standin-lib.sh"
-if fm_standin_active "$STATE"; then
+if fm_standin_present "$STATE"; then
   echo "error: local-only landing refused while stand-in mode is active" >&2
   exit 1
 fi

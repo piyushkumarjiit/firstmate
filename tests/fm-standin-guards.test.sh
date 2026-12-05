@@ -344,6 +344,53 @@ test_afk_launch_enter_refuses_while_standin_active() {
   pass "fm-afk-launch.sh enter refuses with exit 3 while state/.standin exists"
 }
 
+test_floor_holds_after_expiry_and_on_malformed_record() {
+  command -v tasks-axi >/dev/null 2>&1 || skip "tasks-axi required"
+  local record home repo wt dec fakebin err rc
+  for record in expired malformed; do
+    home=$(make_home "t7-$record")
+    : >"$home/data/backlog.md"
+    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+      FM_CAPTAIN_HOLD_NOW="2026-12-05T07:00:00Z" \
+      "$CAPTAIN_HOLD" hold h-pre --title "Preexisting" --reason "preexisting question" >/dev/null
+    setup_standin_home "$home" null "2026-12-05T08:00:00Z" "2026-12-05T09:00:00Z"
+    [ "$record" = malformed ] && printf 'not json\n' >"$home/state/.standin"
+    export FM_TEST_SEAM=1 FM_STANDIN_NOW="2026-12-05T10:00:00Z"
+
+    fakebin="$home/fakebin"
+    mkdir -p "$fakebin"
+    fm_fake_exit0 "$fakebin" gh glab
+    rc=0
+    err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$fakebin:$PATH" \
+      "$PR_MERGE" t7 "https://github.com/org/repo/pull/1" --allow-red ci 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] && [[ "$err" == *"stand-in"* ]] \
+      || fail "$record record: fm-pr-merge --allow-red must still refuse before exit, rc=$rc err=$err"
+
+    repo="$home/projects/demo"
+    init_git_repo "$repo"
+    wt="$home/wt-t7"
+    git -C "$repo" worktree add -q -b fm/t7 "$wt"
+    printf 'kind=ship\nproject=%s\nworktree=%s\nharness=codex\n' "$repo" "$wt" >"$home/state/t7.meta"
+    rc=0
+    err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+      "$TEARDOWN" t7 --force 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] && [[ "$err" == *"stand-in"* ]] \
+      || fail "$record record: fm-teardown --force must still refuse before exit, rc=$rc err=$err"
+    [ -d "$wt" ] || fail "$record record: worktree must be preserved when --force is refused"
+
+    dec="$home/decision.txt"
+    printf 'Approved by stand-in.\n' >"$dec"
+    rc=0
+    err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+      "$CAPTAIN_HOLD" answer h-pre --decision-file "$dec" --release 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "$record record: answer --release of a pre-existing hold must still refuse before exit"
+    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+      "$CAPTAIN_HOLD" open h-pre || fail "$record record: h-pre must remain an open captain hold"
+    unset FM_TEST_SEAM FM_STANDIN_NOW
+  done
+  pass "safety floor stays in force past end_time and on a malformed record until exit"
+}
+
 fm_test_run \
   test_pr_merge_refuses_unsafe_while_standin_active \
   test_merge_local_refuses_while_standin_active \
@@ -352,4 +399,5 @@ fm_test_run \
   test_captain_hold_settle_pr_release_deferred_while_standin_active \
   test_captain_hold_security_marker_ends_with_its_hold \
   test_spawn_standin_cap_and_standin_scout \
-  test_afk_launch_enter_refuses_while_standin_active
+  test_afk_launch_enter_refuses_while_standin_active \
+  test_floor_holds_after_expiry_and_on_malformed_record

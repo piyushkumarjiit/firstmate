@@ -638,7 +638,7 @@ fi
 FM_PR_AWAY_POSTURE=false
 
 standin_refuse_unsafe_merge_flags() {
-  fm_standin_active "$STATE" || return 0
+  fm_standin_present "$STATE" || return 0
   if [ "$PROVIDER" = github ] && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
     echo "error: --auto is refused while stand-in mode is active; only synchronous green merges may run" >&2
     return 2
@@ -1700,7 +1700,7 @@ persist_accepted_merge_authority() {
 # applies.
 refuse_github_queue_while_away() {
   local standin=false
-  fm_standin_active "$STATE" && standin=true
+  fm_standin_present "$STATE" && standin=true
   [ "$FM_PR_AWAY_POSTURE" = true ] || [ "$standin" = true ] || return 0
   # Accepted confused-agent-grade limitation, as in bin/fm-lease-lib.sh, not an
   # oversight: a queue rule or PR base change after this preflight can still
@@ -1778,7 +1778,7 @@ github_report_queue_rules() {
     printf 'error: the direct merge did not land while the away-posture record exists; merge-queue retry flags are unavailable because a queued merge would outlive its authority\n' >&2
     return 0
   fi
-  if fm_standin_active "$STATE"; then
+  if fm_standin_present "$STATE"; then
     printf 'error: the direct merge did not land while stand-in mode is active; merge-queue retry flags are unavailable because queued merges are refused under stand-in\n' >&2
     return 0
   fi
