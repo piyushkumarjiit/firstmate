@@ -284,6 +284,47 @@ test_never_send_term_with_digits_is_scrubbed() {
   pass "never-send terms containing digit runs are scrubbed from signatures and sample_tasks"
 }
 
+test_failed_then_retried_approval_counts_once() {
+  local h out
+  h=$(make_home retry)
+  mkdir -p "$h/data/r1"
+  fm_write_meta "$h/state/r1.meta" "project=iota"
+  cat > "$h/data/r1/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/r1.status
+[fm-deliver] Running respond in /tmp/wr1: no-mistakes axi respond --step review --action approve
+[fm-deliver] respond failed (exit 1); leaving the gate open
+[fm-deliver] Running respond in /tmp/wr1: no-mistakes axi respond --step review --action=approve
+[fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+[fm-deliver] Resolved gate 'gate-review-2': firstmate responded approve
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected the parked cluster: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = d["actionable_clusters"]
+assert len(cs) == 1, cs
+assert cs[0]["occurrences"] == 1
+assert cs[0]["manual_approvals"] == 1, cs[0]
+PY
+
+  mkdir -p "$h/data/r2"
+  fm_write_meta "$h/state/r2.meta" "project=kappa"
+  cat > "$h/data/r2/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/r2.status
+[fm-deliver] Running respond in /tmp/wr2: no-mistakes axi respond --step review --action approve
+[fm-deliver] respond failed (exit 1); leaving the gate open
+LOG
+  run_digest "$h" --min-occurrences 1 >/dev/null
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+c = [c for c in d["actionable_clusters"] if c["repo"] == "kappa"]
+assert len(c) == 1 and c[0]["manual_approvals"] == 0, c
+PY
+  pass "failed approve respond is not counted and a retry with several Resolved lines counts once"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
@@ -293,3 +334,4 @@ test_findings_table_parsed_by_header_columns
 test_date_anchors_window_for_backfill
 test_fix_purpose_counts_invocations
 test_never_send_term_with_digits_is_scrubbed
+test_failed_then_retried_approval_counts_once

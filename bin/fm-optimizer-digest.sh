@@ -253,10 +253,19 @@ if src_spend and spend_path.is_file() and not spend_path.is_symlink():
 
 PARK_RE = re.compile(r"\[fm-deliver\]\s+Parked at gate '([^']+)'")
 RESOLVED_RE = re.compile(r"\[fm-deliver\]\s+Resolved gate '([^']+)':\s*(.+)$")
-RESPOND_RE = re.compile(r"\[fm-deliver\]\s+Running respond in (.+?):\s+no-mistakes axi respond\b.*--action\s+(\S+)")
+RESPOND_RE = re.compile(r"\[fm-deliver\]\s+Running respond in (.+?):\s+no-mistakes axi respond\b.*--action(?:=|\s+)(\S+)")
+RESPOND_FAILED_RE = re.compile(r"\[fm-deliver\]\s+respond failed \(exit")
 RUNNING_IN_RE = re.compile(r"\[fm-deliver\]\s+Running \S+ in ([^\s:]+)")
 TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{([^}]*)\}:")
 ERR_LINE_RE = re.compile(r"^\s*(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$", re.IGNORECASE)
+
+def credit_approval(parked_keys: list, repo: str, step: str, task_id: str, excerpt: str) -> None:
+    if parked_keys:
+        for k in parked_keys:
+            clusters[k]["manual_approvals"] += 1
+        parked_keys.clear()
+    else:
+        add_event(repo, "drive_log", step, f"manual approval at {step}", app=1, task_id=task_id, excerpt=excerpt)
 
 if src_drive and data_dir.is_dir():
     for log_str in sorted(glob.glob(str(data_dir / "*" / "drive.log"))):
@@ -280,7 +289,8 @@ if src_drive and data_dir.is_dir():
         repo = repo or "unknown"
         findings_left, desc_idx, pending, last_step = 0, -1, [], "unknown"
         last_parked_keys: list[tuple[str, str, str, str]] = []
-        last_respond_action: str | None = None
+        approve_pending: tuple[str, str] | None = None
+        approval_done = False
         for ln in lines:
             m_hdr = TOON_HDR_RE.match(ln)
             if m_hdr:
@@ -297,34 +307,32 @@ if src_drive and data_dir.is_dir():
             m_park = PARK_RE.search(ln)
             if m_park:
                 last_step, last_parked_keys = m_park.group(1), []
+                approve_pending, approval_done = None, False
                 for desc, raw in (pending or [(f"parked at gate {last_step}", ln.strip())]):
                     last_parked_keys.append(add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw))
                 pending.clear()
                 continue
             m_resp = RESPOND_RE.search(ln)
             if m_resp:
-                last_respond_action = m_resp.group(2)
-                if last_respond_action == "approve":
-                    if last_parked_keys:
-                        for k in last_parked_keys:
-                            clusters[k]["manual_approvals"] += 1
-                    else:
-                        add_event(repo, "drive_log", last_step, f"manual approval at {last_step}", app=1, task_id=task_id, excerpt=ln.strip())
+                approve_pending = (last_step, ln.strip()) if m_resp.group(2) == "approve" else None
+                approval_done = False
+                continue
+            if RESPOND_FAILED_RE.search(ln):
+                approve_pending = None
                 continue
             m_res = RESOLVED_RE.search(ln)
             if m_res:
                 step = m_res.group(1)[5:] if m_res.group(1).startswith("gate-") else m_res.group(1)
-                if "approve" in m_res.group(2).lower() and last_respond_action != "approve":
-                    if last_parked_keys:
-                        for k in last_parked_keys:
-                            clusters[k]["manual_approvals"] += 1
-                    else:
-                        add_event(repo, "drive_log", step, f"manual approval at {step}", app=1, task_id=task_id, excerpt=ln.strip())
-                last_respond_action = None
+                if not approval_done and (approve_pending or "approve" in m_res.group(2).lower()):
+                    credit_approval(last_parked_keys, repo, step, task_id, ln.strip())
+                    approval_done = True
+                approve_pending = None
                 continue
             m_err = ERR_LINE_RE.match(ln)
             if m_err:
                 add_event(repo, "drive_log", last_step, (m_err.group(1) or ln).strip(), occ=1, task_id=task_id, excerpt=ln.strip())
+        if approve_pending:
+            credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
         for desc, raw in pending:
             add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
 
