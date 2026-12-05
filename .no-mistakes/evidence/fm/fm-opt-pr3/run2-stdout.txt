@@ -1,0 +1,3 @@
+$ (ULID run ids; drive.log covers run 01KBQ7D4...; backlog.md tracks widgets lint) bin/fm-optimizer-digest.sh --min-occurrences 3
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.md digest_json=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.json actionable=1 total_clusters=2 top_score=3.0
+exit=0

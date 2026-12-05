@@ -1,0 +1,7 @@
+count: 2
+tasks[2]{id,state,kind,repo,title}:
+  fix-review-spawn,queued,task,repo,review step fails to spawn agent command fmlabmissing
+  other-task,queued,task,other,unrelated docs polish
+help[2]:
+  - Run `tasks-axi show <id> --file=/tmp/fmopt-test.jDjBDV/realbl/backlog.md` for full notes on a task
+  - Run `tasks-axi ready --file=/tmp/fmopt-test.jDjBDV/realbl/backlog.md` to see unblocked queued work

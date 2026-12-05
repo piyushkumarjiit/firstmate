@@ -1,0 +1,13 @@
+ok - empty data produces NO_ACTIONABLE_CLUSTERS and valid json/md
+ok - drive.log filters old mtimes and counts parks and approve vs fix
+ok - generic normalization merges path, sha, line, and timestamp variants
+ok - pipeline-spend.jsonl aggregates failed_minutes and gates on thresholds
+ok - secret scrubbing, dry-run, and CLI exit codes behave as specified
+ok - findings table description column clusters across actions and lines
+ok - findings table description column excludes trailing columns
+ok - --date anchors the window end so backfills exclude newer records
+ok - fix purpose records count each invocation as an occurrence
+ok - never-send terms containing digit runs are scrubbed from signatures and sample_tasks
+ok - failed approve respond is not counted and a retry with several Resolved lines counts once
+ok - an approve respond without a Resolved line is credited before the next park or respond
+exit=0

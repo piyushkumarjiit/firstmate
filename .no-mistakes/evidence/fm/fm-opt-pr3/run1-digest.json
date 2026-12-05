@@ -1,0 +1,71 @@
+{
+  "schema": "fm-optimizer-digest.v1",
+  "generated_at": "2026-12-05T19:16:37Z",
+  "date": "2026-12-05",
+  "window_days": 7,
+  "thresholds": {
+    "min_occurrences": 3,
+    "min_manual_approvals": 2,
+    "min_failed_minutes": 60,
+    "max_proposals": 5
+  },
+  "sources_status": {
+    "drive_logs": "ok",
+    "pipeline_spend": "ok",
+    "no_mistakes_db": "ok",
+    "fleet_ledger": "ok"
+  },
+  "summary": {
+    "actionable_count": 2,
+    "tracked_count": 0,
+    "total_clusters": 2,
+    "top_score": 8.0
+  },
+  "actionable_clusters": [
+    {
+      "cluster_id": "c-7ea26d9c1535",
+      "repo": "widgets",
+      "source_kind": "no_mistakes_db",
+      "step": "lint",
+      "signature": "step lint failed",
+      "occurrences": 4,
+      "manual_approvals": 0,
+      "failed_minutes": 60.0,
+      "sample_tasks": [
+        "run-a",
+        "run-b",
+        "run-c",
+        "run-d"
+      ],
+      "sample_excerpts": [
+        "run run-a step=lint status=failed: step lint failed",
+        "run run-b step=lint status=failed: step lint failed"
+      ],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "score": 8.0
+    },
+    {
+      "cluster_id": "c-936169287c71",
+      "repo": "docsite",
+      "source_kind": "fleet_ledger",
+      "step": "blocked",
+      "signature": "registry credentials missing",
+      "occurrences": 3,
+      "manual_approvals": 0,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "d1",
+        "d2",
+        "d3"
+      ],
+      "sample_excerpts": [
+        "blocked: registry credentials missing"
+      ],
+      "workaround_in_learnings": "- docsite registry credentials missing: export REGISTRY_TOKEN from the vault before shipping.",
+      "tracked": null,
+      "score": 3.0
+    }
+  ],
+  "tracked_clusters": []
+}

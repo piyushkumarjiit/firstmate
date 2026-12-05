@@ -1,0 +1,49 @@
+{
+  "schema": "fm-optimizer-digest.v1",
+  "generated_at": "2026-12-05T19:24:39Z",
+  "date": "2026-12-05",
+  "window_days": 7,
+  "thresholds": {
+    "min_occurrences": 3,
+    "min_manual_approvals": 2,
+    "min_failed_minutes": 60,
+    "max_proposals": 5
+  },
+  "sources_status": {
+    "drive_logs": "ok",
+    "pipeline_spend": "ok",
+    "no_mistakes_db": "ok",
+    "fleet_ledger": "disabled"
+  },
+  "summary": {
+    "actionable_count": 1,
+    "tracked_count": 0,
+    "total_clusters": 1,
+    "top_score": 3.0
+  },
+  "actionable_clusters": [
+    {
+      "cluster_id": "c-eacb6e157278",
+      "repo": "repo",
+      "source_kind": "no_mistakes_db",
+      "step": "review",
+      "signature": "agent review: acpx exited: exit status 1: failed to spawn agent command: fmlabmissing. the agent process could not start",
+      "occurrences": 3,
+      "manual_approvals": 0,
+      "failed_minutes": 0.05,
+      "sample_tasks": [
+        "01M93TKSWYNQAFMDZAX0388RVM",
+        "01M93TKTX32X3PCRSNGFZ509E1",
+        "01M93TKVW264DX51GZCBDVT4ZX"
+      ],
+      "sample_excerpts": [
+        "run 01M93TKSWYNQAFMDZAX0388RVM step=review status=failed: agent review: acpx exited: exit status 1: Failed to spawn agent command: fmlabmissing. The agent process could not start because a required executable, interpreter, working directory",
+        "run 01M93TKTX32X3PCRSNGFZ509E1 step=review status=failed: agent review: acpx exited: exit status 1: Failed to spawn agent command: fmlabmissing. The agent process could not start because a required executable, interpreter, working directory"
+      ],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "score": 3.0
+    }
+  ],
+  "tracked_clusters": []
+}

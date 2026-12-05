@@ -1,0 +1,3 @@
+$ FM_HOME=<lab> NM_HOME=<lab>/nm bin/fm-optimizer-digest.sh --min-occurrences 3
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.md digest_json=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.json actionable=2 total_clusters=2 top_score=8.0
+exit=0

@@ -1,0 +1,4 @@
+== S2 (min-occ 1) drive.log covers 01M93TKSWYNQAFMDZAX0388RVM ==
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.md digest_json=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.json actionable=2 total_clusters=2 top_score=2.0
+repo review no_mistakes_db occ 2 ['01M93TKTX32X3PCRSNGFZ509E1', '01M93TKVW264DX51GZCBDVT4ZX']
+wt review drive_log occ 1 ['t1']

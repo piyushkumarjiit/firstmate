@@ -1,0 +1,40 @@
+== read-only check: sha256 of state.sqlite before/after
+3ebf372a11cc5921829707059fd566a8ae00465edfa7e6ac413c1305d0bbacf4  /tmp/nmlab.pViV/nm/state.sqlite
+logs
+repos
+servers
+state.sqlite
+state.sqlite-shm
+state.sqlite-wal
+update-check.json
+worktrees
+exit=0
+3ebf372a11cc5921829707059fd566a8ae00465edfa7e6ac413c1305d0bbacf4  /tmp/nmlab.pViV/nm/state.sqlite
+logs
+repos
+servers
+state.sqlite
+state.sqlite-shm
+state.sqlite-wal
+update-check.json
+worktrees
+== missing state.sqlite (NM_HOME points at empty dir)
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.md digest_json=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.json actionable=1 total_clusters=1 top_score=3.0
+exit=0
+{'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'unavailable: missing', 'fleet_ledger': 'ok'}
+== corrupt state.sqlite
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.md digest_json=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.json actionable=1 total_clusters=1 top_score=3.0
+exit=0
+{'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'unavailable: file is not a database', 'fleet_ledger': 'ok'}
+== missing fleet-ledger.jsonl
+status=NO_ACTIONABLE_CLUSTERS digest_md=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.md digest_json=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.json actionable=0 total_clusters=1 top_score=0.0
+exit=0
+{'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'ok', 'fleet_ledger': 'unavailable: missing'}
+== sources disabled by flag
+status=NO_ACTIONABLE_CLUSTERS digest_md=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.md digest_json=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.json actionable=0 total_clusters=0 top_score=0.0
+exit=0
+{'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'disabled', 'fleet_ledger': 'disabled'}
+== no backlog.md, default tasks-axi backend (real tasks-axi via bin/fm-tasks-axi.sh)
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.md digest_json=/tmp/nmlab.pViV/home/data/optimizer-digests/2026-12-05.json actionable=2 total_clusters=2 top_score=6.0
+exit=0
+{'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'ok', 'fleet_ledger': 'ok'}

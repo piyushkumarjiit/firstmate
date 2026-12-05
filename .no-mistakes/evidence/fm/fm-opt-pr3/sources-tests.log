@@ -1,0 +1,9 @@
+ok - state.sqlite reads failed/parked steps via mode=ro and deduplicates drive.log run_id
+ok - missing state.sqlite and partial schemas fail open cleanly
+ok - fleet-ledger.jsonl clusters blocked/needs-decision events for non-nm projects
+ok - backlog.md suppresses tracked clusters and learnings.md tags workaround without suppressing
+ok - tasks-axi backlog fallback marks open TOON rows as tracked; manual backend skips it
+ok - fleet-ledger skips gate parks already in drive.log, keeps worker blockers, merges per-task keys, and dedups repeated records
+ok - state.sqlite counts a failing step once per run and reads only known no-mistakes columns
+ok - state.sqlite ignores unreached pending and in-flight running steps
+exit=0

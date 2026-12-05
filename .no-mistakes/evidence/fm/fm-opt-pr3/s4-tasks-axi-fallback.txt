@@ -1,0 +1,16 @@
+== S4a no backlog.md, default backend (tasks-axi) -> TOON fallback ==
+optimizer-digests
+status=NO_ACTIONABLE_CLUSTERS digest_md=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.md digest_json=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.json actionable=0 total_clusters=1 top_score=0.0
+sources {'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'ok', 'fleet_ledger': 'disabled'}
+tracked_clusters repo review occ 3 tracked= fix-review-spawn
+== S4b config/backlog-backend=manual -> fallback skipped ==
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.md digest_json=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.json actionable=1 total_clusters=1 top_score=3.0
+sources {'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'ok', 'fleet_ledger': 'disabled'}
+actionable_clusters repo review occ 3 tracked= None
+== S4c task done -> not tracked ==
+tasks[2]{id,state,kind,repo,title}:
+  other-task,queued,task,other,unrelated docs polish
+  fix-review-spawn,done,task,repo,review step fails to spawn agent command fmlabmissing
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.md digest_json=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.json actionable=1 total_clusters=1 top_score=3.0
+sources {'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'ok', 'fleet_ledger': 'disabled'}
+actionable_clusters repo review occ 3 tracked= None

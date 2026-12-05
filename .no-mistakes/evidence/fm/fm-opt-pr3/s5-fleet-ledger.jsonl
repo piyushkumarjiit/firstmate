@@ -1,0 +1,9 @@
+{"v":1,"ts":1796498767,"event":"task.dispatched","task":"a1","kind":"ship","project":"/tmp/projects/webapp","harness":"claude","model":"claude-opus-5-5"}
+{"v":1,"ts":1796498767,"event":"task.dispatched","task":"a2","kind":"ship","project":"/tmp/projects/webapp","harness":"claude","model":"claude-opus-5-5"}
+{"v":1,"ts":1796498767,"event":"task.dispatched","task":"a3","kind":"ship","project":"/tmp/projects/webapp","harness":"claude","model":"claude-opus-5-5"}
+{"v":1,"ts":1796498767,"event":"task.status","task":"a1","state":"blocked","key":null,"text":" registry credentials missing for npm publish"}
+{"v":1,"ts":1796498767,"event":"task.status","task":"a1","state":"needs-decision","key":"gate-review","text":" 2 review findings"}
+{"v":1,"ts":1796498767,"event":"task.status","task":"a2","state":"blocked","key":null,"text":" registry credentials missing for npm publish"}
+{"v":1,"ts":1796498767,"event":"task.status","task":"a2","state":"needs-decision","key":"gate-review","text":" 2 review findings"}
+{"v":1,"ts":1796498767,"event":"task.status","task":"a3","state":"blocked","key":null,"text":" registry credentials missing for npm publish"}
+{"v":1,"ts":1796498767,"event":"task.status","task":"a3","state":"blocked","key":null,"text":" registry credentials missing for npm publish"}

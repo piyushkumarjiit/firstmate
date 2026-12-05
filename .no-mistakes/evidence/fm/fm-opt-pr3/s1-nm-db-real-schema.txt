@@ -1,0 +1,22 @@
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.zq4Ss8/out/2026-12-05.md digest_json=/tmp/fm-opt-lab.zq4Ss8/out/2026-12-05.json actionable=4 total_clusters=4 top_score=7.0
+None
+# Optimizer Digest (2026-12-05)
+
+- Status: `ACTIONABLE_CLUSTERS`
+- Window: `7` days
+- Thresholds: occurrences>=3, manual_approvals>=2, failed_minutes>=60
+- Actionable clusters: 4 (total: 4)
+
+| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+| ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+| 7.0 | widget | lint | 3 | 0 | 60.0 | step lint failed |
+| 3.0 | widget | push | 3 | 0 | 0.0 | step push pending |
+| 3.0 | widget | pr | 3 | 0 | 0.0 | step pr pending |
+| 3.0 | widget | ci | 3 | 0 | 0.0 | step ci pending |
+
+## Sample Excerpts
+
+- `c-049343af0c27` (widget / lint): `run run0 step=lint status=failed: step lint failed`
+- `c-991e329781c9` (widget / push): `run run0 step=push status=pending: step push pending`
+- `c-ba54a83ece22` (widget / pr): `run run0 step=pr status=pending: step pr pending`
+- `c-c89abf01da06` (widget / ci): `run run0 step=ci status=pending: step ci pending`

@@ -1,0 +1,4 @@
+### S5 (realistic ULID run ids): drive.log references run ...JNR0 -> state.sqlite skips it (lint occ 3->2); real tasks-axi fallback (markdown, no backlog.md) fails open
+status=NO_ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.zq4Ss8/out5/2026-12-05.md digest_json=/tmp/fm-opt-lab.zq4Ss8/out5/2026-12-05.json actionable=0 total_clusters=1 top_score=0.0
+exit=0
+{'drive_logs': 'ok', 'pipeline_spend': 'disabled', 'no_mistakes_db': 'ok', 'fleet_ledger': 'unavailable: missing'}

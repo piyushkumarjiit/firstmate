@@ -1,0 +1,18 @@
+### S2: fleet ledger (3 tasks + dup record + drive-log task t-d gate park & worker blocker + out-of-window), no backlog
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.zq4Ss8/home2/data/optimizer-digests/2026-12-05.md digest_json=/tmp/fm-opt-lab.zq4Ss8/home2/data/optimizer-digests/2026-12-05.json actionable=1 total_clusters=2 top_score=4.0
+# Optimizer Digest (2026-12-05)
+
+- Status: `ACTIONABLE_CLUSTERS`
+- Window: `7` days
+- Thresholds: occurrences>=3, manual_approvals>=2, failed_minutes>=60
+- Actionable clusters: 1 (total: 2)
+
+| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+| ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+| 4.0 | apiserver | blocked | 4 | 0 | 0.0 | registry credentials missing for docker push |
+
+## Sample Excerpts
+
+- `c-d1c19cc20899` (apiserver / blocked): `blocked: registry credentials missing for docker push`
+{'drive_logs': 'ok', 'pipeline_spend': 'disabled', 'no_mistakes_db': 'unavailable: missing', 'fleet_ledger': 'ok'}
+fleet_ledger apiserver blocked 4 ['t-a', 't-b', 't-c', 't-d']

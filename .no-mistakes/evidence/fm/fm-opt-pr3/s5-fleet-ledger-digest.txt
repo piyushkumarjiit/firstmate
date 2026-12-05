@@ -1,0 +1,6 @@
+== S5 real fleet ledger (dup a3 record, a1 has drive.log) ==
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.md digest_json=/tmp/fmopt-test.jDjBDV/lab/data/optimizer-digests/2026-12-05.json actionable=3 total_clusters=3 top_score=3.0
+sources {'drive_logs': 'ok', 'pipeline_spend': 'ok', 'no_mistakes_db': 'disabled', 'fleet_ledger': 'ok'}
+webapp fleet_ledger blocked occ 3 ['a1', 'a2', 'a3'] registry credentials missing for npm publish
+unknown drive_log review occ 1 ['a1'] parked at gate review
+webapp fleet_ledger needs-decision occ 1 ['a2'] 2 review findings
