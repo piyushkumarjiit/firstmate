@@ -134,6 +134,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-crew-state.sh`       | Print one deterministic current-state line for a crew                                |
 | `fm-nm-run-lib.sh`       | Single owner of shared no-mistakes run-attribution primitives and rules             |
 | `fm-pipeline-spend.sh`   | Attribute a task's no-mistakes pipeline spend to the task and keep it in the private spend ledger |
+| `fm-optimizer.sh`        | Cadence scheduler and watcher check lifecycle for the recurring-failure optimizer; a failed or interrupted digest is recorded in `state/optimizer-state.json`, retried by `poll` at most hourly without moving the cadence due date, and reported as one `optimizer-error:` line per distinct error per day |
 | `fm-optimizer-digest.sh` | Build a deterministic, zero-token recurrence digest from Firstmate's local operational logs, spend and fleet ledgers, and no-mistakes state, enriched with backlog and learnings (known drive.log windowing limitation documented in its header) |
 | `fm-tangle-lib.sh`       | Shared default-branch resolution and primary-checkout tangle classification          |
 | `fm-timeout-lib.sh`      | Single owner of hard-bounded command execution and its fallback watchdog |
