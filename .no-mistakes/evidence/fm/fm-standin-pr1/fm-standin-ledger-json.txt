@@ -1,0 +1,69 @@
+standin: entered session=20261205-182553-1796495153 until=2030-01-01T00:00:00Z max_workers=null source=roles.standin
+$ fm-standin.sh ledger --json
+{
+  "session": {
+    "version": 1,
+    "session_id": "20261205-182553-1796495153",
+    "entered": "2026-12-05T18:25:53Z",
+    "entered_epoch": 1796495153,
+    "end_time": "2030-01-01T00:00:00Z",
+    "end_epoch": 1893456000,
+    "end_behavior": "auto_exit",
+    "auto_exit_on_captain_chat": false,
+    "effective_delegable_classes": [
+      "gate_oversized_diff"
+    ],
+    "effective_max_concurrent_workers": null,
+    "reserve_standin_slot": true,
+    "standin_timeout_seconds": 600,
+    "max_standin_rounds_per_decision": 1,
+    "dispatch_source": "roles.standin",
+    "overrides": {
+      "until": "2030-01-01T00:00:00Z",
+      "max_workers": null,
+      "denied_classes": [],
+      "notes": []
+    },
+    "ledger_path": "state/standin-sessions/20261205-182553-1796495153.jsonl"
+  },
+  "entries": [
+    {
+      "ts": "2026-12-05T18:25:53Z",
+      "epoch": 1796495153,
+      "session_id": "20261205-182553-1796495153",
+      "task_id": "t-1",
+      "repo": "acme/web",
+      "decision_class": "gate_oversized_diff",
+      "question": "ok?",
+      "standin_scout_id": "",
+      "standin_profile": "",
+      "verdict": "FIX",
+      "confidence": "low",
+      "action_taken": "",
+      "evidence": "",
+      "report_path": "",
+      "override_applied": ""
+    },
+    {
+      "ts": "2026-12-05T18:25:53Z",
+      "epoch": 1796495153,
+      "session_id": "20261205-182553-1796495153",
+      "task_id": "t-2",
+      "repo": "acme/web",
+      "decision_class": "fix_escalation_review",
+      "question": "esc?",
+      "standin_scout_id": "",
+      "standin_profile": "",
+      "verdict": "ESCALATE",
+      "confidence": "medium",
+      "action_taken": "",
+      "evidence": "",
+      "report_path": "",
+      "override_applied": ""
+    }
+  ]
+}
+[exit 0]
+standin: exited session=20261205-182553-1796495153 ledger=/tmp/fm-lab.lSGCMw/data/standin-ledger-2026-12-05-20261205-182553-1796495153.md
+$ fm-standin.sh ledger --json --session <sid> (after exit)
+{"sid":"20261205-182553-1796495153","n":2}
