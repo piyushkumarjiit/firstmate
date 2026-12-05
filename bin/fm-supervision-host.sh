@@ -40,7 +40,12 @@
 # the away-posture record state/.afk-contract, read at every close and again
 # when a turn starts: only an away record is away, and no record or quiet
 # mode's record (fm_afk_contract_away_present, bin/fm-afk-contract.sh AWAY OR
-# QUIET) is a present captain. On each actionable close:
+# QUIET) is a present captain. While the stand-in record state/.standin
+# exists (bin/fm-standin.sh), every actionable close is a main-only
+# pass-through through the acknowledged hand-back, posture regardless, adding
+# one supervision-host: standin-expired line the first time a close finds a
+# given session (session_id:end_epoch) expired. Otherwise, on each actionable
+# close:
 #   - attended (no away record): the close reaches main exactly as the arm printed
 #     it, as without the host, unless the supervision session may take it: the
 #     home names a usable engine, its turns have every tool they need, this
