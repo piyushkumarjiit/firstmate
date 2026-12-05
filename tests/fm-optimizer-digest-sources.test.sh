@@ -253,6 +253,8 @@ for i, t in enumerate(("p1", "p2", "p3")):
     rows.append({"v": 1, "ts": now - 900 + i, "event": "task.dispatched", "task": t, "project": "kappa", "kind": "ship"})
     rows.append({"v": 1, "ts": now - 800 + i, "event": "task.status", "task": t, "state": "needs-decision",
                  "key": "gate-review", "text": "review findings"})
+    rows.append({"v": 1, "ts": now - 750 + i, "event": "task.status", "task": t, "state": "blocked",
+                 "key": None, "text": "registry credentials missing"})
 for i, t in enumerate(("q1", "q2")):
     rows.append({"v": 1, "ts": now - 700 + i, "event": "task.dispatched", "task": t, "project": "lambda", "kind": "ship"})
     rec = {"v": 1, "ts": now - 600 + i, "event": "task.status", "task": t, "state": "needs-decision",
@@ -271,8 +273,11 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 allc = d["actionable_clusters"] + d.get("tracked_clusters", [])
 kappa = [c for c in allc if c["repo"] == "kappa"]
-assert [c["source_kind"] for c in kappa] == ["drive_log"], kappa
-assert kappa[0]["occurrences"] == 3, kappa
+park = [c for c in kappa if c["source_kind"] == "drive_log"]
+assert len(park) == 1 and park[0]["occurrences"] == 3, kappa
+blk = [c for c in kappa if c["source_kind"] == "fleet_ledger"]
+assert len(blk) == 1 and blk[0]["step"] == "blocked" and blk[0]["occurrences"] == 3, kappa
+assert "review findings" not in blk[0]["signature"], kappa
 lam = [c for c in allc if c["repo"] == "lambda"]
 assert not lam, lam
 PY
@@ -284,7 +289,7 @@ d = json.load(open(sys.argv[1]))
 lam = [c for c in d["actionable_clusters"] if c["repo"] == "lambda"]
 assert len(lam) == 1 and lam[0]["occurrences"] == 2 and lam[0]["source_kind"] == "fleet_ledger", lam
 PY
-  pass "fleet-ledger skips tasks counted by drive.log, merges per-task keys, and dedups repeated records"
+  pass "fleet-ledger skips gate parks already in drive.log, keeps worker blockers, merges per-task keys, and dedups repeated records"
 }
 
 test_sqlite_reads_and_dedups_drive_log

@@ -473,7 +473,7 @@ if src_ledger:
                 if ts is None or not in_window(ts):
                     continue
                 t_id = str(rec.get("task") or "").strip()
-                if t_id and t_id in drive_task_ids:
+                if t_id in drive_task_ids and str(rec.get("key") or "").startswith("gate-"):
                     continue
                 text = str(rec.get("text") or st).strip()
                 dedup_key = (t_id, str(rec.get("ts")), text)
