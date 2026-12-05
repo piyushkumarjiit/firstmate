@@ -1,0 +1,50 @@
+== S1 absent config -> default off
+  rc=0 present=false enabled=false cadence=weekly secs=604800 lookback=7 max=5 occ=3 appr=2 mins=60 hint='' src=true/true/true/true err=''
+== S2 copy docs example verbatim -> loads, still off
+  rc=0 present=true enabled=false cadence=weekly secs=604800 lookback=7 max=5 occ=3 appr=2 mins=60 hint='recurring failure optimization review' src=true/true/true/true err=''
+== S3 opt in: example with enabled=true
+  rc=0 present=true enabled=true cadence=weekly secs=604800 lookback=7 max=5 occ=3 appr=2 mins=60 hint='recurring failure optimization review' src=true/true/true/true err=''
+  is_enabled: yes
+  digest flags:
+--lookback-days 7 --max-proposals 5 --min-occurrences 3 --min-manual-approvals 2 --min-failed-minutes 60 --drive-logs true --pipeline-spend true --no-mistakes-db true --fleet-ledger true
+  get cadence_seconds=604800 get sources.fleet_ledger=true
+  get bogus rc=1
+== S4 minimal monthly config -> lookback defaults to 30, 2592000s
+  rc=0 present=true enabled=true cadence=monthly secs=2592000 lookback=30 max=5 occ=3 appr=2 mins=60 hint='' src=true/true/true/true err=''
+== S5 FM_CONFIG_OVERRIDE precedence over FM_HOME
+  rc=0 present=true enabled=true cadence=weekly secs=604800 lookback=7 max=2 occ=3 appr=2 mins=60 hint='' src=true/true/true/true err=''
+  path=/tmp/fm-lab.dmGSyu/override/optimizer.json
+  fm_optimizer_config_path=/tmp/fm-lab.dmGSyu/override/optimizer.json
+== S6 adversarial inputs (each must fail closed, enabled=false)
+  [malformed] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - malformed JSON (Expecting property name enclosed in double quotes: line 1 column 18 (char 17))
+  [toplevel-array] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - top-level value must be a JSON object
+  [missing-enabled] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - missing required boolean field 'enabled'
+  [enabled-string] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'enabled' must be a boolean
+  [unknown-top-key] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - unknown top-level key(s): typo
+  [model-pin-key] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - unknown top-level key(s): model
+  [harness-pin-key] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - unknown top-level key(s): harness
+  [cadence-daily] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'cadence' must be 'weekly' or 'monthly'
+  [lookback-0] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'lookback_days' must be an integer between 1 and 365
+  [lookback-366] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'lookback_days' must be an integer between 1 and 365
+  [lookback-bool] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'lookback_days' must be an integer between 1 and 365
+  [lookback-float] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'lookback_days' must be an integer between 1 and 365
+  [max-proposals-6] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'max_proposals' must be an integer between 1 and 5
+  [thresholds-unknown] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - unknown thresholds key(s): min_occurrence
+  [min-occ-0] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'thresholds.min_occurrences' must be an integer >= 1
+  [min-mins-nan] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'thresholds.min_failed_minutes' must be a number >= 1
+  [min-mins-0.5] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'thresholds.min_failed_minutes' must be a number >= 1
+  [hint-newline] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'dispatch_hint' must be null or a single-line non-empty string <= 200 chars
+  [hint-blank] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'dispatch_hint' must be null or a single-line non-empty string <= 200 chars
+  [hint-201] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'dispatch_hint' must be null or a single-line non-empty string <= 200 chars
+  [sources-unknown] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - unknown sources key(s): slack
+  [sources-string] rc=1 enabled=false stderr=OPTIMIZER: invalid config/optimizer.json - field 'sources.drive_logs' must be a boolean
+  [symlink] rc=1 enabled=false err=OPTIMIZER: invalid config/optimizer.json - file must not be a symlink
+  [directory] rc=1 enabled=false err=OPTIMIZER: invalid config/optimizer.json - path is not a regular file
+== S7 accepted edge values
+  rc=0 present=true enabled=true cadence=weekly secs=604800 lookback=7 max=5 occ=3 appr=2 mins=2.5 hint='' src=true/true/false/true err=''
+== S8 reload after failure resets state (stale enable cannot leak)
+  first enabled=true
+  after bad reload rc=1 enabled=false
+== S9 no FM_HOME / FM_CONFIG_OVERRIDE -> error in caller shell
+  load rc=1 err=OPTIMIZER: invalid config/optimizer.json - FM_CONFIG_OVERRIDE or FM_HOME must be set
+  path rc=1 out=OPTIMIZER: invalid config/optimizer.json - FM_CONFIG_OVERRIDE or FM_HOME must be set
