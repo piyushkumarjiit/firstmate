@@ -11,7 +11,6 @@ TMP_ROOT=$(fm_test_tmproot fm-optimizer-digest)
 DIGEST="$ROOT/bin/fm-optimizer-digest.sh"
 NOW=$(date +%s)
 OLD_EPOCH=$((NOW - 10 * 86400))
-TODAY=$(TZ=UTC0 date +%Y-%m-%d)
 
 make_home() {
   local d=$TMP_ROOT/$1
@@ -21,7 +20,11 @@ make_home() {
 
 run_digest() {
   local h=$1; shift
-  FM_HOME="$h" "$DIGEST" --date "$TODAY" "$@"
+  FM_HOME="$h" "$DIGEST" "$@"
+}
+
+latest_digest() {
+  find "$1/data/optimizer-digests" -maxdepth 1 -name "*.$2" 2>/dev/null | sort | tail -n 1
 }
 
 test_empty_data_produces_no_actionable_digest() {
@@ -29,9 +32,9 @@ test_empty_data_produces_no_actionable_digest() {
   h=$(make_home empty)
   out=$(run_digest "$h")
   printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "expected NO_ACTIONABLE_CLUSTERS: $out"
-  [ -f "$h/data/optimizer-digests/$TODAY.json" ] || fail "missing .json digest"
-  [ -f "$h/data/optimizer-digests/$TODAY.md" ] || fail "missing .md digest"
-  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
+  [ -f "$(latest_digest "$h" json)" ] || fail "missing .json digest"
+  [ -f "$(latest_digest "$h" md)" ] || fail "missing .md digest"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["schema"] == "fm-optimizer-digest.v1"
@@ -76,7 +79,7 @@ LOG
 LOG
   out=$(run_digest "$h" --days 7 --min-occurrences 5 --min-manual-approvals 2)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ACTIONABLE_CLUSTERS on 2 approvals: $out"
-  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
+  python3 - "$(latest_digest "$h" json)" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 c = d["actionable_clusters"][0]
@@ -110,7 +113,7 @@ LOG
 
   out=$(run_digest "$h" --min-occurrences 3)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected merged cluster: $out"
-  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
+  python3 - "$(latest_digest "$h" json)" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 errs = [c for c in d["actionable_clusters"] if "<path>" in c["signature"]]
@@ -142,7 +145,7 @@ JSONL
   # Meeting failed_minutes threshold (65 >= 60)
   out=$(run_digest "$h" --min-occurrences 10 --min-manual-approvals 10 --min-failed-minutes 60)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ACTIONABLE_CLUSTERS on failed_minutes: $out"
-  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
+  python3 - "$(latest_digest "$h" json)" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 c = d["actionable_clusters"][0]
@@ -169,7 +172,7 @@ LOG
   done
 
   run_digest "$h" --min-occurrences 3 >/dev/null
-  for f in "$h/data/optimizer-digests/$TODAY.json" "$h/data/optimizer-digests/$TODAY.md"; do
+  for f in "$(latest_digest "$h" json)" "$(latest_digest "$h" md)"; do
     ! grep -q 'ghp_1234567890abcdef' "$f" || fail "ghp_ token leaked in $f"
     ! grep -q 'mySecretTok99' "$f" || fail "Bearer token leaked in $f"
     ! grep -q 'top-secret-codename' "$f" || fail "never-send literal leaked in $f"
@@ -179,7 +182,7 @@ LOG
   # --dry-run writes nothing
   rm -rf "$h/data/optimizer-digests"
   run_digest "$h" --dry-run --min-occurrences 3 >/dev/null
-  [ ! -e "$h/data/optimizer-digests/$TODAY.json" ] || fail "--dry-run wrote json"
+  [ -z "$(latest_digest "$h" json)" ] || fail "--dry-run wrote json"
 
   set +e
   FM_HOME="$h" "$DIGEST" --days 0 >/dev/null 2>&1; rc=$?
@@ -218,7 +221,7 @@ findings[1]{id,severity,file,line,action,description}:
 LOG
   out=$(run_digest "$h" --min-occurrences 3)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected one merged finding cluster: $out"
-  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
+  python3 - "$(latest_digest "$h" json)" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 cs = d["actionable_clusters"]
@@ -275,7 +278,7 @@ test_never_send_term_with_digits_is_scrubbed() {
   done
   printf '%s\n' "acme-1234567" > "$h/config/dispatch-never-send"
   run_digest "$h" --min-occurrences 3 >/dev/null
-  for f in "$h/data/optimizer-digests/$TODAY.json" "$h/data/optimizer-digests/$TODAY.md"; do
+  for f in "$(latest_digest "$h" json)" "$(latest_digest "$h" md)"; do
     ! grep -qi 'acme' "$f" || fail "never-send term with digits leaked in $f"
   done
   pass "never-send terms containing digit runs are scrubbed from signatures and sample_tasks"
