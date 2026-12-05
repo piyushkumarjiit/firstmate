@@ -1055,7 +1055,7 @@ if fm_standin_present "$STATE"; then
     STANDIN_OVERRIDES=$(jq -r '
       [ (if (.overrides.max_workers // null) != null then "max_workers=\(.overrides.max_workers)" else empty end),
         (if ((.overrides.denied_classes // []) | length) > 0 then "denied=\(.overrides.denied_classes | join(","))" else empty end),
-        (if ((.overrides.allowed_classes // []) | length) > 0 then "allowed=\(.overrides.allowed_classes | join(","))" else empty end),
+        (if ((.effective_delegable_classes // []) | length) > 0 then "delegable=\(.effective_delegable_classes | join(","))" else empty end),
         (if ((.overrides.notes // []) | length) > 0 then "notes=\(.overrides.notes | length)" else empty end)
       ] | if length == 0 then "none" else join(",") end
     ' "$STANDIN_PATH" 2>/dev/null || printf 'none')

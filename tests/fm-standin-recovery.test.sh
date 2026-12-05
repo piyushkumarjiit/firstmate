@@ -133,6 +133,28 @@ test_session_start_active_standin_keeps_xmode_cadence() {
   pass "session-start keeps X-mode cadence line while stand-in is active"
 }
 
+test_session_start_shows_allow_override() {
+  local world root home fakebin out
+  world=$(new_world t1a)
+  IFS='|' read -r root home fakebin <<<"$world"
+  seed_standin_home "$home"
+
+  run_standin_at "$home" "2026-12-05T08:00:00Z" enter \
+    --deny-class spec_scope_clarification --until "2026-12-05T16:00:00Z" >/dev/null || fail "enter failed"
+  out=$(run_session_start "$root" "$home" "$fakebin" "2026-12-05T09:00:00Z") || fail "session-start failed"
+  [[ "$out" == *"delegable=gate_oversized_diff,"* || "$out" == *"delegable=gate_oversized_diff)"* ]] \
+    || fail "denied class must be absent from delegable summary: $out"
+
+  run_standin_at "$home" "2026-12-05T09:30:00Z" update-overrides \
+    --allow-class spec_scope_clarification >/dev/null || fail "update-overrides failed"
+  out=$(run_session_start "$root" "$home" "$fakebin" "2026-12-05T10:00:00Z") || fail "session-start failed"
+  local line
+  line=$(grep '^STANDIN: active' <<<"$out")
+  [[ "$line" == *"delegable="*"spec_scope_clarification"* ]] || fail "allow override not visible in STANDIN line: $line"
+  [[ "$line" != *"denied="* ]] || fail "allowed class must no longer be listed as denied: $line"
+  pass "session-start STANDIN line shows the delegable classes after an allow override"
+}
+
 test_session_start_expired_standin() {
   local world root home fakebin out
   world=$(new_world t2)
@@ -219,6 +241,7 @@ test_bearings_projects_standin_summary() {
 
 test_session_start_active_standin
 test_session_start_active_standin_keeps_xmode_cadence
+test_session_start_shows_allow_override
 test_session_start_expired_standin
 test_session_start_corrupt_standin_not_reported_active
 test_session_start_absent_standin
