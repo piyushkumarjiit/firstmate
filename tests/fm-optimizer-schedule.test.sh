@@ -40,6 +40,49 @@ LOG
   done
 }
 
+make_stub_bin() {
+  local dir=$TMP_ROOT/bin-$1
+  cp -R "$ROOT/bin" "$dir"
+  cat > "$dir/fm-optimizer-digest.sh" <<'STUB'
+#!/usr/bin/env bash
+mode_file="$FM_STATE_OVERRIDE/stub-mode"
+printf 'x\n' >> "$FM_STATE_OVERRIDE/stub-calls"
+mode=$(cat "$mode_file" 2>/dev/null || echo ok)
+case "$mode" in
+  fail:*) printf 'fm-optimizer-digest: %s\n' "${mode#fail:}" >&2; exit 1 ;;
+  hang) printf '%s\n' "$$" > "$FM_STATE_OVERRIDE/stub-pid"; exec sleep 30 ;;
+  *) printf 'status=NO_ACTIONABLE_CLUSTERS actionable=0 top_score=0\n' ;;
+esac
+STUB
+  chmod 755 "$dir/fm-optimizer-digest.sh"
+  printf '%s\n' "$dir"
+}
+
+run_stub() {
+  local bin=$1 h=$2; shift 2
+  FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" FM_CONFIG_OVERRIDE="$h/config" \
+    "$bin/fm-optimizer.sh" "$@"
+}
+
+stub_calls() { if [ -f "$1/state/stub-calls" ]; then wc -l < "$1/state/stub-calls" | tr -d ' '; else echo 0; fi; }
+
+state_get() {
+  python3 - "$1/state/optimizer-state.json" "$2" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))
+PY
+}
+
+age_failure() {
+  python3 - "$1/state/optimizer-state.json" <<'PY'
+import json, sys, time
+p = sys.argv[1]
+d = json.load(open(p))
+d["last_failed_at"] = int(time.time()) - 3601
+json.dump(d, open(p, "w"))
+PY
+}
+
 test_arm_and_disarm() {
   local h
   h=$(make_home arm)
@@ -169,6 +212,82 @@ test_poll_lock_contention_and_malformed_dedup() {
   pass "poll exits silently on lock contention and deduplicates config error"
 }
 
+test_poll_digest_failure_records_and_wakes_once() {
+  local h bin out st
+  h=$(make_home digestfail)
+  bin=$(make_stub_bin digestfail)
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+  printf 'fail:ledger row 7 is malformed\n' > "$h/state/stub-mode"
+
+  out=$(run_stub "$bin" "$h" poll) || fail "poll must exit 0 after a digest failure"
+  [ "$out" = "optimizer-error: fm-optimizer-digest: ledger row 7 is malformed" ] \
+    || fail "failing digest should emit one optimizer-error line: $out"
+  [ "$(state_get "$h" last_status)" = failed ] || fail "state must record last_status=failed"
+  [ -n "$(state_get "$h" last_failed_at)" ] || fail "state must record last_failed_at"
+  [ -z "$(state_get "$h" last_run_at)" ] || fail "failure must not advance last_run_at"
+  st=$(run_stub "$bin" "$h" status)
+  printf '%s\n' "$st" | grep -qx 'last_status=failed' || fail "status must show the failure: $st"
+  printf '%s\n' "$st" | grep -qx 'last_error=fm-optimizer-digest: ledger row 7 is malformed' \
+    || fail "status must show the failure reason: $st"
+  printf '%s\n' "$st" | grep -qx 'next_due_at=0' || fail "failure must keep the cadence due date: $st"
+  pass "failing digest is recorded, shown in status, and wakes once"
+}
+
+test_poll_timed_out_digest_is_recorded() {
+  local h bin out st
+  h=$(make_home digesthang)
+  bin=$(make_stub_bin digesthang)
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+  printf 'hang\n' > "$h/state/stub-mode"
+
+  timeout -k 1 2 env FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" \
+    FM_CONFIG_OVERRIDE="$h/config" "$bin/fm-optimizer.sh" poll >/dev/null 2>&1 && fail "hung poll should be cut"
+  kill "$(cat "$h/state/stub-pid")" 2>/dev/null || true
+  [ "$(state_get "$h" last_status)" = failed ] || fail "cut digest must leave last_status=failed"
+  [ "$(state_get "$h" last_error)" = "digest did not complete (timed out or interrupted)" ] \
+    || fail "cut digest must record why: $(state_get "$h" last_error)"
+  st=$(run_stub "$bin" "$h" status)
+  printf '%s\n' "$st" | grep -qx 'last_status=failed' || fail "status must show the cut digest: $st"
+
+  out=$(run_stub "$bin" "$h" poll)
+  [ -z "$out" ] || fail "poll right after a cut digest must back off silently: $out"
+  [ "$(stub_calls "$h")" = 1 ] || fail "poll right after a cut digest must not rerun it"
+  pass "timed-out digest is recorded and backs off"
+}
+
+test_poll_failure_backoff_and_dedup() {
+  local h bin out
+  h=$(make_home digestbackoff)
+  bin=$(make_stub_bin digestbackoff)
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+  printf 'fail:boom\n' > "$h/state/stub-mode"
+
+  out=$(run_stub "$bin" "$h" poll)
+  [ "$out" = "optimizer-error: fm-optimizer-digest: boom" ] || fail "first failure should wake: $out"
+  out=$(run_stub "$bin" "$h" poll)
+  [ -z "$out" ] || fail "poll inside the backoff hour must be silent: $out"
+  [ "$(stub_calls "$h")" = 1 ] || fail "poll inside the backoff hour must not rerun the digest"
+
+  age_failure "$h"
+  out=$(run_stub "$bin" "$h" poll)
+  [ "$(stub_calls "$h")" = 2 ] || fail "poll after the backoff hour must retry the digest"
+  [ -z "$out" ] || fail "same failure on the same day must not wake again: $out"
+
+  printf 'fail:other error\n' > "$h/state/stub-mode"
+  age_failure "$h"
+  out=$(run_stub "$bin" "$h" poll)
+  [ "$out" = "optimizer-error: fm-optimizer-digest: other error" ] || fail "distinct failure should wake: $out"
+
+  printf 'ok\n' > "$h/state/stub-mode"
+  age_failure "$h"
+  out=$(run_stub "$bin" "$h" poll)
+  [ -z "$out" ] || fail "recovered quiet digest should print nothing: $out"
+  [ "$(state_get "$h" last_status)" = NO_ACTIONABLE_CLUSTERS ] || fail "recovery must record digest status"
+  [ -n "$(state_get "$h" last_run_at)" ] || fail "recovery must advance last_run_at"
+  [ -z "$(state_get "$h" last_error)" ] || fail "recovery must clear last_error"
+  pass "digest failure backs off hourly and wakes once per distinct error per day"
+}
+
 test_bootstrap_integration() {
   local h out
   h=$(make_home boot)
@@ -192,4 +311,7 @@ test_poll_disabled_and_not_due
 test_poll_due_quiet_and_actionable_wake_dedup
 test_run_force_and_status
 test_poll_lock_contention_and_malformed_dedup
+test_poll_digest_failure_records_and_wakes_once
+test_poll_timed_out_digest_is_recorded
+test_poll_failure_backoff_and_dedup
 test_bootstrap_integration
