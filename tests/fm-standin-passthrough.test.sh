@@ -130,6 +130,30 @@ test_standin_expired_notice_fires_once() {
   pass "standin-expired notice fires once per session on the first wake after end_time"
 }
 
+test_standin_expired_notice_fires_again_after_extension() {
+  local home
+  home=$(make_home standin-extended attended)
+  write_standin_setup "$home" "2020-01-01T00:00:00Z"
+  echo handle >"$home/stub-mode"
+  start_session "$home"
+
+  park_again "$home"
+  append_status "$home" 'first wake after expiry'
+  wait_until_deadline 60 host_exited "$home" || fail "standin extended: first wake did not exit to main"
+  assert_re '^supervision-host: standin-expired$' "$home/host.out" "standin extended: first wake must emit standin-expired"
+  main_drain_and_ack "$home"
+
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    "$STANDIN" update-overrides --until "2020-06-01T00:00:00Z" >/dev/null || fail "standin extended: update-overrides --until failed"
+
+  park_again "$home"
+  append_status "$home" 'wake after the extended end time'
+  wait_until_deadline 60 host_exited "$home" || fail "standin extended: wake after extension did not exit to main"
+  assert_re '^supervision-host: standin-expired$' "$home/host.out" "standin extended: new end time must emit standin-expired again"
+  main_drain_and_ack "$home"
+  pass "standin-expired notice fires again once an extended end time passes"
+}
+
 test_pi_branch_dispatch_main_only_while_standin_active() {
   local home offer_out scope_out
   home=$(make_home standin-pi attended)
@@ -179,5 +203,6 @@ test_normal_behavior_restored_after_standin_exit() {
 test_supervision_host_passthrough_while_standin_active
 test_warm_compact_fires_while_standin_active
 test_standin_expired_notice_fires_once
+test_standin_expired_notice_fires_again_after_extension
 test_pi_branch_dispatch_main_only_while_standin_active
 test_normal_behavior_restored_after_standin_exit

@@ -1276,11 +1276,12 @@ while :; do
   fi
   if fm_standin_present "$STATE"; then
     EXPIRED_LINE=
-    if fm_standin_expired "$STATE"; then
-      STANDIN_SID=$(fm_standin_field "$STATE" session_id 2>/dev/null || fm_standin_field "$STATE" end_epoch 2>/dev/null || printf '1')
+    if fm_standin_expired "$STATE" \
+      && STANDIN_SID=$(fm_standin_field "$STATE" session_id 2>/dev/null) \
+      && STANDIN_END=$(fm_standin_field "$STATE" end_epoch 2>/dev/null); then
       NOTIFIED_SID=$(cat "$STATE/.standin-expired-notified" 2>/dev/null || true)
-      if [ "$NOTIFIED_SID" != "$STANDIN_SID" ]; then
-        printf '%s\n' "$STANDIN_SID" > "$STATE/.standin-expired-notified" 2>/dev/null || true
+      if [ "$NOTIFIED_SID" != "$STANDIN_SID:$STANDIN_END" ]; then
+        printf '%s\n' "$STANDIN_SID:$STANDIN_END" > "$STATE/.standin-expired-notified" 2>/dev/null || true
         EXPIRED_LINE="supervision-host: standin-expired"
       fi
     fi
@@ -1289,6 +1290,7 @@ while :; do
     leave_successor_for_main
     PASS_THROUGH_RC=$?
     if [ "$PASS_THROUGH_RC" -eq 2 ]; then
+      [ -z "$EXPIRED_LINE" ] || printf '%s\n' "$EXPIRED_LINE"
       printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
       exit 1
     fi
