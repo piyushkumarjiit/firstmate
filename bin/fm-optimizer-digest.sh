@@ -83,7 +83,7 @@ export OPT_DRY_RUN="$DRY_RUN" OPT_TIMEOUT="${FM_OPTIMIZER_TIMEOUT:-20}"
 exec python3 - <<'PY'
 from __future__ import annotations
 from contextlib import closing
-import datetime as dt, glob, hashlib, json, os, re, signal, sqlite3, subprocess, sys, tempfile
+import csv, datetime as dt, glob, hashlib, json, os, re, signal, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 
 def fail(msg: str) -> None:
@@ -206,6 +206,7 @@ def add_event(repo: str, kind: str, step: str, raw_sig: str, occ: int = 0, app: 
 
 task_to_repo: dict[str, str] = {}
 drive_run_ids: set[str] = set()
+drive_task_ids: set[str] = set()
 sources_status = {
     "drive_logs": "ok" if src_drive else "disabled",
     "pipeline_spend": "ok" if src_spend else "disabled",
@@ -291,6 +292,7 @@ if src_drive and data_dir.is_dir():
         except OSError:
             continue
         task_id = lp.parent.name
+        drive_task_ids.add(task_id)
         repo = task_to_repo.get(task_id) or repo_from_meta(task_id)
         if not repo:
             for ln in lines:
@@ -460,6 +462,7 @@ if src_ledger:
                     ledger_recs.append(rec)
                     if rec.get("event") == "task.dispatched" and rec.get("task") and rec.get("project"):
                         task_to_repo[str(rec["task"])] = repo_name(str(rec["project"]))
+            ledger_seen: set[tuple[str, str, str]] = set()
             for rec in ledger_recs:
                 if rec.get("event") != "task.status":
                     continue
@@ -470,10 +473,15 @@ if src_ledger:
                 if ts is None or not in_window(ts):
                     continue
                 t_id = str(rec.get("task") or "").strip()
-                repo = task_to_repo.get(t_id) or (repo_from_meta(t_id) if t_id else None) or "unknown"
-                step = str(rec.get("key") or st).strip() or st
+                if t_id and t_id in drive_task_ids:
+                    continue
                 text = str(rec.get("text") or st).strip()
-                add_event(repo, "fleet_ledger", step, text, occ=1, task_id=t_id or None, excerpt=f"{st}: {text}")
+                dedup_key = (t_id, str(rec.get("ts")), text)
+                if dedup_key in ledger_seen:
+                    continue
+                ledger_seen.add(dedup_key)
+                repo = task_to_repo.get(t_id) or (repo_from_meta(t_id) if t_id else None) or "unknown"
+                add_event(repo, "fleet_ledger", st, text, occ=1, task_id=t_id or None, excerpt=f"{st}: {text}")
         except OSError:
             sources_status["fleet_ledger"] = "unavailable: read error"
 
@@ -489,13 +497,30 @@ if backlog_path.is_file() and not backlog_path.is_symlink():
         backlog_lines = backlog_path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         pass
-elif (config_dir / "tasks-backend").is_file() and Path(os.environ.get("OPT_TASKS_AXI", "")).is_file():
+else:
+    backend_file = config_dir / "backlog-backend"
     try:
-        res = subprocess.run([os.environ["OPT_TASKS_AXI"], "list"], capture_output=True, text=True, timeout=5, check=False)
-        if res.returncode == 0:
-            backlog_lines = res.stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
-        pass
+        backend = "".join(backend_file.read_text(encoding="utf-8", errors="replace").split()) if backend_file.is_file() else ""
+    except OSError:
+        backend = ""
+    if backend != "manual" and Path(os.environ.get("OPT_TASKS_AXI", "")).is_file():
+        try:
+            res = subprocess.run([os.environ["OPT_TASKS_AXI"], "list"], capture_output=True, text=True, timeout=5, check=False)
+            toon_cols: list[str] = []
+            for ln in (res.stdout.splitlines() if res.returncode == 0 else []):
+                m_tasks = re.match(r"^\s*tasks\[\d+\]\{([^}]*)\}:", ln)
+                if m_tasks:
+                    toon_cols = [c.strip() for c in m_tasks.group(1).split(",")]
+                    continue
+                if not ln.startswith(" ") or not ln.strip():
+                    toon_cols = []
+                if not toon_cols:
+                    continue
+                row = dict(zip(toon_cols, next(csv.reader([ln.strip()]), [])))
+                if row.get("id") and row.get("state") != "done":
+                    open_backlog.append((row["id"], f"{row.get('title', '')} {row.get('repo', '')}".lower()))
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 cur_tid, cur_buf = None, []
 for ln in backlog_lines:

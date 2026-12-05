@@ -189,7 +189,107 @@ PY
   pass "backlog.md suppresses tracked clusters and learnings.md tags workaround without suppressing"
 }
 
+test_tasks_axi_backlog_fallback_suppresses_tracked() {
+  local d fakebin out
+  d=$(make_home axi)
+  fakebin=$(fm_fakebin "$d")
+  cat > "$fakebin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = list ] || exit 0
+printf 'count: 2\n'
+printf 'tasks[2]{id,state,kind,repo,title}:\n'
+printf '  fix-sigma-build,queued,ship,sigma,"Fix missing container registry credentials, sigma build gate"\n'
+printf '  old-theta,done,ship,theta,"theta test gate flaky port bind timeout"\n'
+SH
+  chmod +x "$fakebin/tasks-axi"
+  for t in a1 a2 a3 b1 b2 b3; do
+    mkdir -p "$d/home/data/$t"
+    case $t in
+      a*) fm_write_meta "$d/home/state/$t.meta" "project=sigma"
+          printf '%s\n' "[fm-deliver] Parked at gate 'build', appended needs-decision to state/task.status" \
+            "error: missing container registry credentials" > "$d/home/data/$t/drive.log" ;;
+      b*) fm_write_meta "$d/home/state/$t.meta" "project=theta"
+          printf '%s\n' "[fm-deliver] Parked at gate 'test', appended needs-decision to state/task.status" \
+            "error: flaky port bind timeout on worker" > "$d/home/data/$t/drive.log" ;;
+    esac
+  done
+
+  out=$(PATH="$fakebin:$PATH" run_digest "$d" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected theta actionable: $out"
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+tracked = {c["repo"]: c["tracked"] for c in d["tracked_clusters"]}
+assert tracked.get("sigma") == "fix-sigma-build", d["tracked_clusters"]
+act = {c["repo"] for c in d["actionable_clusters"]}
+assert "sigma" not in act and "theta" in act, act
+PY
+
+  printf 'manual\n' > "$d/home/config/backlog-backend"
+  rm -rf "$d/home/data/optimizer-digests"
+  PATH="$fakebin:$PATH" run_digest "$d" --min-occurrences 3 >/dev/null
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert not d["tracked_clusters"], d["tracked_clusters"]
+assert {"sigma", "theta"} <= {c["repo"] for c in d["actionable_clusters"]}, d["actionable_clusters"]
+PY
+  pass "tasks-axi backlog fallback marks open TOON rows as tracked; manual backend skips it"
+}
+
+test_fleet_ledger_skips_drive_log_tasks_and_dedups() {
+  local d out
+  d=$(make_home ledger_dedup)
+  for t in p1 p2 p3; do
+    mkdir -p "$d/home/data/$t"
+    fm_write_meta "$d/home/state/$t.meta" "project=kappa"
+    printf '%s\n' "[fm-deliver] Parked at gate 'review', appended needs-decision to state/task.status" > "$d/home/data/$t/drive.log"
+  done
+  python3 - "$d/home/state/fleet-ledger.jsonl" "$NOW" <<'PY'
+import json, sys
+path, now = sys.argv[1], int(sys.argv[2])
+rows = []
+for i, t in enumerate(("p1", "p2", "p3")):
+    rows.append({"v": 1, "ts": now - 900 + i, "event": "task.dispatched", "task": t, "project": "kappa", "kind": "ship"})
+    rows.append({"v": 1, "ts": now - 800 + i, "event": "task.status", "task": t, "state": "needs-decision",
+                 "key": "gate-review", "text": "review findings"})
+for i, t in enumerate(("q1", "q2")):
+    rows.append({"v": 1, "ts": now - 700 + i, "event": "task.dispatched", "task": t, "project": "lambda", "kind": "ship"})
+    rec = {"v": 1, "ts": now - 600 + i, "event": "task.status", "task": t, "state": "needs-decision",
+           "key": f"paused-overdue-{t}", "text": "paused past deadline"}
+    rows.append(rec)
+    rows.append(dict(rec))
+with open(path, "w") as fh:
+    for r in rows:
+        fh.write(json.dumps(r) + "\n")
+PY
+
+  out=$(run_digest "$d" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected drive_log kappa cluster: $out"
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+allc = d["actionable_clusters"] + d.get("tracked_clusters", [])
+kappa = [c for c in allc if c["repo"] == "kappa"]
+assert [c["source_kind"] for c in kappa] == ["drive_log"], kappa
+assert kappa[0]["occurrences"] == 3, kappa
+lam = [c for c in allc if c["repo"] == "lambda"]
+assert not lam, lam
+PY
+
+  run_digest "$d" --min-occurrences 2 >/dev/null
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+lam = [c for c in d["actionable_clusters"] if c["repo"] == "lambda"]
+assert len(lam) == 1 and lam[0]["occurrences"] == 2 and lam[0]["source_kind"] == "fleet_ledger", lam
+PY
+  pass "fleet-ledger skips tasks counted by drive.log, merges per-task keys, and dedups repeated records"
+}
+
 test_sqlite_reads_and_dedups_drive_log
 test_sqlite_missing_and_partial_schema_fail_open
 test_fleet_ledger_clusters_direct_pr_blocks
 test_backlog_and_learnings_cross_reference
+test_tasks_axi_backlog_fallback_suppresses_tracked
+test_fleet_ledger_skips_drive_log_tasks_and_dedups
