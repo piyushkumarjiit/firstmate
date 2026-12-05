@@ -148,10 +148,18 @@ test_poll_lock_contention_and_malformed_dedup() {
   local h out out2
   h=$(make_home lock)
   printf '{"enabled": true}\n' > "$h/config/optimizer.json"
+  seed_actionable_drivelogs "$h"
   fm_lock_try_acquire "$h/state/.optimizer.lock" || fail "test could not acquire lock"
   out=$(run_opt "$h" poll)
   fm_lock_release "$h/state/.optimizer.lock" || true
   [ -z "$out" ] || fail "poll under lock contention should exit 0 silently: $out"
+  [ ! -e "$h/state/optimizer-state.json" ] || fail "poll under lock contention must not write state"
+  [ ! -e "$h/data/optimizer-digests" ] || fail "poll under lock contention must not run the digest"
+  out=$(run_opt "$h" poll)
+  case "$out" in
+    optimizer-due\ *) ;;
+    *) fail "poll after lock release should run the due digest: $out" ;;
+  esac
 
   printf '{"enabled": "not-a-bool"}\n' > "$h/config/optimizer.json"
   out=$(run_opt "$h" poll)
