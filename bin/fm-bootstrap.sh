@@ -1854,6 +1854,25 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ]; then
     "$SCRIPT_DIR/fm-pr-health.sh" arm >/dev/null \
       || echo "MISSING: the PR health monitor could not be armed; owned PRs are not watched"
   fi
+  if local_phase && [ -d "$STATE" ] && [ -x "$SCRIPT_DIR/fm-optimizer.sh" ] \
+    && [ -f "$SCRIPT_DIR/fm-optimizer-config-lib.sh" ]; then
+    # shellcheck source=bin/fm-optimizer-config-lib.sh
+    . "$SCRIPT_DIR/fm-optimizer-config-lib.sh"
+    if [ -e "$CONFIG/optimizer.json" ] || [ -L "$CONFIG/optimizer.json" ]; then
+      if fm_optimizer_config_load "$CONFIG" 2>/dev/null; then
+        if fm_optimizer_config_is_enabled; then
+          "$SCRIPT_DIR/fm-optimizer.sh" arm >/dev/null 2>&1 \
+            || echo "MISSING: optimizer check could not be armed"
+        elif [ -e "$STATE/optimizer.check.sh" ] || [ -L "$STATE/optimizer.check.sh" ]; then
+          "$SCRIPT_DIR/fm-optimizer.sh" disarm >/dev/null 2>&1 || true
+        fi
+      else
+        printf '%s\n' "${FM_OPTIMIZER_CONFIG_ERROR:-OPTIMIZER: invalid config/optimizer.json - unknown error}"
+      fi
+    elif [ -e "$STATE/optimizer.check.sh" ] || [ -L "$STATE/optimizer.check.sh" ]; then
+      "$SCRIPT_DIR/fm-optimizer.sh" disarm >/dev/null 2>&1 || true
+    fi
+  fi
   if [ -n "$fleet_sync_pid" ]; then
     wait "$fleet_sync_pid" || true
     cat "$fleet_sync_out"

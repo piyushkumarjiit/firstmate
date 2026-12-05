@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Behavioral tests for bin/fm-optimizer.sh and bin/fm-bootstrap.sh optimizer
+# auto-arm/disarm and config validation.
+set -eu
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=bin/fm-pr-lib.sh
+. "$ROOT/bin/fm-pr-lib.sh"
+# shellcheck source=bin/fm-check-lib.sh
+. "$ROOT/bin/fm-check-lib.sh"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$ROOT/bin/fm-wake-lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-optimizer-schedule)
+OPT="$ROOT/bin/fm-optimizer.sh"
+
+make_home() {
+  local h=$TMP_ROOT/$1
+  mkdir -p "$h/config" "$h/data" "$h/state"
+  printf '%s\n' manual > "$h/config/backlog-backend"
+  printf '%s\n' "$h"
+}
+
+run_opt() {
+  local h=$1; shift
+  FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" FM_CONFIG_OVERRIDE="$h/config" \
+    "$OPT" "$@"
+}
+
+seed_actionable_drivelogs() {
+  local h=$1 i
+  for i in 1 2 3; do
+    mkdir -p "$h/data/t$i"
+    fm_write_meta "$h/state/t$i.meta" "project=/tmp/repos/alpha"
+    cat > "$h/data/t$i/drive.log" <<LOG
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/t$i.status
+[fm-deliver] Running respond in /tmp/wt$i: no-mistakes axi respond --step review --action approve
+LOG
+  done
+}
+
+test_arm_and_disarm() {
+  local h
+  h=$(make_home arm)
+  if run_opt "$h" arm >/dev/null 2>&1; then
+    fail "arm must fail when config/optimizer.json is absent"
+  fi
+  printf '{"enabled": false}\n' > "$h/config/optimizer.json"
+  if run_opt "$h" arm >/dev/null 2>&1; then
+    fail "arm must fail when enabled=false"
+  fi
+  printf '{"enabled": true}\n' > "$h/config/optimizer.json"
+  run_opt "$h" arm >/dev/null || fail "arm should succeed when enabled=true"
+  [ -x "$h/state/optimizer.check.sh" ] || fail "missing state/optimizer.check.sh"
+  [ -f "$h/state/optimizer.check-trust" ] || fail "missing state/optimizer.check-trust"
+  fm_custom_check_registered "$h/state" optimizer || fail "optimizer check not registered"
+
+  run_opt "$h" disarm >/dev/null || fail "disarm should succeed"
+  [ ! -e "$h/state/optimizer.check.sh" ] || fail "disarm did not remove optimizer.check.sh"
+  [ ! -e "$h/state/optimizer.check-trust" ] || fail "disarm did not remove optimizer.check-trust"
+  run_opt "$h" disarm >/dev/null || fail "disarm should be idempotent"
+  pass "arm/disarm manage trust-bound state/optimizer.check.sh"
+}
+
+test_poll_disabled_and_not_due() {
+  local h out now
+  h=$(make_home notdue)
+  out=$(run_opt "$h" poll)
+  [ -z "$out" ] || fail "poll when absent should be silent: $out"
+
+  printf '{"enabled": false}\n' > "$h/config/optimizer.json"
+  out=$(run_opt "$h" poll)
+  [ -z "$out" ] || fail "poll when disabled should be silent: $out"
+
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+  now=$(date +%s)
+  printf '{"version":1,"last_run_at":%s,"last_digest_date":"2026-01-01","last_digest_md":"data/optimizer-digests/2026-01-01.md","last_status":"NO_ACTIONABLE_CLUSTERS","last_actionable_count":0,"last_wake_digest":""}\n' \
+    "$((now - 60))" > "$h/state/optimizer-state.json"
+  out=$(run_opt "$h" poll)
+  [ -z "$out" ] || fail "poll when not due should be silent: $out"
+  [ ! -d "$h/data/optimizer-digests" ] || fail "poll when not due must not run digest"
+  pass "poll is silent no-op when disabled or not due"
+}
+
+test_poll_due_quiet_and_actionable_wake_dedup() {
+  local h out out2 today
+  h=$(make_home poll)
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+
+  out=$(run_opt "$h" poll)
+  [ -z "$out" ] || fail "poll with no actionable clusters should print nothing: $out"
+  [ -f "$h/state/optimizer-state.json" ] || fail "poll did not write state/optimizer-state.json"
+  grep -q '"last_status": "NO_ACTIONABLE_CLUSTERS"' "$h/state/optimizer-state.json" \
+    || fail "state missing NO_ACTIONABLE_CLUSTERS"
+
+  # Make it due again and seed actionable clusters
+  seed_actionable_drivelogs "$h"
+  python3 - "$h/state/optimizer-state.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["last_run_at"] = 0
+json.dump(d, open(p, "w"))
+PY
+  out=$(run_opt "$h" poll)
+  today=$(TZ=UTC0 date -u +%Y-%m-%d 2>/dev/null || TZ=UTC0 date +%Y-%m-%d)
+  case "$out" in
+    "optimizer-due digest=data/optimizer-digests/${today}.md clusters=1 top_score="*) ;;
+    *) fail "unexpected actionable poll output: $out" ;;
+  esac
+
+  # Second poll on same day even with last_run_at=0 must not duplicate wake
+  python3 - "$h/state/optimizer-state.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["last_run_at"] = 0
+json.dump(d, open(p, "w"))
+PY
+  out2=$(run_opt "$h" poll)
+  [ -z "$out2" ] || fail "second poll on same day duplicated wake: $out2"
+  pass "poll updates state, gates quiet runs, and deduplicates same-day wakes"
+}
+
+test_run_force_and_status() {
+  local h out st
+  h=$(make_home runforce)
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+  seed_actionable_drivelogs "$h"
+  out=$(run_opt "$h" run)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "initial run failed: $out"
+
+  out=$(run_opt "$h" run)
+  printf '%s\n' "$out" | grep -q 'status=SKIPPED_NOT_DUE' || fail "non-forced run should skip when not due: $out"
+
+  out=$(run_opt "$h" run --force)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "run --force should bypass cadence: $out"
+
+  st=$(run_opt "$h" status)
+  printf '%s\n' "$st" | grep -q '^enabled=true$' || fail "status missing enabled=true: $st"
+  printf '%s\n' "$st" | grep -q '^cadence=weekly$' || fail "status missing cadence=weekly: $st"
+  printf '%s\n' "$st" | grep -q '^armed=false$' || fail "status missing armed=false: $st"
+  pass "run --force bypasses cadence and status reports state"
+}
+
+test_poll_lock_contention_and_malformed_dedup() {
+  local h out out2
+  h=$(make_home lock)
+  printf '{"enabled": true}\n' > "$h/config/optimizer.json"
+  fm_lock_try_acquire "$h/state/.optimizer.lock" || fail "test could not acquire lock"
+  out=$(run_opt "$h" poll)
+  fm_lock_release "$h/state/.optimizer.lock" || true
+  [ -z "$out" ] || fail "poll under lock contention should exit 0 silently: $out"
+
+  printf '{"enabled": "not-a-bool"}\n' > "$h/config/optimizer.json"
+  out=$(run_opt "$h" poll)
+  printf '%s\n' "$out" | grep -q '^optimizer-config-error: ' || fail "expected optimizer-config-error: $out"
+  out2=$(run_opt "$h" poll)
+  [ -z "$out2" ] || fail "repeated poll with unchanged malformed config should not repeat error: $out2"
+  pass "poll exits silently on lock contention and deduplicates config error"
+}
+
+test_bootstrap_integration() {
+  local h out
+  h=$(make_home boot)
+  printf '{"enabled": true}\n' > "$h/config/optimizer.json"
+  out=$(FM_HOME="$h" FM_ROOT_OVERRIDE="$h" "$ROOT/bin/fm-bootstrap.sh" --local-only)
+  fm_custom_check_registered "$h/state" optimizer || fail "bootstrap did not arm optimizer when enabled (out=$out)"
+
+  printf '{"enabled": false}\n' > "$h/config/optimizer.json"
+  out=$(FM_HOME="$h" FM_ROOT_OVERRIDE="$h" "$ROOT/bin/fm-bootstrap.sh" --local-only)
+  [ ! -e "$h/state/optimizer.check.sh" ] || fail "bootstrap did not disarm optimizer when disabled"
+
+  printf '{bad json\n' > "$h/config/optimizer.json"
+  out=$(FM_HOME="$h" FM_ROOT_OVERRIDE="$h" "$ROOT/bin/fm-bootstrap.sh" --local-only)
+  printf '%s\n' "$out" | grep -q '^OPTIMIZER: invalid config/optimizer.json - ' \
+    || fail "bootstrap did not emit OPTIMIZER: invalid diagnostic: $out"
+  pass "fm-bootstrap.sh validates config and auto-arms/disarms optimizer"
+}
+
+test_arm_and_disarm
+test_poll_disabled_and_not_due
+test_poll_due_quiet_and_actionable_wake_dedup
+test_run_force_and_status
+test_poll_lock_contention_and_malformed_dedup
+test_bootstrap_integration
