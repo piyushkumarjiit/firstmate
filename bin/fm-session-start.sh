@@ -1159,10 +1159,13 @@ EOF
 Stand-in mode is active. Load the standin skill, reconcile any in-flight
 stand-in scouts, and follow the supervision operating instructions block above
 for harness '$PRIMARY_HARNESS'.
-
 EOF
+    if [ "$X_MODE_PRESENT" -eq 1 ]; then
+      echo "X mode is active, so the emitted block's cadence instruction applies."
+    fi
+    echo
   fi
-elif [ -f "$CONFIG/x-mode.env" ]; then
+elif [ "$X_MODE_PRESENT" -eq 1 ]; then
   cat <<EOF
 Follow the supervision operating instructions block above for harness '$PRIMARY_HARNESS'.
 X mode is active, so the emitted block's cadence instruction applies.
