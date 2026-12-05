@@ -214,6 +214,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-supervisor-target-lib.sh"
 # shellcheck source=bin/fm-warm-compact-lib.sh
 . "$SCRIPT_DIR/fm-warm-compact-lib.sh"
+# shellcheck source=bin/fm-standin-lib.sh
+. "$SCRIPT_DIR/fm-standin-lib.sh"
 
 FIRST_ARM_RESTART=0
 case "${1:-}" in
@@ -1270,6 +1272,27 @@ while :; do
   if [ -e "$STATE/.afk" ]; then
     log_line "pass-through	the away daemon's flag exists	$(printf '%s\n' "$REASON" | head -n 1)"
     emit
+    exit 0
+  fi
+  if fm_standin_present "$STATE"; then
+    EXPIRED_LINE=
+    if fm_standin_expired "$STATE"; then
+      STANDIN_SID=$(fm_standin_field "$STATE" session_id 2>/dev/null || fm_standin_field "$STATE" end_epoch 2>/dev/null || printf '1')
+      NOTIFIED_SID=$(cat "$STATE/.standin-expired-notified" 2>/dev/null || true)
+      if [ "$NOTIFIED_SID" != "$STANDIN_SID" ]; then
+        printf '%s\n' "$STANDIN_SID" > "$STATE/.standin-expired-notified" 2>/dev/null || true
+        EXPIRED_LINE="supervision-host: standin-expired"
+      fi
+    fi
+    log_line "pass-through	standin	$(printf '%s\n' "$REASON" | head -n 1)"
+    acknowledged_handback ${EXPIRED_LINE:+"$EXPIRED_LINE"}
+    leave_successor_for_main
+    PASS_THROUGH_RC=$?
+    if [ "$PASS_THROUGH_RC" -eq 2 ]; then
+      printf 'watcher: FAILED - the main-only hand-back could not restore watcher downtime\n'
+      exit 1
+    fi
+    emit ${EXPIRED_LINE:+"$EXPIRED_LINE"}
     exit 0
   fi
   # Attended: the close reaches main exactly as the plain arm delivers it,

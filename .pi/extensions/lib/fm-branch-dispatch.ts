@@ -43,6 +43,16 @@ export function afkPostureRecordPresent(state: string): boolean {
   }
 }
 
+export const STANDIN_POSTURE_FILE = ".standin";
+
+export function standinPostureRecordPresent(state: string): boolean {
+  try {
+    return statSync(join(state, STANDIN_POSTURE_FILE)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 // The per-wake prompt every supervision-branch host sends: the Pi branch
 // extension, and the supervision host off Pi (bin/fm-supervision-host.sh,
 // through bin/fm-branch-dispatch.mjs), so the wake text has one owner. The
@@ -380,6 +390,20 @@ export function scopeForUnreadWake(state: string, heartbeat: boolean, afk = fals
 
   const rows = queue.split(/\r?\n/).filter((line) => line.length > 0);
   if (rows.length === 0) return EMPTY_SCOPE;
+  if (standinPostureRecordPresent(state)) {
+    return {
+      status: "unsafe",
+      eligible: false,
+      projects: [],
+      eligibleSeqs: [],
+      eligibleTasks: [],
+      corrupted: false,
+      needsDecisionKeys: [],
+      checkSeqs: [],
+      heartbeatSeqs: [],
+      taskByWakeKey: {},
+    };
+  }
 
   const projects = new Set<string>();
   const metadata = new Map<string, string>();
