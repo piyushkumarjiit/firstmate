@@ -1,0 +1,139 @@
+=== S1: empty home -> NO_ACTIONABLE_CLUSTERS ===
+$ fm-optimizer-digest.sh --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/out0
+status=NO_ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/out0/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/out0/2026-11-22.json actionable=0 total_clusters=0 top_score=0.0
+exit=0
+# Optimizer Digest (2026-11-22)
+
+- Status: `NO_ACTIONABLE_CLUSTERS`
+- Window: `7` days
+- Thresholds: occurrences>=3, manual_approvals>=2, failed_minutes>=60
+- Actionable clusters: 0 (total: 0)
+
+No actionable clusters met the configured thresholds.
+
+=== S2: recurring review finding across 3 tasks + spend failures -> actionable ===
+$ fm-optimizer-digest.sh --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/out1
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/out1/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/out1/2026-11-22.json actionable=1 total_clusters=3 top_score=3.0
+exit=0
+# Optimizer Digest (2026-11-22)
+
+- Status: `ACTIONABLE_CLUSTERS`
+- Window: `7` days
+- Thresholds: occurrences>=3, manual_approvals>=2, failed_minutes>=60
+- Actionable clusters: 1 (total: 3)
+
+| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+| ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+| 3.0 | widget | review | 3 | 0 | 0.0 | missing quote around $var at <path>:<n> token=[redacted] |
+
+## Sample Excerpts
+
+- `c-c6488852890c` (widget / review): `F1,warning,bin/x.sh,12,Missing quote around $VAR at ~/.treehouse/wt-t1/bin/x.sh:12 token=[REDACTED]`
+{
+ "summary": {
+  "actionable_count": 1,
+  "tracked_count": 0,
+  "total_clusters": 3,
+  "top_score": 3.0
+ },
+ "sources_status": {
+  "drive_logs": "ok",
+  "pipeline_spend": "ok",
+  "no_mistakes_db": "skipped: pr3",
+  "fleet_ledger": "skipped: pr3"
+ },
+ "clusters": [
+  {
+   "repo": "widget",
+   "source_kind": "drive_log",
+   "step": "review",
+   "signature": "missing quote around $var at <path>:<n> token=[redacted]",
+   "occurrences": 3,
+   "manual_approvals": 0,
+   "failed_minutes": 0.0,
+   "sample_tasks": [
+    "t1",
+    "t2",
+    "t3"
+   ],
+   "sample_excerpts": [
+    "F1,warning,bin/x.sh,12,Missing quote around $VAR at ~/.treehouse/wt-t1/bin/x.sh:12 token=[REDACTED]",
+    "F1,warning,bin/x.sh,12,Missing quote around $VAR at ~/.treehouse/wt-t2/bin/x.sh:12 token=[REDACTED]"
+   ]
+  }
+ ]
+}
+--- leak check (expect no ghp_ / ~ / old run 99999999):
+/tmp/fm-opt-lab.pfnWDL/out1/2026-11-22.json:2
+/tmp/fm-opt-lab.pfnWDL/out1/2026-11-22.md:1
+
+=== S3: respond failed then retry -> exactly 1 approval ===
+$ fm-optimizer-digest.sh --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/out3 --min-manual-approvals 1
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/out3/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/out3/2026-11-22.json actionable=1 total_clusters=1 top_score=4.0
+exit=0
+[('review', 1, 1)]
+
+=== S4: --action=approve with no Resolved, then a new Park -> review approval kept ===
+$ fm-optimizer-digest.sh --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/out4 --min-manual-approvals 1 --min-occurrences 1
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/out4/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/out4/2026-11-22.json actionable=2 total_clusters=2 top_score=4.0
+exit=0
+[('document', 1, 0), ('review', 1, 1)]
+
+=== S5: drive.log with mtime outside window is ignored; --no-drive-logs disables ===
+$ fm-optimizer-digest.sh --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/out5
+status=NO_ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/out5/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/out5/2026-11-22.json actionable=0 total_clusters=0 top_score=0.0
+exit=0
+$ fm-optimizer-digest.sh --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/out5b
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/out5b/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/out5b/2026-11-22.json actionable=1 total_clusters=1 top_score=3.0
+exit=0
+$ fm-optimizer-digest.sh --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/out5c --no-drive-logs
+status=NO_ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/out5c/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/out5c/2026-11-22.json actionable=0 total_clusters=0 top_score=0.0
+exit=0
+{'drive_logs': 'disabled', 'pipeline_spend': 'ok', 'no_mistakes_db': 'skipped: pr3', 'fleet_ledger': 'skipped: pr3'}
+
+=== S6: determinism - two runs give identical JSON except generated_at ===
+identical
+
+=== S7: guards ===
+$ fm-optimizer-digest.sh --dry-run --date 2026-11-22 --out-dir /tmp/fm-opt-lab.pfnWDL/dry
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-opt-lab.pfnWDL/dry/2026-11-22.md digest_json=/tmp/fm-opt-lab.pfnWDL/dry/2026-11-22.json actionable=1 total_clusters=1 top_score=3.0
+exit=0
+ls: cannot access '/tmp/fm-opt-lab.pfnWDL/dry': No such file or directory
+$ fm-optimizer-digest.sh --date 2026-02-30
+fm-optimizer-digest: invalid --date calendar date: '2026-02-30'
+exit=1
+$ fm-optimizer-digest.sh --days 0
+fm-optimizer-digest: invalid --days: '0'
+exit=1
+$ fm-optimizer-digest.sh --max-proposals 6
+fm-optimizer-digest: invalid --max-proposals: '6'
+exit=1
+$ fm-optimizer-digest.sh --bogus
+fm-optimizer-digest: unknown option: --bogus
+fm-optimizer-digest.sh - build a deterministic, zero-token recurrence digest
+from Firstmate's local operational logs and spend ledgers.
+
+Usage:
+  fm-optimizer-digest.sh [--date YYYY-MM-DD] [--days N] [--out-dir <dir>]
+    [--min-occurrences N] [--min-manual-approvals N]
+    [--min-failed-minutes N] [--max-proposals N]
+    [--drive-logs | --no-drive-logs]
+    [--pipeline-spend | --no-pipeline-spend]
+    [--no-mistakes-db | --no-no-mistakes-db]
+    [--fleet-ledger | --no-fleet-ledger]
+    [--dry-run]
+
+Known limitation: drive.log windowing is by file mtime because fm-deliver
+lines carry no timestamps, so a log touched in the window is counted in full
+and a long-lived task can re-count older events, while a --date backfill
+leaves out any log still being written after the window ended.
+
+Exit status:
+  0  digest built cleanly (stdout: status=..., digest_md=..., digest_json=...,
+     actionable=..., total_clusters=..., top_score=...)
+  1  invalid flag value, unreadable/unwritable output dir, or internal error
+  2  bad CLI usage
+exit=2
+$ fm-optimizer-digest.sh --date
+fm-optimizer-digest: missing value for --date
+exit=2

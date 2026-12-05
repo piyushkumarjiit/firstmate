@@ -1,0 +1,4 @@
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/tmp.WgcxBskwnx/o/2026-11-22.md digest_json=/tmp/tmp.WgcxBskwnx/o/2026-11-22.json actionable=2 total_clusters=2 top_score=4.33
+exit=0
+run:failed 1 50.0 ['t1']
+review-fix 2 10.0 ['t1']
