@@ -1,0 +1,14 @@
+== BASE 816ae8ad: bin/fm-test-run.sh --check-coverage ==
+fm-test-run: coverage guard: 55 of 314 portable serial scripts have no measured duration hint (max 15%)
+fm-test-run: refresh the hints from a green run's timing artifacts: docs/fm-test-portable-shards.md
+tests/fm-assertions.test.sh
+tests/fm-backend-hc-appdetect-smoke.test.sh
+tests/fm-backend-rex-composer-live-e2e.test.sh
+tests/fm-backend-rex-eventwait-smoke.test.sh
+tests/fm-backend-rex-smoke.test.sh
+tests/fm-backend-rex.test.sh
+EXIT=
+
+== FIXED 7dbca90e: bin/fm-test-run.sh --check-coverage ==
+FM_TEST_COVERAGE ok total=357 parallel=27 parallel_max_ms=850004 parallel_imbalance_ms=1977 parallel_unhinted=0 serial=314 serial_shards=11 serial_unhinted=23 serial_max_ms=1192878 serial_budget_ms=1200000 herdr=16
+EXIT=0

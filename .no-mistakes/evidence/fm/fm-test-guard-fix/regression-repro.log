@@ -1,0 +1,18 @@
+== BASE test (no NM_HOME isolation) with synthetic populated NM_HOME=/tmp/nm-fixture.NAsL ==
+ok - arm/disarm manage trust-bound state/optimizer.check.sh
+ok - poll is silent no-op when disabled or not due
+not ok - poll with no actionable clusters should print nothing: optimizer-due digest=data/optimizer-digests/2026-12-05.md clusters=1 top_score=9.07
+EXIT=1
+== FIXED test with same synthetic populated NM_HOME=/tmp/nm-fixture.NAsL in caller env ==
+ok - arm/disarm manage trust-bound state/optimizer.check.sh
+ok - poll is silent no-op when disabled or not due
+ok - poll updates state, gates quiet runs, and deduplicates same-day wakes
+ok - run --force bypasses cadence and status reports state
+ok - poll exits silently on lock contention and deduplicates config error
+ok - failing digest is recorded, shown in status, and wakes once
+ok - timed-out digest is recorded and backs off
+ok - poll bounds a slow digest below the watcher cut and wakes once per day
+ok - digest failure backs off hourly and wakes once per distinct error per day
+ok - digest failure dedup ignores random temp-file suffixes
+ok - fm-bootstrap.sh validates config and auto-arms/disarms optimizer
+EXIT=0

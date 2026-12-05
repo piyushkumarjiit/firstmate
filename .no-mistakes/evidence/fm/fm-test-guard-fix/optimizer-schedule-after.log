@@ -1,0 +1,19 @@
+ok - arm/disarm manage trust-bound state/optimizer.check.sh
+ok - poll is silent no-op when disabled or not due
+ok - poll updates state, gates quiet runs, and deduplicates same-day wakes
+ok - run --force bypasses cadence and status reports state
+ok - poll exits silently on lock contention and deduplicates config error
+ok - failing digest is recorded, shown in status, and wakes once
+tests/fm-optimizer-schedule.test.sh: line 239: 3295967 Killed                  timeout -k 1 2 env FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" FM_CONFIG_OVERRIDE="$h/config" "$bin/fm-optimizer.sh" poll > /dev/null 2>&1
+ok - timed-out digest is recorded and backs off
+ok - poll bounds a slow digest below the watcher cut and wakes once per day
+ok - digest failure backs off hourly and wakes once per distinct error per day
+ok - digest failure dedup ignores random temp-file suffixes
+fatal: not a git repository (or any of the parent directories): .git
+fatal: not a git repository (or any of the parent directories): .git
+fatal: not a git repository (or any of the parent directories): .git
+fatal: not a git repository (or any of the parent directories): .git
+fatal: not a git repository (or any of the parent directories): .git
+fatal: not a git repository (or any of the parent directories): .git
+ok - fm-bootstrap.sh validates config and auto-arms/disarms optimizer
+EXIT=0
