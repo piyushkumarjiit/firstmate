@@ -307,6 +307,30 @@ test_poll_failure_backoff_and_dedup() {
   pass "digest failure backs off hourly and wakes once per distinct error per day"
 }
 
+test_poll_failure_dedup_ignores_temp_suffix() {
+  local h bin out
+  h=$(make_home digesttmpsuffix)
+  bin=$(make_stub_bin digesttmpsuffix)
+  printf '{"enabled": true, "cadence": "weekly"}\n' > "$h/config/optimizer.json"
+  # Python tempfile.mkstemp(prefix=".<name>.") appends 8 random chars, so the
+  # same permission failure carries a different temp filename on every retry.
+  printf "fail:[Errno 13] Permission denied: 'data/optimizer-digests/.2026-12-05.json._cdgaw64'\n" > "$h/state/stub-mode"
+  out=$(run_stub "$bin" "$h" poll)
+  [ "$out" = "optimizer-error: fm-optimizer-digest: [Errno 13] Permission denied: 'data/optimizer-digests/.2026-12-05.json._cdgaw64'" ] \
+    || fail "first temp-file failure should wake with the raw error: $out"
+
+  printf "fail:[Errno 13] Permission denied: 'data/optimizer-digests/.2026-12-05.json.k3x9q_7z'\n" > "$h/state/stub-mode"
+  age_failure "$h"
+  out=$(run_stub "$bin" "$h" poll)
+  [ "$(stub_calls "$h")" = 2 ] || fail "poll after the backoff hour must retry the digest"
+  [ -z "$out" ] || fail "same error differing only by temp suffix must not wake again: $out"
+  case "$(state_get "$h" last_error)" in
+    *.2026-12-05.json.k3x9q_7z*) ;;
+    *) fail "state must keep the full raw error: $(state_get "$h" last_error)" ;;
+  esac
+  pass "digest failure dedup ignores random temp-file suffixes"
+}
+
 test_bootstrap_integration() {
   local h out
   h=$(make_home boot)
@@ -334,4 +358,5 @@ test_poll_digest_failure_records_and_wakes_once
 test_poll_timed_out_digest_is_recorded
 test_poll_bounds_slow_digest_below_watcher_cut
 test_poll_failure_backoff_and_dedup
+test_poll_failure_dedup_ignores_temp_suffix
 test_bootstrap_integration
