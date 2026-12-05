@@ -64,17 +64,26 @@ done
 command -v python3 >/dev/null 2>&1 || { echo "fm-optimizer-digest: python3 is required" >&2; exit 1; }
 [ -n "$DATE_STR" ] || DATE_STR=$(TZ=UTC0 date +%Y-%m-%d)
 
+NM_STATE_DB=""
+if [ "$SRC_NO_MISTAKES_DB" = 1 ] && [ -f "$SCRIPT_DIR/fm-nm-run-lib.sh" ]; then
+  # shellcheck source=bin/fm-nm-run-lib.sh
+  . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+  NM_STATE_DB=$(fm_nm_state_db "$FM_HOME" 2>/dev/null || true)
+fi
+
 export FM_HOME STATE DATA CONFIG
 export OPT_DATE="$DATE_STR" OPT_DAYS="$DAYS" OPT_OUT_DIR="$OUT_DIR"
 export OPT_MIN_OCC="$MIN_OCCURRENCES" OPT_MIN_APP="$MIN_MANUAL_APPROVALS"
 export OPT_MIN_FAIL_MIN="$MIN_FAILED_MINUTES" OPT_MAX_PROP="$MAX_PROPOSALS"
 export OPT_SRC_DRIVE="$SRC_DRIVE_LOGS" OPT_SRC_SPEND="$SRC_PIPELINE_SPEND"
 export OPT_SRC_NM="$SRC_NO_MISTAKES_DB" OPT_SRC_LEDGER="$SRC_FLEET_LEDGER"
+export OPT_NM_STATE_DB="$NM_STATE_DB" OPT_TASKS_AXI="$SCRIPT_DIR/fm-tasks-axi.sh"
 export OPT_DRY_RUN="$DRY_RUN" OPT_TIMEOUT="${FM_OPTIMIZER_TIMEOUT:-20}"
 
 exec python3 - <<'PY'
 from __future__ import annotations
-import datetime as dt, glob, hashlib, json, os, re, signal, sys, tempfile
+from contextlib import closing
+import datetime as dt, glob, hashlib, json, os, re, signal, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 
 def fail(msg: str) -> None:
@@ -196,11 +205,12 @@ def add_event(repo: str, kind: str, step: str, raw_sig: str, occ: int = 0, app: 
     return key
 
 task_to_repo: dict[str, str] = {}
+drive_run_ids: set[str] = set()
 sources_status = {
     "drive_logs": "ok" if src_drive else "disabled",
     "pipeline_spend": "ok" if src_spend else "disabled",
-    "no_mistakes_db": "skipped: pr3" if src_nm else "disabled",
-    "fleet_ledger": "skipped: pr3" if src_ledger else "disabled",
+    "no_mistakes_db": "ok" if src_nm else "disabled",
+    "fleet_ledger": "ok" if src_ledger else "disabled",
 }
 
 def repo_name(raw: str) -> str:
@@ -259,6 +269,7 @@ RESPOND_FAILED_RE = re.compile(r"\[fm-deliver\]\s+respond failed \(exit")
 RUNNING_IN_RE = re.compile(r"\[fm-deliver\]\s+Running \S+ in ([^\s:]+)")
 TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{([^}]*)\}:")
 ERR_LINE_RE = re.compile(r"^\s*(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$", re.IGNORECASE)
+DRIVE_RUN_ID_RE = re.compile(r"(?:--run(?:=|\s+)|\brun_id[:=]\s*|\bid:\s*)['\"]?([0-9a-fA-F-]{8,64}|[A-Za-z0-9._-]{6,64})['\"]?")
 
 def credit_approval(parked_keys: list, repo: str, step: str, task_id: str, excerpt: str) -> None:
     if parked_keys:
@@ -293,6 +304,8 @@ if src_drive and data_dir.is_dir():
         approve_pending: tuple[str, str] | None = None
         approval_done = False
         for ln in lines:
+            for m_rid in DRIVE_RUN_ID_RE.finditer(ln):
+                drive_run_ids.add(m_rid.group(1))
             m_hdr = TOON_HDR_RE.match(ln)
             if m_hdr:
                 cols = [c.strip() for c in m_hdr.group(2).split(",")]
@@ -342,6 +355,196 @@ if src_drive and data_dir.is_dir():
         for desc, raw in pending:
             add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
 
+def pick_col(cols: set[str], candidates: tuple[str, ...]) -> str | None:
+    for c in candidates:
+        if c in cols:
+            return c
+    return None
+
+def parse_db_epoch(val: object) -> float | None:
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        return float(val) if re.fullmatch(r"\d+(?:\.\d+)?", val.strip()) else parse_iso_epoch(val)
+    return None
+
+if src_nm:
+    nm_raw = os.environ.get("OPT_NM_STATE_DB", "").strip()
+    if not nm_raw:
+        sources_status["no_mistakes_db"] = "unavailable: path unresolved"
+    else:
+        db_path = Path(nm_raw)
+        try:
+            if not db_path.is_file() or db_path.is_symlink():
+                sources_status["no_mistakes_db"] = "unavailable: missing"
+            elif not os.access(db_path, os.R_OK):
+                sources_status["no_mistakes_db"] = "unavailable: permission denied"
+            else:
+                with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+                    db.row_factory = sqlite3.Row
+                    tcols = lambda t: {r["name"] for r in db.execute(f"PRAGMA table_info({t})")}
+                    repos_c, runs_c, sr_c, rnd_c = tcols("repos"), tcols("runs"), tcols("step_results"), tcols("step_rounds")
+                    repo_path_c = pick_col(repos_c, ("working_path", "path", "name"))
+                    if not ({"id"}.issubset(repos_c) and repo_path_c and {"id", "repo_id", "status"}.issubset(runs_c)):
+                        sources_status["no_mistakes_db"] = "unavailable: missing required tables"
+                    else:
+                        repo_map = {str(r["id"]): repo_name(str(r[repo_path_c] or "unknown"))
+                                    for r in db.execute(f"SELECT id, {repo_path_c} FROM repos")}
+                        t_col = pick_col(runs_c, ("created_at", "started_at", "updated_at"))
+                        run_sel = f"id, repo_id, status{', ' + t_col if t_col else ''}"
+                        sr_step, sr_msg, sr_dur = pick_col(sr_c, ("step_name", "step")), pick_col(sr_c, ("summary", "error", "message", "reason")), pick_col(sr_c, ("duration_ms",))
+                        rnd_step, rnd_dec = pick_col(rnd_c, ("step_name", "step")), pick_col(rnd_c, ("decision", "action", "status"))
+                        rnd_msg, rnd_num_c = pick_col(rnd_c, ("summary", "reason", "error", "message")), pick_col(rnd_c, ("round",))
+                        for run in db.execute(f"SELECT {run_sel} FROM runs"):
+                            rid = str(run["id"])
+                            if rid in drive_run_ids:
+                                continue
+                            if t_col and run[t_col] is not None:
+                                ep = parse_db_epoch(run[t_col])
+                                if ep is not None and not in_window(ep):
+                                    continue
+                            r_name, r_st = repo_map.get(str(run["repo_id"]), "unknown"), str(run["status"] or "unknown")
+                            emitted, seen_steps = False, set()
+                            if {"run_id", "status"}.issubset(sr_c):
+                                cols_q = ["status"] + [c for c in (sr_step, sr_msg, sr_dur) if c]
+                                for sr in db.execute(f"SELECT {', '.join(cols_q)} FROM step_results WHERE run_id = ?", (rid,)):
+                                    st = str(sr["status"] or "").lower()
+                                    if st in ("completed", "passed", "ok", "success", "skipped"):
+                                        continue
+                                    step = str(sr[sr_step] or "unknown") if sr_step else "unknown"
+                                    msg = str(sr[sr_msg]) if sr_msg and sr[sr_msg] else f"step {step} {st or 'failed'}"
+                                    fmin = float(sr[sr_dur] or 0) / 60000.0 if sr_dur and sr[sr_dur] is not None else 0.0
+                                    add_event(r_name, "no_mistakes_db", step, msg, occ=1, fmin=fmin, task_id=rid,
+                                              excerpt=f"run {rid} step={step} status={st or 'failed'}: {msg}")
+                                    seen_steps.add(step)
+                                    emitted = True
+                            if "run_id" in rnd_c:
+                                cols_q = [c for c in (rnd_step, rnd_dec, rnd_msg, rnd_num_c) if c]
+                                if cols_q:
+                                    for rr in db.execute(f"SELECT {', '.join(cols_q)} FROM step_rounds WHERE run_id = ?", (rid,)):
+                                        step = str(rr[rnd_step] or "unknown") if rnd_step else "unknown"
+                                        dec = str(rr[rnd_dec] or "").lower() if rnd_dec and rr[rnd_dec] else ""
+                                        rnum = int(rr[rnd_num_c] or 1) if rnd_num_c and rr[rnd_num_c] is not None else 1
+                                        msg = str(rr[rnd_msg]) if rnd_msg and rr[rnd_msg] else f"round {rnum} {dec or 'retry'}"
+                                        if dec == "approve":
+                                            add_event(r_name, "no_mistakes_db", step, msg, occ=0 if step in seen_steps else 1, app=1,
+                                                      task_id=rid, excerpt=f"run {rid} step={step} round={rnum} approve: {msg}")
+                                            seen_steps.add(step)
+                                            emitted = True
+                                        elif dec in ("fix", "retry", "failed", "error") or rnum > 1:
+                                            add_event(r_name, "no_mistakes_db", step, msg, occ=1, task_id=rid,
+                                                      excerpt=f"run {rid} step={step} round={rnum} {dec or 'retry'}: {msg}")
+                                            seen_steps.add(step)
+                                            emitted = True
+                            if not emitted and r_st.lower() not in ("completed", "passed", "ok", "success"):
+                                add_event(r_name, "no_mistakes_db", f"run:{r_st}", f"run status {r_st}", occ=1,
+                                          task_id=rid, excerpt=f"run {rid} status={r_st}")
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            sources_status["no_mistakes_db"] = f"unavailable: {exc}"
+
+ledger_path = state_dir / "fleet-ledger.jsonl"
+if src_ledger:
+    if not ledger_path.is_file() or ledger_path.is_symlink():
+        sources_status["fleet_ledger"] = "unavailable: missing"
+    else:
+        try:
+            ledger_recs: list[dict] = []
+            for raw_ln in ledger_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not raw_ln.strip():
+                    continue
+                try:
+                    rec = json.loads(raw_ln)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(rec, dict):
+                    ledger_recs.append(rec)
+                    if rec.get("event") == "task.dispatched" and rec.get("task") and rec.get("project"):
+                        task_to_repo[str(rec["task"])] = repo_name(str(rec["project"]))
+            for rec in ledger_recs:
+                if rec.get("event") != "task.status":
+                    continue
+                st = str(rec.get("state") or "").strip()
+                if st not in ("blocked", "needs-decision"):
+                    continue
+                ts = parse_db_epoch(rec.get("ts"))
+                if ts is None or not in_window(ts):
+                    continue
+                t_id = str(rec.get("task") or "").strip()
+                repo = task_to_repo.get(t_id) or (repo_from_meta(t_id) if t_id else None) or "unknown"
+                step = str(rec.get("key") or st).strip() or st
+                text = str(rec.get("text") or st).strip()
+                add_event(repo, "fleet_ledger", step, text, occ=1, task_id=t_id or None, excerpt=f"{st}: {text}")
+        except OSError:
+            sources_status["fleet_ledger"] = "unavailable: read error"
+
+STOP_WORDS = {"<path>", "<sha>", "<ts>", "<uuid>", "<dur>", "error", "failed", "status", "unknown", "unspecified", "gate", "parked", "round", "retry"}
+def sig_keywords(sig: str) -> list[str]:
+    return list(dict.fromkeys(w for w in re.findall(r"[a-z0-9_/-]{4,}", sig.lower()) if w not in STOP_WORDS))[:6]
+
+open_backlog: list[tuple[str, str]] = []
+backlog_lines: list[str] = []
+backlog_path = data_dir / "backlog.md"
+if backlog_path.is_file() and not backlog_path.is_symlink():
+    try:
+        backlog_lines = backlog_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        pass
+elif (config_dir / "tasks-backend").is_file() and Path(os.environ.get("OPT_TASKS_AXI", "")).is_file():
+    try:
+        res = subprocess.run([os.environ["OPT_TASKS_AXI"], "list"], capture_output=True, text=True, timeout=5, check=False)
+        if res.returncode == 0:
+            backlog_lines = res.stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+cur_tid, cur_buf = None, []
+for ln in backlog_lines:
+    if ln.startswith("- [ ] "):
+        if cur_tid:
+            open_backlog.append((cur_tid, " ".join(cur_buf).lower()))
+        rest = ln[6:].strip()
+        cur_tid = rest.split(" ", 1)[0] if rest else None
+        cur_buf = [rest]
+    elif ln.startswith("- [") or ln.startswith("## "):
+        if cur_tid:
+            open_backlog.append((cur_tid, " ".join(cur_buf).lower()))
+            cur_tid, cur_buf = None, []
+    elif cur_tid and ln.strip():
+        cur_buf.append(ln.strip())
+if cur_tid:
+    open_backlog.append((cur_tid, " ".join(cur_buf).lower()))
+
+learnings_lines: list[str] = []
+learnings_path = data_dir / "learnings.md"
+if learnings_path.is_file() and not learnings_path.is_symlink():
+    try:
+        for ln in learnings_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = ln.strip()
+            if s and not s.startswith("#") and not s.startswith("<!--"):
+                learnings_lines.append(s)
+    except OSError:
+        pass
+
+for c in clusters.values():
+    kws = sig_keywords(c["signature"])
+    repo_l, step_l = c["repo"].lower(), c["step"].lower()
+    for tid, txt in open_backlog:
+        cid_hit = c["cluster_id"].lower() in txt
+        repo_hit = c["repo"] != "unknown" and repo_l in txt
+        step_hit = c["step"] != "unknown" and len(step_l) >= 3 and step_l in txt
+        kw_hits = sum(1 for k in kws if k in txt)
+        if cid_hit or (repo_hit and (step_hit or (kws and kw_hits >= (1 if len(kws) <= 1 else 2)))):
+            c["tracked"] = tid
+            break
+    for ln in learnings_lines:
+        ln_l = ln.lower()
+        repo_hit = c["repo"] != "unknown" and repo_l in ln_l
+        step_hit = c["step"] != "unknown" and len(step_l) >= 4 and step_l in ln_l
+        kw_hits = sum(1 for k in kws if k in ln_l)
+        if (repo_hit and (step_hit or kw_hits >= 1)) or (step_hit and kw_hits >= 1) or kw_hits >= 2:
+            c["workaround_in_learnings"] = re.sub(r"\s+", " ", scrub(re.sub(r"<!--.*?-->", "", ln))).strip()[:200]
+            break
+
 actionable, tracked = [], []
 for c in clusters.values():
     c["failed_minutes"] = round(c["failed_minutes"], 2)
@@ -380,9 +583,16 @@ if actionable:
         sig_md = c["signature"].replace("|", "\\|")
         md_lines.append(f"| {c['score']} | {c['repo']} | {c['step']} | {c['occurrences']} | {c['manual_approvals']} | {c['failed_minutes']} | {sig_md} |")
     md_lines += ["", "## Sample Excerpts", ""]
-    md_lines += [f"- `{c['cluster_id']}` ({c['repo']} / {c['step']}): `{c['sample_excerpts'][0]}`" for c in actionable[:10] if c["sample_excerpts"]]
+    for c in actionable[:10]:
+        if c["sample_excerpts"]:
+            md_lines.append(f"- `{c['cluster_id']}` ({c['repo']} / {c['step']}): `{c['sample_excerpts'][0]}`")
+        if c["workaround_in_learnings"]:
+            md_lines.append(f"  - Workaround in learnings.md: `{c['workaround_in_learnings']}`")
 else:
     md_lines.append("No actionable clusters met the configured thresholds.")
+if tracked:
+    md_lines += ["", "## Already Tracked", ""]
+    md_lines += [f"- `{c['cluster_id']}` ({c['repo']} / {c['step']}, score={c['score']}) -> tracked by `{c['tracked']}`" for c in tracked[:10]]
 
 def atomic_write(path: Path, content: str) -> None:
     try:

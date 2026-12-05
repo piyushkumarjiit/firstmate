@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Behavior tests for PR 3 enrichment sources in bin/fm-optimizer-digest.sh:
+# read-only no-mistakes state.sqlite (with drive.log run_id deduplication and
+# fail-open missing/partial schemas), fleet-ledger.jsonl clustering, backlog.md
+# tracking suppression, and learnings.md workaround elevation.
+set -eu
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-optimizer-digest-sources)
+DIGEST="$ROOT/bin/fm-optimizer-digest.sh"
+NOW=$(date +%s)
+TODAY=$(TZ=UTC0 date -d "@$NOW" +%Y-%m-%d 2>/dev/null || TZ=UTC0 date -r "$NOW" +%Y-%m-%d)
+
+make_home() {
+  local d=$TMP_ROOT/$1
+  mkdir -p "$d/home/data" "$d/home/state" "$d/home/config" "$d/nm"
+  printf '%s\n' "$d"
+}
+
+run_digest() {
+  local d=$1; shift
+  FM_HOME="$d/home" NM_HOME="$d/nm" "$DIGEST" --date "$TODAY" "$@"
+}
+
+latest_json() {
+  find "$1/home/data/optimizer-digests" -maxdepth 1 -name "*.json" 2>/dev/null | sort | tail -n 1
+}
+
+test_sqlite_reads_and_dedups_drive_log() {
+  local d out
+  d=$(make_home sqlite_ok)
+  python3 - "$d/nm/state.sqlite" "$NOW" <<'PY'
+import sqlite3, sys
+db_path, now = sys.argv[1], int(sys.argv[2])
+db = sqlite3.connect(db_path)
+db.executescript("""
+    CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL UNIQUE);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, branch TEXT NOT NULL,
+                       status TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE step_results (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
+                               status TEXT NOT NULL, summary TEXT, duration_ms INTEGER);
+    CREATE TABLE step_rounds (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step_name TEXT NOT NULL,
+                              round INTEGER NOT NULL, decision TEXT, summary TEXT);
+    INSERT INTO repos VALUES ('r1', '/tmp/repos/gamma');
+    INSERT INTO runs VALUES ('run-dup-1', 'r1', 'b1', 'failed', %d);
+    INSERT INTO runs VALUES ('run-new-2', 'r1', 'b2', 'failed', %d);
+    INSERT INTO runs VALUES ('run-new-3', 'r1', 'b3', 'awaiting_approval', %d);
+    INSERT INTO runs VALUES ('run-new-4', 'r1', 'b4', 'failed', %d);
+    INSERT INTO step_results VALUES ('sr1', 'run-dup-1', 'lint', 'failed', 'unused import foo', 60000);
+    INSERT INTO step_results VALUES ('sr2', 'run-new-2', 'lint', 'failed', 'unused import foo', 120000);
+    INSERT INTO step_results VALUES ('sr3', 'run-new-3', 'lint', 'parked', 'unused import foo', 60000);
+    INSERT INTO step_results VALUES ('sr4', 'run-new-4', 'lint', 'failed', 'unused import foo', 60000);
+    INSERT INTO step_rounds VALUES ('rr1', 'run-new-3', 'lint', 1, 'approve', 'manual override');
+""" % (now - 100, now - 90, now - 80, now - 70))
+db.commit()
+PY
+
+  # drive.log already covers run-dup-1 -> should be deduplicated from state.sqlite
+  mkdir -p "$d/home/data/t_dup"
+  fm_write_meta "$d/home/state/t_dup.meta" "project=gamma"
+  cat > "$d/home/data/t_dup/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/t_dup.status
+[fm-deliver] Running respond in /tmp/wt: no-mistakes axi respond --run run-dup-1 --step lint --action fix
+LOG
+
+  out=$(run_digest "$d" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ACTIONABLE_CLUSTERS: $out"
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["sources_status"]["no_mistakes_db"] == "ok", d["sources_status"]
+nm = [c for c in d["actionable_clusters"] if c["source_kind"] == "no_mistakes_db"]
+assert len(nm) >= 1, d["actionable_clusters"]
+# run-dup-1 must not be counted in no_mistakes_db (only run-new-2 and run-new-3)
+tasks = {t for c in nm for t in c["sample_tasks"]}
+assert "run-dup-1" not in tasks, tasks
+assert "run-new-2" in tasks and "run-new-3" in tasks, tasks
+PY
+  pass "state.sqlite reads failed/parked steps via mode=ro and deduplicates drive.log run_id"
+}
+
+test_sqlite_missing_and_partial_schema_fail_open() {
+  local d out
+  d=$(make_home sqlite_missing)
+  # 1) Completely missing state.sqlite
+  out=$(run_digest "$d")
+  printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "expected NO_ACTIONABLE_CLUSTERS: $out"
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["sources_status"]["no_mistakes_db"].startswith("unavailable"), d["sources_status"]
+PY
+
+  # 2) Partial schema (repos + runs only, missing step_results and step_rounds)
+  python3 - "$d/nm/state.sqlite" "$NOW" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+now = int(sys.argv[2])
+db.executescript("""
+    CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT NOT NULL UNIQUE);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL);
+    INSERT INTO repos VALUES ('r1', '/tmp/repos/delta');
+    INSERT INTO runs VALUES ('run-1', 'r1', 'failed', %d);
+    INSERT INTO runs VALUES ('run-2', 'r1', 'failed', %d);
+    INSERT INTO runs VALUES ('run-3', 'r1', 'failed', %d);
+""" % (now - 30, now - 20, now - 10))
+db.commit()
+PY
+  out=$(run_digest "$d" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected fallback runs clustering: $out"
+  pass "missing state.sqlite and partial schemas fail open cleanly"
+}
+
+test_fleet_ledger_clusters_direct_pr_blocks() {
+  local d out
+  d=$(make_home ledger)
+  python3 - "$d/home/state/fleet-ledger.jsonl" "$NOW" <<'PY'
+import json, sys
+path, now = sys.argv[1], int(sys.argv[2])
+rows = [
+    {"v": 1, "ts": now - 500, "event": "task.dispatched", "task": "t1", "project": "omega", "kind": "ship"},
+    {"v": 1, "ts": now - 400, "event": "task.status", "task": "t1", "state": "blocked", "key": None, "text": "missing CI secret"},
+    {"v": 1, "ts": now - 300, "event": "task.dispatched", "task": "t2", "project": "omega", "kind": "ship"},
+    {"v": 1, "ts": now - 200, "event": "task.status", "task": "t2", "state": "blocked", "key": None, "text": "missing CI secret"},
+    {"v": 1, "ts": now - 100, "event": "task.dispatched", "task": "t3", "project": "omega", "kind": "ship"},
+    {"v": 1, "ts": now - 50, "event": "task.status", "task": "t3", "state": "blocked", "key": None, "text": "missing CI secret"},
+]
+with open(path, "w") as fh:
+    for r in rows:
+        fh.write(json.dumps(r) + "\n")
+PY
+
+  out=$(run_digest "$d" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected fleet-ledger cluster: $out"
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["sources_status"]["fleet_ledger"] == "ok", d["sources_status"]
+c = d["actionable_clusters"][0]
+assert c["repo"] == "omega" and c["source_kind"] == "fleet_ledger" and c["occurrences"] == 3, c
+PY
+  pass "fleet-ledger.jsonl clusters blocked/needs-decision events for non-nm projects"
+}
+
+test_backlog_and_learnings_cross_reference() {
+  local d out
+  d=$(make_home xref)
+  mkdir -p "$d/home/data/a1" "$d/home/data/a2" "$d/home/data/a3" "$d/home/data/b1" "$d/home/data/b2" "$d/home/data/b3"
+  for t in a1 a2 a3; do
+    fm_write_meta "$d/home/state/$t.meta" "project=sigma"
+    cat > "$d/home/data/$t/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'build', appended needs-decision to state/task.status
+error: missing container registry credentials
+LOG
+  done
+  for t in b1 b2 b3; do
+    fm_write_meta "$d/home/state/$t.meta" "project=theta"
+    cat > "$d/home/data/$t/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'test', appended needs-decision to state/task.status
+error: flaky port bind timeout on worker
+LOG
+  done
+
+  cat > "$d/home/data/backlog.md" <<'MD'
+# Backlog
+## Queued
+- [ ] fix-sigma-build - Fix missing container registry credentials in sigma build gate (repo: sigma)
+MD
+  cat > "$d/home/data/learnings.md" <<'MD'
+# Learnings
+- theta test gate: retry once when flaky port bind timeout on worker occurs. <!--a:2026-12-05-->
+MD
+
+  out=$(run_digest "$d" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected theta cluster actionable: $out"
+  python3 - "$(latest_json "$d")" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+# sigma must be in tracked_clusters (suppressed from actionable)
+tracked_repos = {c["repo"]: c["tracked"] for c in d["tracked_clusters"]}
+assert tracked_repos.get("sigma") == "fix-sigma-build", d["tracked_clusters"]
+act_repos = {c["repo"]: c for c in d["actionable_clusters"]}
+assert "sigma" not in act_repos, act_repos
+assert "theta" in act_repos, act_repos
+assert act_repos["theta"]["workaround_in_learnings"], act_repos["theta"]
+PY
+  pass "backlog.md suppresses tracked clusters and learnings.md tags workaround without suppressing"
+}
+
+test_sqlite_reads_and_dedups_drive_log
+test_sqlite_missing_and_partial_schema_fail_open
+test_fleet_ledger_clusters_direct_pr_blocks
+test_backlog_and_learnings_cross_reference
