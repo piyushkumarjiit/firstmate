@@ -69,7 +69,7 @@ export OPT_DRY_RUN="$DRY_RUN" OPT_TIMEOUT="${FM_OPTIMIZER_TIMEOUT:-20}"
 
 exec python3 - <<'PY'
 from __future__ import annotations
-import datetime as dt, glob, hashlib, json, os, re, signal, sys, tempfile, time
+import datetime as dt, glob, hashlib, json, os, re, signal, sys, tempfile
 from pathlib import Path
 
 def fail(msg: str) -> None:
@@ -92,7 +92,7 @@ date_str = os.environ["OPT_DATE"]
 if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_str):
     fail(f"invalid --date: {date_str!r}")
 try:
-    dt.date.fromisoformat(date_str)
+    date_val = dt.date.fromisoformat(date_str)
 except ValueError:
     fail(f"invalid --date calendar date: {date_str!r}")
 
@@ -107,7 +107,11 @@ state_dir, data_dir, config_dir = Path(os.environ["STATE"]), Path(os.environ["DA
 out_dir, dry_run = Path(os.environ["OPT_OUT_DIR"]), os.environ["OPT_DRY_RUN"] == "1"
 src_drive, src_spend = os.environ["OPT_SRC_DRIVE"] == "1", os.environ["OPT_SRC_SPEND"] == "1"
 src_nm, src_ledger = os.environ["OPT_SRC_NM"] == "1", os.environ["OPT_SRC_LEDGER"] == "1"
-cutoff_epoch = time.time() - (days * 86400)
+window_end_epoch = dt.datetime.combine(date_val + dt.timedelta(days=1), dt.time(), tzinfo=dt.timezone.utc).timestamp()
+cutoff_epoch = window_end_epoch - (days * 86400)
+
+def in_window(epoch: float) -> bool:
+    return cutoff_epoch <= epoch < window_end_epoch
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07")
 TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
@@ -165,8 +169,8 @@ def parse_iso_epoch(raw: str) -> float | None:
 clusters: dict[tuple[str, str, str, str], dict] = {}
 def add_event(repo: str, kind: str, step: str, raw_sig: str, occ: int = 0, app: int = 0,
               fmin: float = 0.0, task_id: str | None = None, excerpt: str | None = None) -> tuple[str, str, str, str]:
-    sig = normalize_sig(raw_sig) or "unspecified"
-    key = (repo or "unknown", kind, step or "unknown", sig)
+    sig = normalize_sig(scrub(raw_sig)) or "unspecified"
+    key = (scrub(repo or "unknown"), kind, scrub(step or "unknown"), sig)
     c = clusters.get(key)
     if c is None:
         cid = "c-" + hashlib.sha256("|".join(key).encode("utf-8")).hexdigest()[:12]
@@ -177,10 +181,11 @@ def add_event(repo: str, kind: str, step: str, raw_sig: str, occ: int = 0, app: 
     c["occurrences"] += occ
     c["manual_approvals"] += app
     c["failed_minutes"] += fmin
+    task_id = scrub(task_id) if task_id else None
     if task_id and task_id not in c["sample_tasks"] and len(c["sample_tasks"]) < 5:
         c["sample_tasks"].append(task_id)
     if excerpt:
-        clean = re.sub(r"\s+", " ", ANSI_RE.sub("", excerpt)).strip()[:240]
+        clean = re.sub(r"\s+", " ", scrub(ANSI_RE.sub("", excerpt))).strip()[:240]
         if clean and clean not in c["sample_excerpts"] and len(c["sample_excerpts"]) < 2:
             c["sample_excerpts"].append(clean)
     return key
@@ -222,7 +227,7 @@ if src_spend and spend_path.is_file() and not spend_path.is_symlink():
             if not isinstance(rec, dict) or rec.get("source") != "no-mistakes-state":
                 continue
             ts = parse_iso_epoch(rec.get("recorded_at", ""))
-            if ts is None or ts < cutoff_epoch:
+            if ts is None or not in_window(ts):
                 continue
             r_name, t_id = repo_name(str(rec.get("repo") or "unknown")), str(rec.get("task") or "")
             if t_id:
@@ -237,7 +242,7 @@ if src_spend and spend_path.is_file() and not spend_path.is_symlink():
                     pn = str(purp.get("purpose") or "")
                     if pn == "fix" or pn.endswith("-fix"):
                         dur = float(purp.get("duration_ms") or 0)
-                        add_event(r_name, "pipeline_spend", pn, f"fix invocations ({pn})", occ=1, fmin=dur / 60000.0,
+                        add_event(r_name, "pipeline_spend", pn, f"fix invocations ({pn})", occ=int(purp.get("invocations") or 1), fmin=dur / 60000.0,
                                   task_id=t_id or None, excerpt=f"purpose={pn} duration_ms={int(dur)}")
     except OSError:
         sources_status["pipeline_spend"] = "unavailable: read error"
@@ -246,7 +251,7 @@ PARK_RE = re.compile(r"\[fm-deliver\]\s+Parked at gate '([^']+)'")
 RESOLVED_RE = re.compile(r"\[fm-deliver\]\s+Resolved gate '([^']+)':\s*(.+)$")
 RESPOND_RE = re.compile(r"\[fm-deliver\]\s+Running respond in (.+?):\s+no-mistakes axi respond\b.*--action\s+(\S+)")
 RUNNING_IN_RE = re.compile(r"\[fm-deliver\]\s+Running \S+ in ([^\s:]+)")
-TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{[^}]*\}:")
+TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{([^}]*)\}:")
 ERR_LINE_RE = re.compile(r"^\s*(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$", re.IGNORECASE)
 
 if src_drive and data_dir.is_dir():
@@ -255,7 +260,7 @@ if src_drive and data_dir.is_dir():
         if not lp.is_file() or lp.is_symlink():
             continue
         try:
-            if lp.stat().st_mtime < cutoff_epoch:
+            if not in_window(lp.stat().st_mtime):
                 continue
             lines = lp.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -269,27 +274,27 @@ if src_drive and data_dir.is_dir():
                     repo = repo_name(m.group(1))
                     break
         repo = repo or "unknown"
-        in_findings, findings_left, pending, last_step = False, 0, [], "unknown"
+        findings_left, desc_idx, pending, last_step = 0, -1, [], "unknown"
         last_parked_keys: list[tuple[str, str, str, str]] = []
         last_respond_action: str | None = None
         for ln in lines:
             m_hdr = TOON_HDR_RE.match(ln)
             if m_hdr:
-                in_findings, findings_left = True, int(m_hdr.group(1))
+                cols = [c.strip() for c in m_hdr.group(2).split(",")]
+                desc_idx = cols.index("description") if "description" in cols else -1
+                findings_left = int(m_hdr.group(1))
                 continue
-            if in_findings and findings_left > 0:
-                parts = [p.strip() for p in ln.strip().split(",", 4)]
-                if len(parts) >= 5:
-                    pending.append((parts[3], parts[4], ln.strip()))
+            if findings_left > 0:
+                parts = [p.strip() for p in ln.strip().split(",", desc_idx)] if desc_idx >= 0 else []
+                if len(parts) > desc_idx >= 0:
+                    pending.append((parts[desc_idx], ln.strip()))
                 findings_left -= 1
-                in_findings = findings_left > 0
                 continue
             m_park = PARK_RE.search(ln)
             if m_park:
                 last_step, last_parked_keys = m_park.group(1), []
-                for act, desc, raw in (pending or [("", f"parked at gate {last_step}", ln.strip())]):
-                    last_parked_keys.append(add_event(repo, "drive_log", last_step, desc, occ=1,
-                                                      app=1 if act == "approve" else 0, task_id=task_id, excerpt=raw))
+                for desc, raw in (pending or [(f"parked at gate {last_step}", ln.strip())]):
+                    last_parked_keys.append(add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw))
                 pending.clear()
                 continue
             m_resp = RESPOND_RE.search(ln)
@@ -316,16 +321,13 @@ if src_drive and data_dir.is_dir():
             m_err = ERR_LINE_RE.match(ln)
             if m_err:
                 add_event(repo, "drive_log", last_step, (m_err.group(1) or ln).strip(), occ=1, task_id=task_id, excerpt=ln.strip())
-        for act, desc, raw in pending:
-            add_event(repo, "drive_log", last_step, desc, occ=1, app=1 if act == "approve" else 0, task_id=task_id, excerpt=raw)
+        for desc, raw in pending:
+            add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
 
 actionable, tracked = [], []
 for c in clusters.values():
     c["failed_minutes"] = round(c["failed_minutes"], 2)
     c["score"] = round((c["manual_approvals"] * 3) + c["occurrences"] + (c["failed_minutes"] / 15.0), 2)
-    for k in ("repo", "step", "signature"):
-        c[k] = scrub(c[k])
-    c["sample_excerpts"] = [scrub(e) for e in c["sample_excerpts"]]
     if c["tracked"] is not None:
         tracked.append(c)
     elif c["occurrences"] >= min_occ or c["manual_approvals"] >= min_app or c["failed_minutes"] >= min_fail_min:
@@ -357,7 +359,8 @@ if actionable:
     md_lines += ["| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |",
                  "| ---: | :--- | :--- | ---: | ---: | ---: | :--- |"]
     for c in actionable[:10]:
-        md_lines.append(f"| {c['score']} | {c['repo']} | {c['step']} | {c['occurrences']} | {c['manual_approvals']} | {c['failed_minutes']} | {c['signature'].replace('|', '\\|')} |")
+        sig_md = c["signature"].replace("|", "\\|")
+        md_lines.append(f"| {c['score']} | {c['repo']} | {c['step']} | {c['occurrences']} | {c['manual_approvals']} | {c['failed_minutes']} | {sig_md} |")
     md_lines += ["", "## Sample Excerpts", ""]
     md_lines += [f"- `{c['cluster_id']}` ({c['repo']} / {c['step']}): `{c['sample_excerpts'][0]}`" for c in actionable[:10] if c["sample_excerpts"]]
 else:

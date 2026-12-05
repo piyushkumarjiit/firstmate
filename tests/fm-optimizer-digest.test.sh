@@ -11,6 +11,7 @@ TMP_ROOT=$(fm_test_tmproot fm-optimizer-digest)
 DIGEST="$ROOT/bin/fm-optimizer-digest.sh"
 NOW=$(date +%s)
 OLD_EPOCH=$((NOW - 10 * 86400))
+TODAY=$(TZ=UTC0 date +%Y-%m-%d)
 
 make_home() {
   local d=$TMP_ROOT/$1
@@ -20,7 +21,7 @@ make_home() {
 
 run_digest() {
   local h=$1; shift
-  FM_HOME="$h" "$DIGEST" --date 2026-12-05 "$@"
+  FM_HOME="$h" "$DIGEST" --date "$TODAY" "$@"
 }
 
 test_empty_data_produces_no_actionable_digest() {
@@ -28,9 +29,9 @@ test_empty_data_produces_no_actionable_digest() {
   h=$(make_home empty)
   out=$(run_digest "$h")
   printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "expected NO_ACTIONABLE_CLUSTERS: $out"
-  [ -f "$h/data/optimizer-digests/2026-12-05.json" ] || fail "missing .json digest"
-  [ -f "$h/data/optimizer-digests/2026-12-05.md" ] || fail "missing .md digest"
-  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+  [ -f "$h/data/optimizer-digests/$TODAY.json" ] || fail "missing .json digest"
+  [ -f "$h/data/optimizer-digests/$TODAY.md" ] || fail "missing .md digest"
+  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["schema"] == "fm-optimizer-digest.v1"
@@ -75,7 +76,7 @@ LOG
 LOG
   out=$(run_digest "$h" --days 7 --min-occurrences 5 --min-manual-approvals 2)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ACTIONABLE_CLUSTERS on 2 approvals: $out"
-  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 c = d["actionable_clusters"][0]
@@ -109,7 +110,7 @@ LOG
 
   out=$(run_digest "$h" --min-occurrences 3)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected merged cluster: $out"
-  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 errs = [c for c in d["actionable_clusters"] if "<path>" in c["signature"]]
@@ -141,7 +142,7 @@ JSONL
   # Meeting failed_minutes threshold (65 >= 60)
   out=$(run_digest "$h" --min-occurrences 10 --min-manual-approvals 10 --min-failed-minutes 60)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ACTIONABLE_CLUSTERS on failed_minutes: $out"
-  python3 - "$h/data/optimizer-digests/2026-12-05.json" <<'PY'
+  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 c = d["actionable_clusters"][0]
@@ -168,7 +169,7 @@ LOG
   done
 
   run_digest "$h" --min-occurrences 3 >/dev/null
-  for f in "$h/data/optimizer-digests/2026-12-05.json" "$h/data/optimizer-digests/2026-12-05.md"; do
+  for f in "$h/data/optimizer-digests/$TODAY.json" "$h/data/optimizer-digests/$TODAY.md"; do
     ! grep -q 'ghp_1234567890abcdef' "$f" || fail "ghp_ token leaked in $f"
     ! grep -q 'mySecretTok99' "$f" || fail "Bearer token leaked in $f"
     ! grep -q 'top-secret-codename' "$f" || fail "never-send literal leaked in $f"
@@ -178,7 +179,7 @@ LOG
   # --dry-run writes nothing
   rm -rf "$h/data/optimizer-digests"
   run_digest "$h" --dry-run --min-occurrences 3 >/dev/null
-  [ ! -e "$h/data/optimizer-digests/2026-12-05.json" ] || fail "--dry-run wrote json"
+  [ ! -e "$h/data/optimizer-digests/$TODAY.json" ] || fail "--dry-run wrote json"
 
   set +e
   FM_HOME="$h" "$DIGEST" --days 0 >/dev/null 2>&1; rc=$?
@@ -193,8 +194,99 @@ LOG
   pass "secret scrubbing, dry-run, and CLI exit codes behave as specified"
 }
 
+test_findings_table_parsed_by_header_columns() {
+  local h out
+  h=$(make_home findings)
+  for t in f1 f2 f3; do
+    mkdir -p "$h/data/$t"
+    fm_write_meta "$h/state/$t.meta" "project=epsilon"
+  done
+  cat > "$h/data/f1/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,action,description}:
+  F1,warning,bin/x.sh,12,ask-user,missing quote around variable
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/f1.status
+LOG
+  cat > "$h/data/f2/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,action,description}:
+  F1,warning,bin/x.sh,40,auto-fix,missing quote around variable
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/f2.status
+LOG
+  cat > "$h/data/f3/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,action,description}:
+  F2,info,bin/y.sh,7,no-op,missing quote around variable
+[fm-deliver] Parked at gate 'review', appended needs-decision to state/f3.status
+LOG
+  out=$(run_digest "$h" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected one merged finding cluster: $out"
+  python3 - "$h/data/optimizer-digests/$TODAY.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = d["actionable_clusters"]
+assert len(cs) == 1, cs
+assert cs[0]["signature"] == "missing quote around variable", cs[0]["signature"]
+assert cs[0]["step"] == "review"
+assert cs[0]["occurrences"] == 3
+assert cs[0]["manual_approvals"] == 0
+PY
+  pass "findings table description column clusters across actions and lines"
+}
+
+test_date_anchors_window_for_backfill() {
+  local h out
+  h=$(make_home backfill)
+  mkdir -p "$h/data/b1" "$h/data/b2"
+  fm_write_meta "$h/state/b1.meta" "project=zeta"
+  fm_write_meta "$h/state/b2.meta" "project=zeta"
+  printf '%s\n' "[fm-deliver] Parked at gate 'test', appended needs-decision to state/b1.status" > "$h/data/b1/drive.log"
+  printf '%s\n' "[fm-deliver] Parked at gate 'test', appended needs-decision to state/b2.status" > "$h/data/b2/drive.log"
+  fm_touch_epoch "$(python3 -c 'import datetime as d; print(int(d.datetime(2026,10,30,12,tzinfo=d.timezone.utc).timestamp()))')" "$h/data/b1/drive.log"
+  out=$(FM_HOME="$h" "$DIGEST" --date 2026-11-01 --days 7 --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'actionable=1 ' || fail "expected only the in-window log for --date 2026-11-01: $out"
+  python3 - "$h/data/optimizer-digests/2026-11-01.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["date"] == "2026-11-01"
+c = d["actionable_clusters"]
+assert len(c) == 1 and c[0]["sample_tasks"] == ["b1"], c
+PY
+  pass "--date anchors the window end so backfills exclude newer records"
+}
+
+test_fix_purpose_counts_invocations() {
+  local h out recent_iso
+  h=$(make_home invocations)
+  recent_iso=$(TZ=UTC0 date -d "@$((NOW - 60))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$((NOW - 60))" +%Y-%m-%dT%H:%M:%SZ)
+  cat > "$h/data/pipeline-spend.jsonl" <<JSONL
+{"task":"t1","recorded_at":"$recent_iso","source":"no-mistakes-state","repo":"/repos/eta","runs":[],"purposes":[{"purpose":"review-fix","invocations":8,"exit":{"0":8},"duration_ms":60000}]}
+JSONL
+  out=$(run_digest "$h" --min-occurrences 8 --min-manual-approvals 10 --min-failed-minutes 600)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected 8 fix invocations to count as 8 occurrences: $out"
+  pass "fix purpose records count each invocation as an occurrence"
+}
+
+test_never_send_term_with_digits_is_scrubbed() {
+  local h
+  h=$(make_home scrubdigits)
+  for t in Acme-1234567-a Acme-1234567-b Acme-1234567-c; do
+    mkdir -p "$h/data/$t"
+    fm_write_meta "$h/state/$t.meta" "project=theta"
+    printf '%s\n' "[fm-deliver] Parked at gate 'sec', appended needs-decision" "error: upstream acme-1234567 refused" > "$h/data/$t/drive.log"
+  done
+  printf '%s\n' "acme-1234567" > "$h/config/dispatch-never-send"
+  run_digest "$h" --min-occurrences 3 >/dev/null
+  for f in "$h/data/optimizer-digests/$TODAY.json" "$h/data/optimizer-digests/$TODAY.md"; do
+    ! grep -qi 'acme' "$f" || fail "never-send term with digits leaked in $f"
+  done
+  pass "never-send terms containing digit runs are scrubbed from signatures and sample_tasks"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
 test_pipeline_spend_aggregation_and_thresholds
 test_secret_scrubbing_and_cli_exits
+test_findings_table_parsed_by_header_columns
+test_date_anchors_window_for_backfill
+test_fix_purpose_counts_invocations
+test_never_send_term_with_digits_is_scrubbed
