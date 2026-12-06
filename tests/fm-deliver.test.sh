@@ -1401,7 +1401,7 @@ EOF
 
 test_background_failover_restart_keeps_base_branch() {
   setup_fixture task_bgfail >/dev/null
-  local tdir="$TMP_ROOT/task_bgfail" i
+  local tdir="$TMP_ROOT/task_bgfail"
   printf 'base_branch=release-x\n' >> "$tdir/state/task_bgfail.meta"
   mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state"
   cat > "$tdir/config/crew-dispatch.json" <<'JSON'
@@ -1443,7 +1443,7 @@ EOF
     POOL_CONF="$tdir/pool.conf" MODELS_CONF="$tdir/models.conf" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_TAB=off \
     "$DELIVER" task_bgfail run >/dev/null 2>&1
-  for i in $(seq 1 100); do
+  for _ in $(seq 1 100); do
     [ "$(grep -c 'axi run' "$tdir/run-argv.log" 2>/dev/null || echo 0)" -ge 2 ] && break
     sleep 0.2
   done
@@ -1454,7 +1454,7 @@ EOF
 
 test_respond_on_running_run_writes_no_blocked_status() {
   setup_fixture task_resp_run >/dev/null
-  local tdir="$TMP_ROOT/task_resp_run" i
+  local tdir="$TMP_ROOT/task_resp_run"
   mkdir -p "$tdir/bin"
   cat > "$tdir/bin/no-mistakes" <<EOF
 #!/usr/bin/env bash
