@@ -225,7 +225,7 @@ PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
 # Emitted in every ship and scout scaffold, --pool-build included, outside the
 # config/wait-no-turns gate the WAIT_SECTION below uses; docs/configuration.md
 # owns the operator-facing behavior.
-CREWMATE_LONG_CMD_RULE="   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground \`sleep\` or \`until\` poll loop), append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>\` (UTC), and end your turn so firstmate rechecks at the declared time."$'\n'
+CREWMATE_LONG_CMD_RULE="   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground \`sleep\` or \`until\` poll loop), append \`$PAUSED_VERB [wait=job] [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>\` (UTC), and end your turn so firstmate rechecks at the declared time."$'\n'
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own.
    Before ending your turn with your own background shell or monitor still running, or before waiting on your own pipeline run, a long foreground command, or your own validation round, append \`$PAUSED_VERB [wait=job] [at=<epoch>]: {job and completion condition}\` to the status file.
