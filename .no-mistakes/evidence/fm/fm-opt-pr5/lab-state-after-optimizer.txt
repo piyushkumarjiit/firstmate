@@ -1,0 +1,45 @@
+total 28
+drwxrwxr-x 2 agentic agentic  4096 Dec  5 18:20 .
+drwxrwxr-x 3 agentic agentic  4096 Dec  5 18:20 ..
+-rw-r--r-- 1 agentic agentic 12578 Dec  5 18:20 2026-12-06.json
+-rw-r--r-- 1 agentic agentic  2417 Dec  5 18:20 2026-12-06.md
+optimizer-state.json
+{
+  "last_status": "ACTIONABLE_CLUSTERS",
+  "last_failed_at": 1796516403,
+  "last_error": "",
+  "version": 1,
+  "last_run_at": 1796516403,
+  "last_digest_date": "2026-12-06",
+  "last_digest_md": "data/optimizer-digests/2026-12-06.md",
+  "last_actionable_count": 19,
+  "last_wake_digest": ""
+}
+
+# Optimizer Digest (2026-12-06)
+
+- Status: `ACTIONABLE_CLUSTERS`
+- Window: `7` days
+- Thresholds: occurrences>=3, manual_approvals>=2, failed_minutes>=60
+- Actionable clusters: 19 (total: 58)
+
+| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+| ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+| 95.18 | bmdata | ci | 8 | 0 | 1307.66 | context canceled |
+| 38.0 | arch-indexer | review | 38 | 0 | 0.0 | step review failed |
+| 21.0 | arch-indexer | lint | 21 | 0 | 0.0 | step lint failed |
+| 20.65 | firstmate | pr | 20 | 0 | 9.69 | gh pr create: pull request create failed: graphql: resource not accessible by personal access token (createpullrequest): |
+| 14.0 | bmdata | review | 14 | 0 | 0.0 | step review failed |
+| 14.0 | firstmate | review | 14 | 0 | 0.0 | step review failed |
+| 12.0 | arch-indexer | document | 12 | 0 | 0.0 | step document failed |
+| 12.0 | arch-indexer | test | 12 | 0 | 0.0 | step test failed |
+| 11.0 | arch-indexer | ci | 11 | 0 | 0.0 | step ci failed |
+| 9.27 | arch-indexer | review | 4 | 0 | 79.1 | cancelled: aborted by user |
+
+## Sample Excerpts
+
+- `c-8f0de8cf3178` (bmdata / ci): `run 01M8ZTEJ1KSFEWANFKVGET97KP step=ci status=failed: context canceled`
+- `c-f73107a86ce7` (arch-indexer / review): `run 01M8PEG2WFJ8BDBA33ZM1X6NDG step=review round=2 initial: step review failed`
+- `c-ef86b75bcfdb` (arch-indexer / lint): `run 01M8P8HE8NH0X15QFE3TTB3QCD step=lint round=2 auto_fix: step lint failed`
+--- scouts/holds in lab:
+optimizer-digests

@@ -1,0 +1,8 @@
+$ cat config/optimizer.json  (invalid cadence)
+{"enabled": true, "cadence": "fortnightly"}
+$ fm-optimizer.sh status
+OPTIMIZER: invalid config/optimizer.json - field 'cadence' must be 'weekly' or 'monthly'
+exit=1
+$ fm-bootstrap.sh (OPTIMIZER lines)
+OPTIMIZER: invalid config/optimizer.json - field 'cadence' must be 'weekly' or 'monthly'
+grep-exit=0

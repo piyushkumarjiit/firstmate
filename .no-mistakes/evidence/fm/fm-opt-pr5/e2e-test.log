@@ -1,0 +1,11 @@
+opt-20261206-fix-lint-one
+opt-20261206-fix-lint-two
+complete: fm-optimizer-2026-12-06 captain-call inventory reviewed (opt-20261206-fix-lint-one,opt-20261206-fix-lint-two)
+verified: fm-optimizer-2026-12-06 captain-call inventory
+ok - actionable digest -> captain hold -> complete -> verify exits 0
+complete: fm-optimizer-2026-12-06 captain-call inventory reviewed
+verified: fm-optimizer-2026-12-06 captain-call inventory
+ok - zero-proposal --none attestation -> verify exits 0
+fm-doc-audience-check: ok surfaces=153 local_links=1288
+ok - bin/fm-doc-audience-check.sh passes with optimizer skill registered
+exit=0
