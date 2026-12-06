@@ -1,0 +1,18 @@
+1..15
+ok - rejects absent config/standin.json
+ok - rejects unknown and never-delegable classes with exit 2
+ok - rejects entry while away posture is active (exit 3)
+ok - enter with overrides, mode 0600, status and context readback
+ok - resolve-profile uses roles.standin then fallback rule and fails closed
+ok - spawn-gate defers at cap (75) and admits 1 reserved stand-in scout
+ok - record-verdict, markdown ledger, and exit archive
+ok - expiry detection via FM_STANDIN_NOW
+ok - reserve_standin_slot=false makes scouts share the worker cap
+ok - reserved slot does not limit scouts below the builder cap
+ok - enter refuses to overwrite an existing session
+ok - record-verdict rejects malformed verdict, confidence and class
+ok - update-overrides allow after deny clears the denial
+ok - exit leaves session intact when ledger rendering fails
+ok - morning ledger escapes pipes and newlines in table cells
+FM_TEST_COMPLETE
+exit=0

@@ -1,0 +1,18 @@
+1..7
+ok - configured project supplies trimmed GH_TOKEN only to that command without mutating caller or unconfigured commands
+ok - absent config/project-gh-token preserves global token unchanged
+ok - invalid, missing, empty, unreadable, multi-line, and malformed token configs fail closed cleanly
+ok - fm-pr-check.sh scopes project token per command, preserves global unconfigured, and fails closed
+ok - fm-pr-merge.sh scopes project token per command, preserves global unconfigured, and fails closed
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+ok - fm-pr-poll.sh and fm-watch.sh scope project token, preserve global unconfigured, and fail closed
+ok - fm-contributions.sh poll and contributions.check.sh scope project token and fail closed
+FM_TEST_COMPLETE
+exit=0

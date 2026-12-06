@@ -1,0 +1,6 @@
+[default] spawn rc=0 config/claude-bin=''
+[default] launch sent to pane (excerpt):
+    CLAUDE_CODE_SEND_FEEDBACK=0 claude --dangerously-skip-permissions --add-dir '/tmp/fm-sec
+[custom] spawn rc=0 config/claude-bin='/opt/my claude/bin/claude'
+[custom] launch sent to pane (excerpt):
+    CLAUDE_CODE_SEND_FEEDBACK=0 '/opt/my claude/bin/claude' --dangerously-skip-permissions -

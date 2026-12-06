@@ -1,0 +1,12 @@
+1..9
+ok - fm-pr-merge.sh refuses red/missing/no-pipeline/auto before any forge call
+ok - fm-merge-local.sh refuses local-only landing while stand-in active
+ok - fm-teardown.sh --force refused and worktree preserved while stand-in active
+ok - fm-captain-hold.sh refuses --release for pre-existing & security holds
+ok - fm-captain-hold.sh settle-pr defers a security-destructive release while stand-in active
+ok - fm-captain-hold.sh ends the security-destructive marker with the hold that set it
+ok - fm-spawn.sh enforces stand-in cap with exit 75 & honors --standin-scout
+ok - fm-afk-launch.sh enter refuses with exit 3 while state/.standin exists
+ok - safety floor stays in force past end_time and on a malformed record until exit
+FM_TEST_COMPLETE
+exit=0

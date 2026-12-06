@@ -1,0 +1,12 @@
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 with medium effort · API Usage Billing
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/406d2d249c60/01M965DFVNZSMK8TQCXW5DJ4TF
+❯ Reply with only the word READY and the output of: echo $FM_HOME; do nothing else.
+  Ran 1 shell command
+● READY
+  /tmp/fm-lab.oWhW30
+✻ Cooked for 5s · done 1:10 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

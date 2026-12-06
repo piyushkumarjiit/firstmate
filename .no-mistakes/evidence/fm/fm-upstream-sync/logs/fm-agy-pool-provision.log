@@ -1,0 +1,14 @@
+1..11
+ok - helpers (including the test builtin) resolve to absolute executables
+ok - AGY_BIN must be absolute with no whitespace or sudoers separators
+ok - generated sudoers rule lists every launcher command and parses
+ok - --help prints the usage and header documentation
+ok - an unknown argument is rejected with exit 2
+ok - a non-root run refuses before touching anything
+ok - config parsing ignores comments and blank lines and keeps the first word
+ok - the example config lists only the placeholder accounts
+ok - operator global git identity is copied to pool accounts and replaces placeholders
+ok - config/agy-pool-git-identity overrides operator identity and rejects malformed entries
+ok - missing operator git identity refuses clearly without writing placeholders
+FM_TEST_COMPLETE
+exit=0
