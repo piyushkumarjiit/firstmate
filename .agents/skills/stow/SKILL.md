@@ -111,6 +111,7 @@ Every `/stow` invocation performs this complete pass, even when the session cont
    Where the optional pass horizon is enabled, first increment the unreinforced-pass counter of every dated entry step 4 did not reinforce - that increment is the pass tick - then judge each dated entry against both of its horizons and treat it as stale at whichever it reaches first.
    Re-validate a stale `aging` entry from current evidence and refresh its date, or archive it.
    Re-confirm a stale `perishable` entry against its named condition: still open means refresh the date, while resolved, expired, or no longer checkable means archive it in this pass.
+   When an optimizer-proposed fix (`workaround_in_learnings` in `data/optimizer-digests/`) has landed and stopped the recurring failure, archive the retired workaround to `data/memory-archive.md` with provenance instead of keeping it active.
    Promote `perishable` to `aging` when its condition keeps proving durable past its expected life, and retier in place when a supersession changes an entry's lifetime.
    `pinned` is exempt from this automatic decay step entirely.
 6. Consolidate every editable memory file as needed, not only the file apparently related to a new finding.
