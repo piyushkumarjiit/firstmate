@@ -886,7 +886,7 @@ tests/fm-operational-input.test.sh 2404
 tests/fm-optimizer-config.test.sh 3283
 tests/fm-optimizer-digest-sources.test.sh 11365
 tests/fm-optimizer-digest.test.sh 14709
-tests/fm-optimizer-e2e.test.sh 5000
+tests/fm-optimizer-e2e.test.sh 30000
 tests/fm-optimizer-schedule.test.sh 44436
 tests/fm-osc7501.test.sh 14000
 tests/fm-parent-channel-scan-exclusion.test.sh 21577
