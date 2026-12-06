@@ -1,0 +1,4 @@
+ok - fm-pool-exit.sh exits only a builder whose latest status is done
+ok - fm-pool-exit.sh ignores a done line that predates arming
+ok - fm-pool-exit.sh exits a scout only after its report exists
+FM_TEST_COMPLETE

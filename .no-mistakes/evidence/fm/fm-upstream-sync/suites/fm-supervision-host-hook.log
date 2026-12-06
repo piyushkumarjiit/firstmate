@@ -1,0 +1,4 @@
+1..26
+ok - host+hook: a main-only close after a handled turn restores inherited handling and rewakes main
+Terminated
+Terminated

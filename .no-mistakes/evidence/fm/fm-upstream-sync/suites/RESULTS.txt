@@ -1,0 +1,9 @@
+fm-optimizer-schedule rc=0 secs=30
+fm-standin rc=0 secs=7
+fm-procevent-when rc=0 secs=66
+fm-deliver rc=0 secs=47
+fm-standin-guards rc=0 secs=86
+fm-agy-pool-provision rc=0 secs=2
+fm-agy-pool-setup rc=0 secs=6
+fm-pool-exit rc=0 secs=3
+fm-primary-boot rc=0 secs=5

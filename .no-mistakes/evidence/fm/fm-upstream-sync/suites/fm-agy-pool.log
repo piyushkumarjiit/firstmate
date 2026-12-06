@@ -1,0 +1,8 @@
+1..40
+ok - Claude model through the agy symlink is refused before agy runs
+ok - Claude model named through FM_AGY_POOL_MODEL is refused
+ok - no eligible pool account exits 75 without running agy
+ok - single active account refusal works and allows concurrent on same account
+ok - Flash prefers non-reserved accounts and falls back to reserved only when none can serve
+ok - pool launcher probe validates against cached catalogs read-only with no Hydrogen/Neon skip
+ok - quota-hit false positive fix logs suspicion without setting exhausted

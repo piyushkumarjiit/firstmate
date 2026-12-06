@@ -1,0 +1,11 @@
+1..9
+ok - check mode is read-only and reports missing items
+ok - apply is idempotent and check passes afterwards
+ok - legacy models conf is ignored and root-needing steps print exact commands
+ok - no-mistakes config is reported, never edited
+ok - check reports a pool account that cannot traverse to the worktrees
+ok - check verifies the operator's own push credentials
+ok - a helper that cannot serve github.com is rejected
+ok - a store helper holding a github.com entry is accepted
+ok - the projects step reports an ungranted clone, applies the ACL, 
+FM_TEST_COMPLETE

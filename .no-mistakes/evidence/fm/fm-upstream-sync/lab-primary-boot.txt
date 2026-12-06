@@ -1,0 +1,29 @@
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 with medium effort · API Usage Billing
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/406d2d249c60/01M950WXJJAXQ8K9XKFPC7RSJ3
+❯ Boot as firstmate per your instructions, then report in one short line whether boot succeeded and what FM_HOME is. Do not spawn any crew.
+  Ran 1 shell command
+● Captain, boot succeeded: I hold the session lock, startup and network checks came back clean, and FM_HOME is /tmp/fm-lab.jEPSkj. This home is new and empty, with no projects, backlog, work in
+  progress or saved preferences, and I spawned no crew.
+✻ Baked for 19s · done 12:37 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+--- lab state after boot
+total 48
+drwxrwxr-x 3 agentic agentic 4096 Dec  6 00:37 .
+drwx------ 7 agentic agentic 4096 Dec  6 00:37 ..
+-rw------- 1 agentic agentic   25 Dec  6 00:37 .inactive-outcome-reconcile
+-rw-rw-r-- 1 agentic agentic    8 Dec  6 00:37 .lock
+-rw------- 1 agentic agentic   37 Dec  6 00:37 .lock-session
+-rw------- 1 agentic agentic    8 Dec  6 00:37 .session-start-complete
+-rw------- 1 agentic agentic   10 Dec  6 00:37 .startup-network.delivered
+-rw------- 1 agentic agentic    0 Dec  6 00:37 .startup-network.report
+-rw------- 1 agentic agentic  170 Dec  6 00:37 .startup-network.status
+-rw------- 1 agentic agentic  208 Dec  6 00:37 .startup-network.timings
+-rw------- 1 agentic agentic   12 Dec  6 00:37 .trace-context-effective
+-rw-rw-r-- 1 agentic agentic    0 Dec  6 00:37 .wake-queue
+-rw------- 1 agentic agentic 1013 Dec  6 00:37 home-summary.json
+drwxrwxr-x 2 agentic agentic 4096 Dec  6 00:37 terminal-outcomes
+2080933
