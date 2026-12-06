@@ -1,0 +1,34 @@
+FM_TEST_BEGIN 2026-12-06T15:08:54Z tests/fm-documentation-audiences.test.sh family=pure-contract-unit expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-06T15:08:54Z tests/fm-ask-user-authority.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - primary workers and secondmates receive the authority rule through generated instructions
+FM_TEST_END 2026-12-06T15:08:56Z tests/fm-ask-user-authority.test.sh exit=0 duration_ms=1780 gate_skip=false
+ok - documentation inventory classifies every maintained prose surface exactly once
+ok - classification, setup routing, and maintained-prose scope fail safely
+ok - required documentation owner pointers cannot silently disappear
+ok - local links resolve while dates, versions, commands, and incident prose remain semantically reviewed
+FM_TEST_END 2026-12-06T15:09:03Z tests/fm-documentation-audiences.test.sh exit=0 duration_ms=8369 gate_skip=false
+FM_TEST_BEGIN 2026-12-06T15:09:03Z tests/fm-standin.test.sh family=afk expected_gate_skip=none
+1..15
+ok - rejects absent config/standin.json
+ok - rejects unknown and never-delegable classes with exit 2
+ok - rejects entry while away posture is active (exit 3)
+ok - enter with overrides, mode 0600, status and context readback
+ok - resolve-profile uses roles.standin then fallback rule and fails closed
+ok - spawn-gate defers at cap (75) and admits 1 reserved stand-in scout
+ok - record-verdict, markdown ledger, and exit archive
+ok - expiry detection via FM_STANDIN_NOW
+ok - reserve_standin_slot=false makes scouts share the worker cap
+ok - reserved slot does not limit scouts below the builder cap
+ok - enter refuses to overwrite an existing session
+ok - record-verdict rejects malformed verdict, confidence and class
+ok - update-overrides allow after deny clears the denial
+ok - exit leaves session intact when ledger rendering fails
+ok - morning ledger escapes pipes and newlines in table cells
+FM_TEST_COMPLETE
+FM_TEST_END 2026-12-06T15:09:18Z tests/fm-standin.test.sh exit=0 duration_ms=14951 gate_skip=false
+FM_TEST_SUMMARY total=3 failed=0 skipped_gate=0 duration_ms=24372
+FM_TEST_SUMMARY_FAMILY family=afk count=1 duration_ms=14951 failed=0
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=2 duration_ms=10149 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-standin.test.sh duration_ms=14951
+FM_TEST_SLOWEST rank=2 script=tests/fm-documentation-audiences.test.sh duration_ms=8369
+FM_TEST_SLOWEST rank=3 script=tests/fm-ask-user-authority.test.sh duration_ms=1780

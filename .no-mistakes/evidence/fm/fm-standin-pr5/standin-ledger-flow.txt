@@ -1,0 +1,32 @@
+$ fm-standin.sh enter --until 2099-01-01T00:00:00Z
+standin: entered session=20261206-150944-1796569784 until=2099-01-01T00:00:00Z max_workers=null source=roles.standin
+exit=0
+$ fm-standin.sh record-verdict --task-id t1 --repo demo --class gate_tooling_env --question retry flaky env? --verdict APPROVE
+exit=0
+$ fm-standin.sh record-verdict --task-id t2 --repo demo --class security_waiver --question waive CVE? --verdict ESCALATED_BY_POLICY
+exit=0
+$ fm-standin.sh exit
+standin: exited session=20261206-150944-1796569784 ledger=/tmp/fm-lab.aSxv4I/data/standin-ledger-2026-12-06-20261206-150944-1796569784.md
+exit=0
+# Stand-In Morning Ledger (20261206-150944-1796569784)
+
+## Session Summary
+- **Window:** 2026-12-06T15:09:44Z -> 2099-01-01T00:00:00Z
+- **Stand-In Dispatch:** roles.standin
+- **Active Overrides:** max_workers=default, denied=none, notes=none
+- **Counts:** settled=1, escalated=1
+
+## Decisions Settled by Stand-In
+| Task / Repo | Class | Question | Verdict | Action Taken | Evidence |
+|---|---|---|---|---|---|
+| t1 (demo) | gate_tooling_env | retry flaky env? | APPROVE |  |   |
+
+## Escalated / Waiting on Captain
+- **t2** (demo, security_waiver): waive CVE? - ESCALATED_BY_POLICY ()
+
+## Landed & Blocked Outcomes
+_See fleet status and PR links above._
+$ fm-spawn.sh x /tmp --standin-scout (no --scout)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.aSxv4I
+error: --standin-scout applies only to --scout spawns
+exit=1

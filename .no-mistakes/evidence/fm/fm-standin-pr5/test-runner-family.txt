@@ -1,0 +1,11 @@
+$ bin/fm-test-run.sh --list --family afk | grep standin
+tests/fm-standin-guards.test.sh
+tests/fm-standin-passthrough.test.sh
+tests/fm-standin-recovery.test.sh
+tests/fm-standin.test.sh
+exit=0
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=373 parallel=27 parallel_max_ms=1387786 parallel_imbalance_ms=220 parallel_unhinted=0 serial=330 serial_shards=19 serial_unhinted=4 serial_max_ms=959433 serial_budget_ms=900000 herdr=16
+exit=0
+2175:  changed)
+

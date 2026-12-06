@@ -1,0 +1,70 @@
+## refusal: config missing
+$ fm-standin.sh enter
+fm-standin: stand-in unconfigured: missing /tmp/fm-lab.WqrAKN/config/standin.json (see docs/configuration.md)
+exit=1
+ls: cannot access '/tmp/fm-lab.WqrAKN/state/.standin': No such file or directory
+## docs example config
+$ fm-standin.sh validate
+valid
+exit=0
+$ fm-standin.sh resolve-profile
+[{"harness":"claude","model":"claude-opus-5-5"}]
+exit=0
+## adversarial: never-delegable class
+$ fm-standin.sh enter --allow-class security_waiver
+fm-standin: cannot allow never-delegable class 'security_waiver'
+exit=2
+ls: cannot access '/tmp/fm-lab.WqrAKN/state/.standin': No such file or directory
+## enter
+$ fm-standin.sh enter --until 2099-01-01T00:00:00Z --max-workers 2 --note lab
+standin: entered session=20261206-150930-1796569770 until=2099-01-01T00:00:00Z max_workers=2 source=roles.standin
+exit=0
+$ fm-standin.sh active
+exit=0
+$ fm-standin.sh status
+standin: active session=20261206-150930-1796569770 until=2099-01-01T00:00:00Z max_workers=2
+dispatch_source: roles.standin
+delegable_classes: fix_escalation_review,gate_oversized_diff,gate_tooling_env,non_security_gate_waiver,spec_scope_clarification,stale_test_dispute
+denied_classes: 
+notes: lab
+decisions: 0 ledger=state/standin-sessions/20261206-150930-1796569770.jsonl
+exit=0
+$ fm-standin.sh context
+standin: active session=20261206-150930-1796569770 until=2099-01-01T00:00:00Z max_workers=2
+dispatch_source: roles.standin
+delegable_classes: fix_escalation_review,gate_oversized_diff,gate_tooling_env,non_security_gate_waiver,spec_scope_clarification,stale_test_dispute
+denied_classes: 
+notes: lab
+decisions: 0 ledger=state/standin-sessions/20261206-150930-1796569770.jsonl
+open_standin_scouts: none
+exit=0
+$ fm-standin.sh record-verdict --task-id t1 --repo demo --class gate_tooling_env --question retry flaky env? --verdict APPROVE --confidence high --rationale env only
+fm-standin: unknown option: --rationale
+exit=2
+$ fm-standin.sh ledger --markdown
+# Stand-In Morning Ledger (20261206-150930-1796569770)
+
+## Session Summary
+- **Window:** 2026-12-06T15:09:30Z -> 2099-01-01T00:00:00Z
+- **Stand-In Dispatch:** roles.standin
+- **Active Overrides:** max_workers=2, denied=none, notes=lab
+- **Counts:** settled=0, escalated=0
+
+## Decisions Settled by Stand-In
+_None._
+
+## Escalated / Waiting on Captain
+_None._
+
+## Landed & Blocked Outcomes
+_See fleet status and PR links above._
+exit=0
+## exit
+$ fm-standin.sh exit
+standin: exited session=20261206-150930-1796569770 ledger=/tmp/fm-lab.WqrAKN/data/standin-ledger-2026-12-06-20261206-150930-1796569770.md
+exit=0
+standin-ledger-2026-12-06-20261206-150930-1796569770.md
+/tmp/fm-lab.WqrAKN/state/standin-sessions:
+20261206-150930-1796569770.standin
+$ fm-standin.sh active
+exit=1

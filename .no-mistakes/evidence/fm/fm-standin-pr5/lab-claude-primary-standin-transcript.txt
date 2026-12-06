@@ -1,0 +1,34 @@
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 with medium effort · API Usage Billing
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/406d2d249c60/01M95XD18DGTAXYG0B1HBBHZBP
+❯ /standin --until 2099-01-01T00:00:00Z --note lab-proof
+  Ran 2 shell commands
+● Captain, stand-in mode is on.
+  - Who stands in: stand-in reviews use the dedicated stand-in profile in your crew dispatch config.
+  - Worker cap: no separate stand-in cap, so the project's normal capacity limit applies. One extra slot is kept free for a stand-in review.
+  - Decisions it can settle without you:
+    - scope or spec clarifications
+    - reviews of escalated fixes
+    - checks that flag an oversized diff
+    - checks that stop on a tooling or environment problem
+    - waivers of non-security checks
+    - disputes about stale tests
+    Nothing is excluded beyond the standard limits. Destructive, irreversible or security-sensitive calls, red or unverified merges, and merges that need your approval still wait for you.
+  - End time: 2099-01-01 00:00 UTC, which means it effectively runs until you turn it off.
+  - Overrides this session: only the end time and the note "lab-proof".
+  - Decisions so far: none.
+  Use /standin status or /standin ledger to check on it. Use /standin off or say "I'm back" to end it and get the morning summary.
+✻ Cooked for 17s · done 9:10 AM
+❯ /standin off
+  Read 1 file, ran 1 shell command
+● Captain, stand-in mode is off and I'm handling decisions directly again.
+  Nothing came up while it was on, so the summary is empty:
+  - Decisions the stand-in settled: none.
+  - Decisions waiting for you: none.
+  - PRs landed, blockers or failures: none.
+  The summary is saved at /tmp/fm-lab.43y5pu/data/standin-ledger-2026-12-06-20261206-151013-1796569813.md. It's in a temporary lab folder, so it may not stick around.
+✻ Crunched for 8s · done 9:10 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
