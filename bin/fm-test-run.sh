@@ -412,6 +412,7 @@ family_for_basename() {
       ;;
     fm-check-unregister.test.sh|fm-optimizer-digest.test.sh|\
     fm-optimizer-digest-sources.test.sh|fm-optimizer-schedule.test.sh|\
+    fm-optimizer-e2e.test.sh|\
     fm-park.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|\
     fm-pr-health.test.sh|fm-pr-merge.test.sh|fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
     fm-review-diff.test.sh|fm-teardown.test.sh|fm-x-mode.test.sh)
@@ -885,6 +886,7 @@ tests/fm-operational-input.test.sh 2404
 tests/fm-optimizer-config.test.sh 3283
 tests/fm-optimizer-digest-sources.test.sh 11365
 tests/fm-optimizer-digest.test.sh 14709
+tests/fm-optimizer-e2e.test.sh 30000
 tests/fm-optimizer-schedule.test.sh 44436
 tests/fm-osc7501.test.sh 14000
 tests/fm-parent-channel-scan-exclusion.test.sh 21577
