@@ -7,6 +7,9 @@
 # refreshed: 2026-12-03
 # fm-mail-check carries its measured sample plus the budget timeouts its
 # new .env budget cases wait out, pending a refresh from green CI.
+# Fork-only suites (agy pool, optimizer, standin, deliver, pool exit, gh-token,
+# argon pack) carry provisional local Linux x86_64 serial measurements, not CI
+# medians, pending replacement by timing-artifact maxima at the next CI refresh.
 path	duration_ms
 tests/fm-afk-contract.test.sh	11737
 tests/fm-afk-inject-e2e.test.sh	41958

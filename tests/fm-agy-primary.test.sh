@@ -807,7 +807,7 @@ test_session_lock_agy_delegate_requires_secret_and_opt_in() {
 
 test_session_lock_agy_delegate_accepts_antigravity_process_name() {
   local dir owner identity secret=0123456789abcdef0123456789abcdef i name
-  for name in antigravity notagy; do
+  for name in antigravity kimi; do
     cp "$FAKE_AGY" "$FAKEBIN/$name"
     dir=$(make_primary_dir "$TMP_ROOT/agy-delegate-$name")
     "$FAKEBIN/$name" -c 'exec sleep 60' &
@@ -825,11 +825,11 @@ test_session_lock_agy_delegate_accepts_antigravity_process_name() {
       agy_delegate_owned "$dir" "$owner" "$identity" 8<<<"$secret" \
         || fail "agy delegate: an owner named antigravity (agy 1.5.20 Homebrew wrapper) must delegate ownership"
     elif agy_delegate_owned "$dir" "$owner" "$identity" 8<<<"$secret"; then
-      fail "agy delegate: an owner not named agy or antigravity must be refused"
+      fail "agy delegate: a live harness owner not named agy or antigravity must be refused"
     fi
     kill "$owner" 2>/dev/null; wait "$owner" 2>/dev/null
   done
-  pass "session-lock: agy host delegate accepts an antigravity-named owner and refuses other names"
+  pass "session-lock: agy host delegate accepts an antigravity-named owner and refuses other harness names"
 }
 
 test_turnend_guard_agy_bounded_repair_nag() {
