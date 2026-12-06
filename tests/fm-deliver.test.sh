@@ -1345,6 +1345,35 @@ EOF
   pass "run passes the task's base_branch to no-mistakes"
 }
 
+test_run_passes_closes_from_meta_only_when_pr_step_runs() {
+  local id tdir mode
+  for mode in no-mistakes local-only; do
+    id="task_closes_${mode//-/_}"
+    tdir="$TMP_ROOT/$id"
+    setup_fixture "$id" >/dev/null
+    sed -i.bak "s/^mode=.*/mode=$mode/" "$tdir/state/$id.meta"
+    printf 'closes=42\n' >> "$tdir/state/$id.meta"
+    mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state"
+    cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-} \${2:-}" == "axi run" ]]; then
+  printf '%s\n' "\$*" >> "$tdir/run-argv.log"
+elif [[ "\${1:-} \${2:-}" == "axi status" ]]; then
+  printf 'run:\n  id: "01B"\n  status: completed\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n'
+fi
+exit 0
+EOF
+    chmod +x "$tdir/bin/no-mistakes"
+    deliver_env "$tdir" "$DELIVER" "$id" run >/dev/null 2>&1 || true
+    [[ -s "$tdir/run-argv.log" ]] || fail "mode=$mode: axi run was never started"
+  done
+  assert_contains "$(cat "$TMP_ROOT/task_closes_no_mistakes/run-argv.log")" "--closes 42" \
+    "a no-mistakes pool delivery must carry the task's linked issue to axi run"
+  assert_not_contains "$(cat "$TMP_ROOT/task_closes_local_only/run-argv.log")" "--closes" \
+    "a run that skips the pr step must not pass --closes"
+  pass "run passes the task's closes= to no-mistakes only when the pr step runs"
+}
+
 test_nm_agy_detects_review_role_from_stdin_prompt() {
   local tdir="$TMP_ROOT/nm_stdin"
   mkdir -p "$tdir/bin" "$tdir/logs" "$tdir/state" "$tdir/data"
@@ -1372,7 +1401,7 @@ EOF
 
 test_background_failover_restart_keeps_base_branch() {
   setup_fixture task_bgfail >/dev/null
-  local tdir="$TMP_ROOT/task_bgfail" i
+  local tdir="$TMP_ROOT/task_bgfail"
   printf 'base_branch=release-x\n' >> "$tdir/state/task_bgfail.meta"
   mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state"
   cat > "$tdir/config/crew-dispatch.json" <<'JSON'
@@ -1414,7 +1443,7 @@ EOF
     POOL_CONF="$tdir/pool.conf" MODELS_CONF="$tdir/models.conf" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_TAB=off \
     "$DELIVER" task_bgfail run >/dev/null 2>&1
-  for i in $(seq 1 100); do
+  for _ in $(seq 1 100); do
     [ "$(grep -c 'axi run' "$tdir/run-argv.log" 2>/dev/null || echo 0)" -ge 2 ] && break
     sleep 0.2
   done
@@ -1425,7 +1454,7 @@ EOF
 
 test_respond_on_running_run_writes_no_blocked_status() {
   setup_fixture task_resp_run >/dev/null
-  local tdir="$TMP_ROOT/task_resp_run" i
+  local tdir="$TMP_ROOT/task_resp_run"
   mkdir -p "$tdir/bin"
   cat > "$tdir/bin/no-mistakes" <<EOF
 #!/usr/bin/env bash
@@ -1447,7 +1476,7 @@ EOF
     FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
     FM_MAIN_USER="$(id -un)" \
     "$DELIVER" task_resp_run respond approve >/dev/null 2>&1
-  for i in $(seq 1 100); do
+  for _ in $(seq 1 100); do
     grep -q 'Run still executing after respond' "$tdir/data/task_resp_run/drive.log" 2>/dev/null &&
       [ "$(cat "$tdir/status-calls" 2>/dev/null || echo 0)" -ge 3 ] && break
     sleep 0.2
@@ -2176,6 +2205,7 @@ fm_test_run \
   test_nm_agy_defaults_are_neon_medium_without_record \
   test_blocker_kind_follows_pool_exit_75_cause \
   test_run_passes_base_branch_from_meta \
+  test_run_passes_closes_from_meta_only_when_pr_step_runs \
   test_nm_agy_detects_review_role_from_stdin_prompt \
   test_background_failover_restart_keeps_base_branch \
   test_respond_on_running_run_writes_no_blocked_status \
