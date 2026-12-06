@@ -1376,6 +1376,7 @@ families_for_changed_path() {
       ;;
     bin/fm-standin*)
       printf '%s\n' afk
+      families_for_unmapped_bin "$path" || true
       ;;
     bin/fm-supervision-host.sh|bin/fm-supervision-handoff.sh|bin/fm-supervision-engine-lib.sh|\
     bin/fm-branch-report.sh|bin/fm-branch-dispatch.mjs)
