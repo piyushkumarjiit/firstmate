@@ -1476,7 +1476,7 @@ EOF
     FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
     FM_MAIN_USER="$(id -un)" \
     "$DELIVER" task_resp_run respond approve >/dev/null 2>&1
-  for i in $(seq 1 100); do
+  for _ in $(seq 1 100); do
     grep -q 'Run still executing after respond' "$tdir/data/task_resp_run/drive.log" 2>/dev/null &&
       [ "$(cat "$tdir/status-calls" 2>/dev/null || echo 0)" -ge 3 ] && break
     sleep 0.2

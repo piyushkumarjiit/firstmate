@@ -144,7 +144,7 @@ while IFS=$'\t' read -r -d '' meta f; do
   [ -n "$f" ] || continue
   if printf '%s\n' "$f" | grep -Eiq "$SECRET_RE"; then SKIPPED+=("$f (credential-shaped name)"); continue; fi
   if printf '%s\n' "$f" | grep -Eiq "$EXCLUDE_RE"; then SKIPPED+=("$f (excluded type)"); continue; fi
-  IFS=' ' read -r mode type obj size <<< "$meta"
+  IFS=' ' read -r mode type _ size <<< "$meta"
   case "$mode $type" in
     "100644 blob"|"100755 blob") ;;
     *) SKIPPED+=("$f (non-regular: $mode)"); continue ;;
