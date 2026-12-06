@@ -11,7 +11,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude worker launcher](#claude-worker-launcher-configclaude-bin), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [agy pool git identity](#agy-pool-git-identity-configagy-pool-git-identity), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [stand-in mode](#stand-in-mode-configstandinjson), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Phone paging and away-mode reach | [Paging notifications](#paging-notifications-configntfy) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Per-project GitHub tokens | [Per-project GitHub token](#per-project-github-token-configproject-gh-token) |
@@ -510,6 +510,81 @@ A compacted primary still picks up pending wakes and decisions from disk, becaus
 
 This feature does not set `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` or any other autocompact setting.
 `bin/fm-warm-compact-lib.sh` owns the guards, with coverage in [`tests/fm-warm-compact.test.sh`](../tests/fm-warm-compact.test.sh) and the opt-in live guard [`tests/fm-warm-compact-herdr-live-e2e.test.sh`](../tests/fm-warm-compact-herdr-live-e2e.test.sh).
+
+## Stand-in mode (config/standin.json)
+
+Stand-in mode (`/standin`) keeps the main firstmate session awake and leading with full conversation context while routing eligible captain-decision forks to a bounded, read-only stand-in scout and recording every ruling in a morning ledger.
+`config/standin.json` is a home-local, gitignored JSON file.
+When the file is absent, stand-in mode is unconfigured and `bin/fm-standin.sh enter` refuses to start.
+Stand-in mode is mutually exclusive with away and quiet mode: `bin/fm-standin.sh enter` exits `3` while `state/.afk` or away `state/.afk-contract` is active, and `bin/fm-afk-launch.sh enter` exits `3` while `state/.standin` is present.
+
+```json
+{
+  "version": 1,
+  "dispatch": {
+    "role": "standin",
+    "fallback_rule_when_contains": "Code review, spec review, or PR review"
+  },
+  "delegable_classes": [
+    "gate_oversized_diff",
+    "gate_tooling_env",
+    "stale_test_dispute",
+    "spec_scope_clarification",
+    "fix_escalation_review",
+    "non_security_gate_waiver"
+  ],
+  "limits": {
+    "max_concurrent_workers": null,
+    "reserve_standin_slot": true,
+    "standin_timeout_seconds": 600,
+    "max_standin_rounds_per_decision": 1
+  },
+  "schedule": {
+    "default_duration_hours": 8,
+    "default_end_local": null,
+    "end_behavior": "auto_exit",
+    "auto_exit_on_captain_chat": false
+  }
+}
+```
+
+### Schema and dispatch lookup
+
+- `version`: required integer `1`.
+- `dispatch.role` and `dispatch.fallback_rule_when_contains`: strings used to resolve the stand-in candidate array from `config/crew-dispatch.json` without hardcoding a harness or model.
+  `bin/fm-standin.sh resolve-profile` checks `.roles[dispatch.role]` first, then the first `.rules[]` entry whose `.when` contains `dispatch.fallback_rule_when_contains` (case-insensitive), and fails closed if neither yields a non-empty array.
+- `delegable_classes`: explicit array of allowed generic class names from `gate_oversized_diff`, `gate_tooling_env`, `stale_test_dispute`, `spec_scope_clarification`, `fix_escalation_review`, and `non_security_gate_waiver`.
+  Unknown class names or never-delegable classes fail `bin/fm-standin.sh validate` and `enter` with exit `2`.
+- `limits.max_concurrent_workers`: positive integer or `null` (when `null`, `config/lane-capacity` governs).
+- `limits.reserve_standin_slot`: boolean (default `true`).
+- `limits.standin_timeout_seconds`: integer from `60` to `3600` (default `600`).
+- `limits.max_standin_rounds_per_decision`: integer `1` or `2` (default `1`).
+- `schedule.default_duration_hours`: positive number or `null` (used when `--until` and `default_end_local` are absent).
+- `schedule.default_end_local`: local time string parsed by `date -d` (advances by one day if already past) or `null`.
+- `schedule.end_behavior`: `"auto_exit"` (default, stops delegating new decisions after `end_time` while routine supervision continues) or `"pause_new_dispatch"` (additionally defers new non-scout spawns with exit `75` after `end_time`).
+- `schedule.auto_exit_on_captain_chat`: boolean (default `false`; when `false`, ordinary captain chat before `end_time` does not exit stand-in mode).
+
+### Capacity reuse and companion settings
+
+Stand-in mode reuses `config/lane-capacity` and `config/project-capacity` directly rather than `state/.afk-contract`'s spend cap.
+When both `config/lane-capacity` and `limits.max_concurrent_workers` are set, `bin/fm-standin.sh spawn-gate` enforces the smaller of the two and defers excess spawns with exit `75` alongside `fm-capacity.sh`.
+When `limits.reserve_standin_slot` is `true`, `bin/fm-spawn.sh --kind scout --standin-scout` admits 1 stand-in scout above that worker cap so a full builder fleet cannot deadlock a review fork.
+
+For unattended 8 to 12 hour runs, pair `config/standin.json` with:
+
+- `config/warm-compact` and `config/supervision-handoff-ack` on Claude homes running the supervision host, because the host stays in pass-through mode and continues idle warm-cache compaction while `state/.standin` is present.
+- `config/stow-guard` (for example `tokens=220000` and `hours=12`) so awake main persists durable knowledge before native auto-compaction fires.
+
+### Deterministic safety floor
+
+While `state/.standin` is active, existing guarded scripts enforce the hard floor in code regardless of config or chat overrides:
+
+- `bin/fm-pr-merge.sh` refuses `--allow-red`, `--allow-missing`, `--allow-no-pipeline`, and `--auto` async merge-queue merges.
+- `bin/fm-merge-local.sh` refuses local-only branch landing.
+- `bin/fm-teardown.sh` refuses `--force` teardown of unlanded work.
+- `bin/fm-captain-hold.sh answer --release` refuses releasing pre-existing holds (created before `entered_epoch`) or `--security-destructive` holds.
+
+`bin/fm-standin.sh` owns config validation, session state (`state/.standin`), profile resolution, `spawn-gate`, and morning-ledger rendering (`state/standin-sessions/<id>.jsonl` and `data/standin-ledger-<date>-<id>.md`), with coverage in [`tests/fm-standin.test.sh`](../tests/fm-standin.test.sh), [`tests/fm-standin-guards.test.sh`](../tests/fm-standin-guards.test.sh), [`tests/fm-standin-passthrough.test.sh`](../tests/fm-standin-passthrough.test.sh), and [`tests/fm-standin-recovery.test.sh`](../tests/fm-standin-recovery.test.sh).
 
 ## Freshness gate (config/fm-ask-freshness)
 
