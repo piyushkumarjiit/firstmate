@@ -805,6 +805,33 @@ test_session_lock_agy_delegate_requires_secret_and_opt_in() {
   pass "session-lock: agy host delegate requires config/agy-async and the registration secret, never the discoverable owner pid and identity alone"
 }
 
+test_session_lock_agy_delegate_accepts_antigravity_process_name() {
+  local dir owner identity secret=0123456789abcdef0123456789abcdef i name
+  for name in antigravity notagy; do
+    cp "$FAKE_AGY" "$FAKEBIN/$name"
+    dir=$(make_primary_dir "$TMP_ROOT/agy-delegate-$name")
+    "$FAKEBIN/$name" -c 'exec sleep 60' &
+    owner=$!
+    for i in $(seq 1 50); do
+      [ "$(ps -o comm= -p "$owner" 2>/dev/null)" = "$name" ] && break
+      sleep 0.1
+    done
+    identity=$(bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' _ "$ROOT" "$owner")
+    [ -n "$identity" ] || fail "agy delegate ($name): could not read the fixture owner identity"
+    printf '%s\n' "$owner" > "$dir/state/.lock"
+    (umask 077; printf 'conversation=c-1\nlock_pid=%s\ndelegate_secret=%s\n' "$owner" "$secret" > "$dir/state/.agy-rewake-channel")
+    : > "$dir/config/agy-async"
+    if [ "$name" = antigravity ]; then
+      agy_delegate_owned "$dir" "$owner" "$identity" 8<<<"$secret" \
+        || fail "agy delegate: an owner named antigravity (agy 1.5.20 Homebrew wrapper) must delegate ownership"
+    elif agy_delegate_owned "$dir" "$owner" "$identity" 8<<<"$secret"; then
+      fail "agy delegate: an owner not named agy or antigravity must be refused"
+    fi
+    kill "$owner" 2>/dev/null; wait "$owner" 2>/dev/null
+  done
+  pass "session-lock: agy host delegate accepts an antigravity-named owner and refuses other names"
+}
+
 test_turnend_guard_agy_bounded_repair_nag() {
   local dir payload out decision i
   dir=$(make_primary_dir "$TMP_ROOT/stop-nag")
@@ -985,6 +1012,7 @@ fm_test_run \
   test_turnend_guard_agy_async_rewake_delivers_last_procevent_result \
   test_turnend_guard_agy_async_rewake_host_mode \
   test_session_lock_agy_delegate_requires_secret_and_opt_in \
+  test_session_lock_agy_delegate_accepts_antigravity_process_name \
   test_turnend_guard_agy_bounded_repair_nag \
   test_arm_pretool_check_agy \
   test_cd_pretool_check_agy \
