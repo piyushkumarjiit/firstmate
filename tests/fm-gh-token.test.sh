@@ -11,7 +11,6 @@ fm_git_identity fmtest fmtest@example.invalid
 TOKEN_LIB="$ROOT/bin/fm-gh-token-lib.sh"
 PR_CHECK="$ROOT/bin/fm-pr-check.sh"
 PR_MERGE="$ROOT/bin/fm-pr-merge.sh"
-PR_POLL="$ROOT/bin/fm-pr-poll.sh"
 CONTRIBUTIONS="$ROOT/bin/fm-contributions.sh"
 BASE_PATH=$PATH
 TMP_ROOT=$(fm_test_tmproot fm-gh-token-tests)

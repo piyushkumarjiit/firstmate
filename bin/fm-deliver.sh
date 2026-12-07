@@ -712,8 +712,9 @@ build_run_intent_and_args() {
     fi
   fi
 
-  local mode base
+  local mode base closes
   mode=$(grep -E '^mode=' "$META_FILE" | head -n 1 | cut -d= -f2- || true)
+  closes=$(grep -E '^closes=' "$META_FILE" | head -n 1 | cut -d= -f2- || true)
   RUN_EXTRA_ARGS=()
   case "$mode" in
     local-only)
@@ -721,6 +722,11 @@ build_run_intent_and_args() {
       ;;
     branch-only|direct-push)
       RUN_EXTRA_ARGS+=(--skip "pr,ci")
+      ;;
+    *)
+      if [[ -n "$closes" ]]; then
+        RUN_EXTRA_ARGS+=(--closes "$closes")
+      fi
       ;;
   esac
 
