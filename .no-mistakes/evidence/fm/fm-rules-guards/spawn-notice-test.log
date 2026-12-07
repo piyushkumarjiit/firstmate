@@ -1,0 +1,4 @@
+ok - fm-spawn: warns without blocking when both .no-mistakes.yaml and .factory/gates.yaml are missing
+ok - fm-spawn: warns only for the missing file
+ok - fm-spawn: no notice when both files exist or mode is not no-mistakes
+# all fm-spawn-no-mistakes-config-notice tests passed

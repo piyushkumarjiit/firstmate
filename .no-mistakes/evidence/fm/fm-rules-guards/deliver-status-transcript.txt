@@ -1,0 +1,50 @@
+$ fm-deliver.sh labtask status   # real no-mistakes binary, fresh task
+error: repo not initialized (run 'no-mistakes init' first)
+help[1]: Run `no-mistakes init` to set up the gate in this repository
+fix_rounds: 0
+[exit=1]
+
+--- after fix round 1 (+1 skip) ---
+$ fm-deliver.sh labtask status   # real no-mistakes binary, no gate open
+error: repo not initialized (run 'no-mistakes init' first)
+help[1]: Run `no-mistakes init` to set up the gate in this repository
+fix_rounds: 1
+[exit=1]
+
+--- after fix round 2 (+1 skip) ---
+$ fm-deliver.sh labtask status   # real no-mistakes binary, no gate open
+error: repo not initialized (run 'no-mistakes init' first)
+help[1]: Run `no-mistakes init` to set up the gate in this repository
+fix_rounds: 2
+[exit=1]
+
+--- after fix round 3 (+1 skip) ---
+$ fm-deliver.sh labtask status   # real no-mistakes binary, no gate open
+error: repo not initialized (run 'no-mistakes init' first)
+help[1]: Run `no-mistakes init` to set up the gate in this repository
+fix_rounds: 3
+[exit=1]
+
+--- gate reopened after 3 fix rounds ---
+$ fm-deliver.sh labtask status   # real no-mistakes binary
+error: repo not initialized (run 'no-mistakes init' first)
+help[1]: Run `no-mistakes init` to set up the gate in this repository
+fix_rounds: 3
+hint: labtask has a gate open again after 3 fix rounds; consider moving up the fix ladder (spec review or stronger model)
+[exit=1]
+
+--- status file ---
+done [at=1000]: committed 825bd2081bd5f15865425b3639514cf3234b8c56
+needs-decision [at=100] [key=gate-review-1]: findings
+resolved [at=1796613302] [key=gate-review-1]: firstmate responded fix findings=f1
+needs-decision [at=150] [key=gate-skip-1]: optional
+resolved [at=1796613303] [key=gate-skip-1]: firstmate responded skip
+needs-decision [at=200] [key=gate-review-2]: findings
+resolved [at=1796613304] [key=gate-review-2]: firstmate responded fix findings=f2
+needs-decision [at=250] [key=gate-skip-2]: optional
+resolved [at=1796613304] [key=gate-skip-2]: firstmate responded skip
+needs-decision [at=300] [key=gate-review-3]: findings
+resolved [at=1796613305] [key=gate-review-3]: firstmate responded fix findings=f3
+needs-decision [at=350] [key=gate-skip-3]: optional
+resolved [at=1796613306] [key=gate-skip-3]: firstmate responded skip
+needs-decision [at=900] [key=gate-review-9]: findings remain

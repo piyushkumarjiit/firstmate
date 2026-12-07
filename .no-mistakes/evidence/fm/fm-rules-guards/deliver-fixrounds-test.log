@@ -1,0 +1,4 @@
+1..2
+ok - status reports fix_rounds count and emits one-line escalation hint at 2
+ok - one fix respond closing several gate keys counts as a single fix round
+FM_TEST_COMPLETE
