@@ -300,10 +300,10 @@ fm_afk_contract_validate_iso() {  # <ts>
 
 fm_afk_contract_ntfy_active() {
   local cfg="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+  local CONFIG="$cfg"
+  local STATE="$FM_AFK_CONTRACT_STATE"
   [ -e "$cfg/ntfy" ] || return 1
   (
-    CONFIG="$cfg"
-    STATE="$FM_AFK_CONTRACT_STATE"
     # shellcheck source=bin/fm-notify-lib.sh
     . "$FM_AFK_CONTRACT_DIR/fm-notify-lib.sh"
     fm_notify_load_config >/dev/null 2>&1

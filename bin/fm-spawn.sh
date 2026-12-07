@@ -7904,7 +7904,11 @@ CLAUDE_BIN=claude
 if [ -s "$CONFIG/claude-bin" ]; then
   CLAUDE_BIN=$(head -n 1 "$CONFIG/claude-bin")
 fi
-LAUNCH=${LAUNCH//__CLAUDEBIN__/$(shell_quote "$CLAUDE_BIN")}
+if [ "$CLAUDE_BIN" = claude ]; then
+  LAUNCH=${LAUNCH//__CLAUDEBIN__/claude}
+else
+  LAUNCH=${LAUNCH//__CLAUDEBIN__/$(shell_quote "$CLAUDE_BIN")}
+fi
 CLAUDE_EXCLUDE=
 [ -z "$EXCLUDE_TOOLS" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$EXCLUDE_TOOLS") "
 LAUNCH=${LAUNCH//__CLAUDEEXCLUDE__/$CLAUDE_EXCLUDE}
