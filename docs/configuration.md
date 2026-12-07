@@ -3137,6 +3137,12 @@ The check reads it from its environment first and otherwise from the home's `.en
 A value that is not a whole 5..25 does not refuse the poll: the check polls on the default budget, cut to fit the bound like any other, and names the rejected value at the end of the check's single line, after the poll's own finding, so a mistyped budget wakes the agent instead of silencing the mail poll.
 `bin/fm-mail-check.sh disarm` removes the standing check.
 
+## Untrusted mail intake (broker custody)
+
+Untrusted mail-intake credentials live outside `$FM_HOME` under `/etc/firstmate-mail-intake/` (`mail.env`, `model.env`) and `/var/lib/firstmate-mail-intake/keys/`, accessed only across `/run/firstmate-mail-intake/broker.sock` via `bin/fm-mail-intake-sandbox.py`.
+Non-secret intake directories under `$FM_HOME/{config,data,state}/mail-intake` are hardened with `bin/fm-mail-intake-sandbox.sh harden-home`.
+See [docs/mail-intake.md](mail-intake.md) and [docs/mail-intake-host.md](mail-intake-host.md) for the broker IPC contract, ACL verification, and host isolation layout.
+
 ## Relay (.env)
 
 Relay lets a firstmate instance answer public mentions and act on normal reversible mention requests through firstmate's normal lifecycle.

@@ -316,6 +316,7 @@ family_for_basename() {
     fm-tmux-submit-busy.test.sh|fm-trace-context-lib.test.sh|\
     fm-transition-lib.test.sh|fm-optimizer-config.test.sh|\
     fm-test-run.test.sh|fm-test-isolation-proof.test.sh|fm-test-tap-verify.test.sh|\
+    fm-mail-sandbox.test.sh|\
     fm-test-linux.test.sh)
       printf '%s\n' pure-contract-unit
       ;;

@@ -466,6 +466,14 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/mail-intake.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/mail-intake-host.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/ntfy-paging.md",
       "audience": "operator-current"
     },
