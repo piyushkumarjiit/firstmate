@@ -33,7 +33,7 @@ test_broker_closed_ops_and_sanitized_errors() {
   python3 "$SANDBOX_PY" serve \
     --socket "$sock" \
     --allowed-uid "$uid" \
-    --max-requests 6 \
+    --max-requests 8 \
     --ready-file "$ready" &
   local srv_pid=$!
   wait_for_file "$ready"
@@ -85,6 +85,14 @@ assert r2 == {"ok": False, "error": "ERR_INVALID_REQUEST"}, r2
 r3 = send_raw(struct.pack("!I", 0))
 assert r3 == {"ok": False, "error": "ERR_INVALID_REQUEST"}, r3
 
+huge_int = b'{"op":"imap_poll_opaque","args":{"n":' + b"1" * 5000 + b"}}"
+r5 = send_raw(struct.pack("!I", len(huge_int)) + huge_int)
+assert r5 == {"ok": False, "error": "ERR_INVALID_REQUEST"}, r5
+
+deep = b"[" * 200000
+r6 = send_raw(struct.pack("!I", len(deep)) + deep)
+assert r6 == {"ok": False, "error": "ERR_INVALID_REQUEST"}, r6
+
 r4 = send_raw(struct.pack("!I", 2 * 1024 * 1024))
 assert r4 == {"ok": False, "error": "ERR_REQUEST_TOO_LARGE"}, r4
 PY
@@ -117,6 +125,35 @@ test_broker_peercred_uid_rejection() {
 
   wait "$srv_pid" || fail "broker server exited non-zero"
   pass "broker enforces SO_PEERCRED caller UID"
+}
+
+test_broker_call_keeps_server_error_after_early_close() {
+  local sock="$TMP_ROOT/broker-epipe.sock"
+  local ready="$TMP_ROOT/broker-epipe.ready"
+  local wrong_uid
+  wrong_uid=$(( $(id -u) + 1 ))
+
+  python3 "$SANDBOX_PY" serve \
+    --socket "$sock" \
+    --allowed-uid "$wrong_uid" \
+    --max-requests 1 \
+    --ready-file "$ready" &
+  local srv_pid=$!
+  wait_for_file "$ready"
+
+  python3 - "$SANDBOX_PY" "$sock" <<'PY' || fail "client lost server error after early close"
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("fm_mail_sandbox", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+resp = mod.broker_call("imap_poll_opaque", args={"pad": "x" * (900 * 1024)}, socket_path=sys.argv[2])
+assert resp == {"ok": False, "error": "ERR_UNAUTHORIZED_UID"}, resp
+PY
+
+  wait "$srv_pid" || fail "broker server exited non-zero"
+  pass "broker client reports server error even when its request write is cut short"
 }
 
 test_secret_paths_outside_fm_home() {
@@ -209,6 +246,7 @@ test_harden_home_under_setgid_parents() {
 
 test_broker_closed_ops_and_sanitized_errors
 test_broker_peercred_uid_rejection
+test_broker_call_keeps_server_error_after_early_close
 test_secret_paths_outside_fm_home
 test_acl_hardening_and_verification
 test_harden_home_under_setgid_parents

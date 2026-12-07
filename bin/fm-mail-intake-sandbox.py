@@ -144,7 +144,7 @@ def read_frame(conn: socket.socket, max_bytes: int, too_large_code: str) -> Dict
 
     try:
         obj = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise FrameError("ERR_INVALID_REQUEST") from exc
 
     if not isinstance(obj, dict):
@@ -234,6 +234,8 @@ class BrokerServer:
                 self._send_error(conn, exc.code)
             except Exception:
                 self._send_error(conn, "ERR_INTERNAL")
+        except Exception:
+            self._send_error(conn, "ERR_INTERNAL")
         finally:
             try:
                 conn.close()
@@ -295,10 +297,16 @@ def broker_call(
         except OSError:
             return {"ok": False, "error": "ERR_SOCKET_CONNECT"}
 
+        write_failed = False
         try:
-            write_frame(conn, payload, MAX_REQUEST_BYTES, "ERR_REQUEST_TOO_LARGE")
+            try:
+                write_frame(conn, payload, MAX_REQUEST_BYTES, "ERR_REQUEST_TOO_LARGE")
+            except (BrokenPipeError, ConnectionResetError):
+                write_failed = True
             resp = read_frame(conn, MAX_RESPONSE_BYTES, "ERR_RESPONSE_TOO_LARGE")
         except FrameError as exc:
+            if write_failed and exc.code == "ERR_INVALID_REQUEST":
+                return {"ok": False, "error": "ERR_SOCKET_IO"}
             if exc.code in ("ERR_REQUEST_TOO_LARGE", "ERR_RESPONSE_TOO_LARGE"):
                 return {"ok": False, "error": exc.code}
             if exc.code == "ERR_SOCKET_TIMEOUT":
