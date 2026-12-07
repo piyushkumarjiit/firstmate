@@ -1,0 +1,15 @@
+=== config/ntfy: none
+Away posture recorded at 2026-12-06T22:25:35Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. Your away instructions are recorded verbatim; the aw
+record:
+reach_channels: none
+reach_announced: No phone channel is configured; anything that needs you waits for your return.
+=== config/ntfy: ntfy
+Away posture recorded at 2026-12-06T22:25:35Z: ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone. Your away instructions are recorded verbatim; the away session will c
+record:
+reach_channels: ntfy
+reach_announced: ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone.
+=== config/ntfy: disabled
+Away posture recorded at 2026-12-06T22:25:36Z: hold-for-return only. No phone channel is configured; anything that needs you waits for your return. Your away instructions are recorded verbatim; the aw
+record:
+reach_channels: none
+reach_announced: No phone channel is configured; anything that needs you waits for your return.

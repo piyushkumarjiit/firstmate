@@ -1,0 +1,2 @@
+job-wait <= paused [wait=job] [at=1796595896]: full test suite job 1234 finishes until 2026-12-07T03:00Z
+NOT-job-wait <= paused [at=1796595896]: full test suite job 1234 finishes until 2026-12-07T03:00Z

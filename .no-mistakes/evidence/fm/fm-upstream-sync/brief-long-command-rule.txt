@@ -1,0 +1,4 @@
+## ship brief
+50:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [wait=job] [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
+## scout brief
+41:   Run any command expected to take more than about 10 minutes (full test suites, indexing, benchmarks) in the background (never a foreground `sleep` or `until` poll loop), append `paused [wait=job] [at=<epoch>]: {job and completion condition} until <YYYY-MM-DDTHH:MMZ>` (UTC), and end your turn so firstmate rechecks at the declared time.
