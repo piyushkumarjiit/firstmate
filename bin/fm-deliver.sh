@@ -60,7 +60,9 @@ Subcommands:
                      Re-arm after each relaunch (fm-spawn does this for pool
                      builds); FM_DELIVER_AUTOSTART=off disables it
   respond            Send gate response (--action, --findings, --ignore, etc.)
-  status             Show no-mistakes axi status for task worktree
+  status             Show no-mistakes axi status for task worktree, then a
+                     `fix_rounds: <n>` line (informational only) and, once
+                     n >= 2 with a gate open again, a fix-ladder hint
   sync               Run no-mistakes axi sync for task worktree
 EOF
   exit 1
@@ -1315,10 +1317,34 @@ resolve_open_gate_if_present() {
   done
 }
 
+# Counts distinct gate stamps answered with `firstmate responded fix`, so a
+# replayed resolved line for the same gate is one round. Informational only:
+# the escalation choice stays with the supervisor.
+fix_round_count() {
+  local sfile="$1" count=0
+  if [[ -f "$sfile" ]]; then
+    count=$(awk '
+      /^[[:space:]]*resolved/ && /: firstmate responded fix([[:space:]]|$)/ && match($0, /\[at=[0-9]+\]/) {
+        stamp = substr($0, RSTART, RLENGTH)
+        if (!(stamp in seen)) { seen[stamp] = 1; n++ }
+      }
+      END { print n + 0 }
+    ' "$sfile" 2>/dev/null || true)
+    count=${count:-0}
+  fi
+  printf '%s\n' "$count"
+}
+
 case "$SUBCMD" in
   status)
-    ( cd "$WORKTREE" && no-mistakes axi status "$@" )
-    exit $?
+    status_rc=0
+    ( cd "$WORKTREE" && no-mistakes axi status "$@" ) || status_rc=$?
+    fix_rounds=$(fix_round_count "$STATUS_FILE")
+    echo "fix_rounds: $fix_rounds"
+    if (( fix_rounds >= 2 )) && [[ -f "$STATUS_FILE" && -n "$(FM_DELIVER_GATE_KEYS='' open_gate_keys "$STATUS_FILE")" ]]; then
+      echo "hint: $TASK has a gate open again after $fix_rounds fix rounds; consider moving up the fix ladder (spec review or stronger model)"
+    fi
+    exit "$status_rc"
     ;;
   sync)
     ( cd "$WORKTREE" && no-mistakes axi sync "$@" )

@@ -50,6 +50,9 @@
 #   prints a one-line deviation notice and continues, because the registered
 #   prefix is the captain's standing preference and the brief agreement above
 #   already guarantees the worker's instructions match the branch.
+#   A no-mistakes ship into a project lacking `.no-mistakes.yaml` or
+#   `.factory/gates.yaml` prints a one-line notice naming the missing files and
+#   continues.
 #   --base-branch is the optional branch selected at intake for a ship or scout
 #   to start from and target instead of origin's default branch. A fresh launch
 #   resets its pooled copy to origin/<branch>, refusing when the project has no
@@ -4828,6 +4831,16 @@ if [ "$KIND" = ship ]; then
   STANDING_BRANCH=$("$FM_ROOT/bin/fm-project-mode.sh" --branch-prefix "$PROJ_NAME" 2>/dev/null) || STANDING_BRANCH=
   if [ "$BRANCH" != "$STANDING_BRANCH$ID" ]; then
     echo "notice: $ID ships branch=$BRANCH while $PROJ_NAME registers the ship-branch prefix '$STANDING_BRANCH' (branch $STANDING_BRANCH$ID) - the task's branch and PR will read as firstmate-authored; proceed only on a current explicit captain instruction or an intake judgment you can state" >&2
+  fi
+  if [ "$MODE" = no-mistakes ]; then
+    missing_nm_files=""
+    [ -f "$PROJ_ABS/.no-mistakes.yaml" ] || missing_nm_files=".no-mistakes.yaml"
+    if [ ! -f "$PROJ_ABS/.factory/gates.yaml" ]; then
+      missing_nm_files="${missing_nm_files:+$missing_nm_files, }.factory/gates.yaml"
+    fi
+    if [ -n "$missing_nm_files" ]; then
+      echo "notice: $ID ships mode=no-mistakes while $PROJ_NAME lacks $missing_nm_files" >&2
+    fi
   fi
 fi
 
