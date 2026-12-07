@@ -2232,9 +2232,57 @@ EOF
     FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_rounds status 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "status after 2 fix rounds must exit 0 without blocking, got $rc: $out"
   assert_contains "$out" "fix_rounds: 2" "status reports 2 fix rounds"
+  assert_not_contains "$out" "hint:" "no escalation hint while the second fix round is still running"
+
+  echo "needs-decision [at=300] [key=gate-fix-3]: findings remain" >> "$tdir/state/task_fix_rounds.status"
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_rounds status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status with a gate open after 2 fix rounds must exit 0 without blocking, got $rc: $out"
+  assert_contains "$out" "fix_rounds: 2" "status still reports 2 fix rounds while the new gate is open"
   assert_contains "$out" "hint:" "status emits escalation hint at 2 fix rounds"
 
   pass "status reports fix_rounds count and emits one-line escalation hint at 2"
+}
+
+test_status_counts_one_fix_round_per_respond_across_gate_keys() {
+  setup_fixture task_fix_multikey >/dev/null
+  local tdir="$TMP_ROOT/task_fix_multikey"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-}" == "axi status" ]]; then
+  echo "status: awaiting_approval"
+  exit 0
+fi
+if [[ "${1:-} ${2:-}" == "axi respond" ]]; then
+  echo "responded"
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+
+  {
+    echo "needs-decision [at=100] [key=gate-review-1]: findings"
+    echo "needs-decision [at=110] [key=gate-review-2]: findings"
+  } >> "$tdir/state/task_fix_multikey.status"
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off FM_DELIVER_GATE_KEYS="gate-review-1 gate-review-2" \
+    "$DELIVER" task_fix_multikey respond --action fix --findings f1 >/dev/null 2>&1 || fail "multi-key fix respond failed"
+
+  local resolved_fix
+  resolved_fix=$(grep -c 'firstmate responded fix' "$tdir/state/task_fix_multikey.status" || true)
+  [ "$resolved_fix" -eq 2 ] || fail "expected one resolved fix line per closed gate key, got $resolved_fix"
+
+  echo "needs-decision [at=200] [key=gate-review-3]: findings" >> "$tdir/state/task_fix_multikey.status"
+  local out rc=0
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_multikey status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status must exit 0, got $rc: $out"
+  assert_contains "$out" "fix_rounds: 1" "one fix respond closing two gate keys counts as one fix round"
+  assert_not_contains "$out" "hint:" "no escalation hint after a single fix round"
+
+  pass "one fix respond closing several gate keys counts as a single fix round"
 }
 
 fm_test_run \
@@ -2288,4 +2336,5 @@ fm_test_run \
   test_run_refuses_unrecovered_or_hand_commits_and_accepts_exact_sha \
   test_run_recovered_head_keeps_blocker_guard \
   test_run_refuses_blocker_at_intermediate_head \
-  test_status_reports_fix_rounds_and_escalation_hint
+  test_status_reports_fix_rounds_and_escalation_hint \
+  test_status_counts_one_fix_round_per_respond_across_gate_keys

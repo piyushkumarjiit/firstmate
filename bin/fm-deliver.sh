@@ -1318,7 +1318,13 @@ resolve_open_gate_if_present() {
 fix_round_count() {
   local sfile="$1" count=0
   if [[ -f "$sfile" ]]; then
-    count=$(grep -cE '^[[:space:]]*resolved\b.*: firstmate responded fix\b' "$sfile" 2>/dev/null || true)
+    count=$(awk '
+      /^[[:space:]]*resolved/ && /: firstmate responded fix([[:space:]]|$)/ && match($0, /\[at=[0-9]+\]/) {
+        stamp = substr($0, RSTART, RLENGTH)
+        if (!(stamp in seen)) { seen[stamp] = 1; n++ }
+      }
+      END { print n + 0 }
+    ' "$sfile" 2>/dev/null || true)
     count=${count:-0}
   fi
   printf '%s\n' "$count"
@@ -1330,8 +1336,8 @@ case "$SUBCMD" in
     ( cd "$WORKTREE" && no-mistakes axi status "$@" ) || status_rc=$?
     fix_rounds=$(fix_round_count "$STATUS_FILE")
     echo "fix_rounds: $fix_rounds"
-    if (( fix_rounds >= 2 )); then
-      echo "hint: $TASK has completed $fix_rounds fix rounds; consider moving up the fix ladder (spec review or stronger model)"
+    if (( fix_rounds >= 2 )) && [[ -f "$STATUS_FILE" && -n "$(FM_DELIVER_GATE_KEYS='' open_gate_keys "$STATUS_FILE")" ]]; then
+      echo "hint: $TASK has a gate open again after $fix_rounds fix rounds; consider moving up the fix ladder (spec review or stronger model)"
     fi
     exit "$status_rc"
     ;;
