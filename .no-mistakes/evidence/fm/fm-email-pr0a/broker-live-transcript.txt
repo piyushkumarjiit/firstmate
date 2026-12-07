@@ -1,0 +1,69 @@
+### serve as allowed uid 1000, socket under disposable dir
+socket mode: 660
+
+### S1 closed op allowlist via wrapper
+$ <repo>/bin/fm-mail-intake-sandbox.sh broker-call --socket /tmp/fm-mail-live/run.TzA1VK/broker.sock --op imap_poll_opaque
+{"ok":false,"error":"ERR_NOT_IMPLEMENTED_YET"}
+  -> exit=1
+$ <repo>/bin/fm-mail-intake-sandbox.sh broker-call --socket /tmp/fm-mail-live/run.TzA1VK/broker.sock --op shell_exec --args-json {"cmd":"id"}
+{"ok":false,"error":"ERR_UNKNOWN_OP"}
+  -> exit=1
+$ <repo>/bin/fm-mail-intake-sandbox.sh broker-call --socket /tmp/fm-mail-live/run.TzA1VK/broker.sock --op smtp_send --args-json [1,2]
+{"ok": false, "error": "ERR_INVALID_REQUEST"}
+  -> exit=1
+
+### S3 adversarial raw frames (broker must stay alive, static error codes)
+5000-digit integer                       -> {"ok":false,"error":"ERR_INVALID_REQUEST"}
+deeply nested JSON (400KB)               -> {"ok":false,"error":"ERR_INVALID_REQUEST"}
+invalid utf-8                            -> {"ok":false,"error":"ERR_INVALID_REQUEST"}
+non-object JSON                          -> {"ok":false,"error":"ERR_INVALID_REQUEST"}
+extra top-level key                      -> {"ok":false,"error":"ERR_INVALID_REQUEST"}
+zero-length frame                        -> {"ok":false,"error":"ERR_INVALID_REQUEST"}
+declared 2MB frame (>1MiB cap)           -> {"ok":false,"error":"ERR_REQUEST_TOO_LARGE"}
+path-like op                             -> {"ok":false,"error":"ERR_UNKNOWN_OP"}
+
+### broker still alive after adversarial frames?
+broker pid 1602357 alive
+$ <repo>/bin/fm-mail-intake-sandbox.sh broker-call --socket /tmp/fm-mail-live/run.TzA1VK/broker.sock --op repo_fetch
+{"ok":false,"error":"ERR_NOT_IMPLEMENTED_YET"}
+  -> exit=1
+serve stderr (should not leak tracebacks):
+
+### S2 SO_PEERCRED rejection: broker allows uid 4242 only; caller is 1000. 40 repeats for EPIPE race
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+broker_live.sh: line 63: /usr/bin/python3: Argument list too long
+  20x 900KB:
+  20x small:{"ok":false,"error":"ERR_UNAUTHORIZED_UID"}
+
+### S4 FM_MAIL_BROKER_ALLOWED_UID env override removed (decision): env=1000 but --allowed-uid 4242 / default user
+$ python3 <repo>/bin/fm-mail-intake-sandbox.py call --socket /tmp/fm-mail-live/run.TzA1VK/broker3.sock --op smtp_send
+{"ok":false,"error":"ERR_UNAUTHORIZED_UID"}
+  -> exit=1
+non-numeric env value with default allowed user (agentic):
+$ python3 <repo>/bin/fm-mail-intake-sandbox.py call --socket /tmp/fm-mail-live/run.TzA1VK/broker4.sock --op smtp_send
+{"ok":false,"error":"ERR_NOT_IMPLEMENTED_YET"}
+  -> exit=1
+  serve exit=0
+
+### S5 connect to absent socket
+$ python3 <repo>/bin/fm-mail-intake-sandbox.py call --socket /tmp/fm-mail-live/run.TzA1VK/nope.sock --op smtp_send
+{"ok":false,"error":"ERR_SOCKET_CONNECT"}
+  -> exit=1

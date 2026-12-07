@@ -1,0 +1,2 @@
+### S2b SO_PEERCRED rejection with 900KB request (exceeds socket buffer => client write hits EPIPE); 40 repeats
+  40x {'ok': False, 'error': 'ERR_UNAUTHORIZED_UID'}

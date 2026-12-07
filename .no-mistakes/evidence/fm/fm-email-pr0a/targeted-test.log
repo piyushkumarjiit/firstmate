@@ -1,0 +1,6 @@
+ok - broker validates closed ops, framing bounds, and sanitized static errors
+ok - broker enforces SO_PEERCRED caller UID
+ok - broker client reports server error even when its request write is cut short
+ok - external secret custody paths stay outside FM_HOME
+ok - harden-home strips ACLs on mail-intake dirs only and verify-home fails closed
+ok - harden-home clears inherited setgid on mail-intake dirs under setgid parents
