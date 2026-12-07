@@ -1315,10 +1315,25 @@ resolve_open_gate_if_present() {
   done
 }
 
+fix_round_count() {
+  local sfile="$1" count=0
+  if [[ -f "$sfile" ]]; then
+    count=$(grep -cE '^[[:space:]]*resolved\b.*: firstmate responded fix\b' "$sfile" 2>/dev/null || true)
+    count=${count:-0}
+  fi
+  printf '%s\n' "$count"
+}
+
 case "$SUBCMD" in
   status)
-    ( cd "$WORKTREE" && no-mistakes axi status "$@" )
-    exit $?
+    status_rc=0
+    ( cd "$WORKTREE" && no-mistakes axi status "$@" ) || status_rc=$?
+    fix_rounds=$(fix_round_count "$STATUS_FILE")
+    echo "fix_rounds: $fix_rounds"
+    if (( fix_rounds >= 2 )); then
+      echo "hint: $TASK has completed $fix_rounds fix rounds; consider moving up the fix ladder (spec review or stronger model)"
+    fi
+    exit "$status_rc"
     ;;
   sync)
     ( cd "$WORKTREE" && no-mistakes axi sync "$@" )

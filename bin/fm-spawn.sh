@@ -4829,6 +4829,16 @@ if [ "$KIND" = ship ]; then
   if [ "$BRANCH" != "$STANDING_BRANCH$ID" ]; then
     echo "notice: $ID ships branch=$BRANCH while $PROJ_NAME registers the ship-branch prefix '$STANDING_BRANCH' (branch $STANDING_BRANCH$ID) - the task's branch and PR will read as firstmate-authored; proceed only on a current explicit captain instruction or an intake judgment you can state" >&2
   fi
+  if [ "$MODE" = no-mistakes ]; then
+    missing_nm_files=""
+    [ -f "$PROJ_ABS/.no-mistakes.yaml" ] || missing_nm_files=".no-mistakes.yaml"
+    if [ ! -f "$PROJ_ABS/.factory/gates.yaml" ]; then
+      missing_nm_files="${missing_nm_files:+$missing_nm_files, }.factory/gates.yaml"
+    fi
+    if [ -n "$missing_nm_files" ]; then
+      echo "notice: $ID ships mode=no-mistakes while $PROJ_NAME lacks $missing_nm_files" >&2
+    fi
+  fi
 fi
 
 BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
