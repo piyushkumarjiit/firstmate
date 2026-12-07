@@ -5,6 +5,10 @@ set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+[ "$(uname -s)" = "Linux" ] || { echo "skip: requires Linux SO_PEERCRED"; exit 0; }
+command -v setfacl >/dev/null 2>&1 || { echo "skip: setfacl not found (install acl)"; exit 0; }
+command -v getfacl >/dev/null 2>&1 || { echo "skip: getfacl not found (install acl)"; exit 0; }
+
 SANDBOX_PY="$ROOT/bin/fm-mail-intake-sandbox.py"
 SANDBOX_SH="$ROOT/bin/fm-mail-intake-sandbox.sh"
 
@@ -184,7 +188,27 @@ test_acl_hardening_and_verification() {
   pass "harden-home strips ACLs on mail-intake dirs only and verify-home fails closed"
 }
 
+test_harden_home_under_setgid_parents() {
+  local home="$TMP_ROOT/fm-home-setgid"
+  mkdir -p "$home/config" "$home/data" "$home/state/mail-intake/sub"
+  chmod 2775 "$home" "$home/config" "$home/data" "$home/state"
+  chmod 2775 "$home/state/mail-intake" "$home/state/mail-intake/sub"
+
+  "$SANDBOX_SH" harden-home "$home" \
+    || fail "harden-home should succeed when FM_HOME directories are setgid"
+
+  local sub mode
+  for sub in config/mail-intake data/mail-intake state/mail-intake state/mail-intake/sub; do
+    mode=$(stat -c '%a' "$home/$sub")
+    [ "$mode" = "700" ] || fail "expected mode 700 on $sub after harden-home, got $mode"
+  done
+  mode=$(stat -c '%a' "$home/state")
+  [ "$mode" = "2775" ] || fail "harden-home must not change parent state/ mode, got $mode"
+  pass "harden-home clears inherited setgid on mail-intake dirs under setgid parents"
+}
+
 test_broker_closed_ops_and_sanitized_errors
 test_broker_peercred_uid_rejection
 test_secret_paths_outside_fm_home
 test_acl_hardening_and_verification
+test_harden_home_under_setgid_parents

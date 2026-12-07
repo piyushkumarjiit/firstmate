@@ -124,14 +124,14 @@ cmd_harden_home() {
     [ ! -L "$dir" ] || die "mail-intake path must not be a symlink: $dir"
     mkdir -p "$dir"
     setfacl -b "$dir"
-    chmod 0700 "$dir"
+    chmod u=rwx,go=,ug-s "$dir"
 
     while IFS= read -r -d '' entry; do
       if [ -L "$entry" ]; then
         die "symlink not permitted in hardened mail-intake path: $entry"
       elif [ -d "$entry" ]; then
         setfacl -b "$entry"
-        chmod 0700 "$entry"
+        chmod u=rwx,go=,ug-s "$entry"
       elif [ -f "$entry" ]; then
         setfacl -b "$entry"
         chmod 0600 "$entry"

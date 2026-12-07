@@ -121,7 +121,7 @@ def recv_exact(conn: socket.socket, n: int) -> bytes:
     return b"".join(chunks)
 
 
-def read_frame(conn: socket.socket, max_bytes: int) -> Dict[str, Any]:
+def read_frame(conn: socket.socket, max_bytes: int, too_large_code: str) -> Dict[str, Any]:
     try:
         header = recv_exact(conn, 4)
     except TimeoutError as exc:
@@ -133,7 +133,7 @@ def read_frame(conn: socket.socket, max_bytes: int) -> Dict[str, Any]:
     if length == 0:
         raise FrameError("ERR_INVALID_REQUEST")
     if length > max_bytes:
-        raise FrameError("ERR_REQUEST_TOO_LARGE")
+        raise FrameError(too_large_code)
 
     try:
         raw = recv_exact(conn, length)
@@ -152,10 +152,12 @@ def read_frame(conn: socket.socket, max_bytes: int) -> Dict[str, Any]:
     return obj
 
 
-def write_frame(conn: socket.socket, payload: Dict[str, Any], max_bytes: int) -> None:
+def write_frame(
+    conn: socket.socket, payload: Dict[str, Any], max_bytes: int, too_large_code: str
+) -> None:
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     if len(encoded) > max_bytes:
-        raise FrameError("ERR_RESPONSE_TOO_LARGE")
+        raise FrameError(too_large_code)
     frame = struct.pack("!I", len(encoded)) + encoded
     conn.sendall(frame)
 
@@ -209,7 +211,7 @@ class BrokerServer:
                 return
 
             try:
-                req = read_frame(conn, MAX_REQUEST_BYTES)
+                req = read_frame(conn, MAX_REQUEST_BYTES, "ERR_REQUEST_TOO_LARGE")
                 op, args = validate_request(req)
             except FrameError as exc:
                 self._send_error(conn, exc.code)
@@ -225,7 +227,9 @@ class BrokerServer:
                 if not isinstance(result, dict):
                     self._send_error(conn, "ERR_INTERNAL")
                     return
-                write_frame(conn, {"ok": True, "result": result}, MAX_RESPONSE_BYTES)
+                write_frame(
+                    conn, {"ok": True, "result": result}, MAX_RESPONSE_BYTES, "ERR_RESPONSE_TOO_LARGE"
+                )
             except FrameError as exc:
                 self._send_error(conn, exc.code)
             except Exception:
@@ -238,7 +242,9 @@ class BrokerServer:
 
     def _send_error(self, conn: socket.socket, code: str) -> None:
         try:
-            write_frame(conn, {"ok": False, "error": sanitize_error(code)}, MAX_RESPONSE_BYTES)
+            write_frame(
+                conn, {"ok": False, "error": sanitize_error(code)}, MAX_RESPONSE_BYTES, "ERR_RESPONSE_TOO_LARGE"
+            )
         except OSError:
             pass
 
@@ -290,11 +296,11 @@ def broker_call(
             return {"ok": False, "error": "ERR_SOCKET_CONNECT"}
 
         try:
-            write_frame(conn, payload, MAX_REQUEST_BYTES)
-            resp = read_frame(conn, MAX_RESPONSE_BYTES)
+            write_frame(conn, payload, MAX_REQUEST_BYTES, "ERR_REQUEST_TOO_LARGE")
+            resp = read_frame(conn, MAX_RESPONSE_BYTES, "ERR_RESPONSE_TOO_LARGE")
         except FrameError as exc:
-            if exc.code == "ERR_REQUEST_TOO_LARGE":
-                return {"ok": False, "error": "ERR_REQUEST_TOO_LARGE"}
+            if exc.code in ("ERR_REQUEST_TOO_LARGE", "ERR_RESPONSE_TOO_LARGE"):
+                return {"ok": False, "error": exc.code}
             if exc.code == "ERR_SOCKET_TIMEOUT":
                 return {"ok": False, "error": "ERR_SOCKET_TIMEOUT"}
             return {"ok": False, "error": "ERR_BAD_RESPONSE"}
