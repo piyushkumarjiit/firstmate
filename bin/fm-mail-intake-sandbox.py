@@ -86,12 +86,6 @@ def resolve_allowed_uid(override_uid: Optional[int] = None) -> int:
         if override_uid < 0:
             raise ValueError("allowed uid must be non-negative")
         return override_uid
-    env_uid = os.environ.get("FM_MAIL_BROKER_ALLOWED_UID", "").strip()
-    if env_uid:
-        uid = int(env_uid, 10)
-        if uid < 0:
-            raise ValueError("FM_MAIL_BROKER_ALLOWED_UID must be non-negative")
-        return uid
     return pwd.getpwnam(ALLOWED_CALLER_USER).pw_uid
 
 
