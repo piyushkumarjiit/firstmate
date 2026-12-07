@@ -568,7 +568,7 @@ Stand-in mode is mutually exclusive with away and quiet mode: `bin/fm-standin.sh
 
 Stand-in mode reuses `config/lane-capacity` and `config/project-capacity` directly rather than `state/.afk-contract`'s spend cap.
 When both `config/lane-capacity` and `limits.max_concurrent_workers` are set, `bin/fm-standin.sh spawn-gate` enforces the smaller of the two and defers excess spawns with exit `75` alongside `fm-capacity.sh`.
-When `limits.reserve_standin_slot` is `true`, `bin/fm-spawn.sh --kind scout --standin-scout` admits 1 stand-in scout above that worker cap so a full builder fleet cannot deadlock a review fork.
+When `limits.reserve_standin_slot` is `true`, `bin/fm-spawn.sh <task-id> <project-dir> --scout --standin-scout` admits 1 stand-in scout above that worker cap so a full builder fleet cannot deadlock a review fork.
 
 For unattended 8 to 12 hour runs, pair `config/standin.json` with:
 

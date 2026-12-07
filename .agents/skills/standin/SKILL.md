@@ -49,7 +49,7 @@ When a decision would normally escalate to the captain while `state/.standin` is
    - `action_instructions`: concrete instructions for main or the worker, or `none`
    - `evidence`: list of `file:line`, command, or URL pointers
    Instruct the scout to return `verdict: ESCALATE` if uncertain, if scope materially expands accepted intent, or if any security, destructive, or irreversible risk appears.
-   Spawn with `bin/fm-spawn.sh --kind scout --standin-scout ...`, which admits 1 reserved stand-in scout above the builder cap when `reserve_standin_slot` is `true`.
+   Spawn with `bin/fm-spawn.sh <standin-id> <repo> --scout --standin-scout ...`, which admits 1 reserved stand-in scout above the builder cap when `reserve_standin_slot` is `true`.
 4. **Enforce the timeout bound.**
    If the stand-in scout wedges, fails, or exceeds `standin_timeout_seconds`, stop it via `bin/fm-control.sh <standin-id> exit`, record `ESCALATE` in the ledger, hold the originating task via `bin/fm-captain-hold.sh hold`, attest `bin/fm-captain-hold.sh complete <standin-id> --none`, and tear down the scratch scout cleanly.
 5. **Apply the verdict and update the morning ledger.**
