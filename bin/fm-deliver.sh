@@ -60,7 +60,9 @@ Subcommands:
                      Re-arm after each relaunch (fm-spawn does this for pool
                      builds); FM_DELIVER_AUTOSTART=off disables it
   respond            Send gate response (--action, --findings, --ignore, etc.)
-  status             Show no-mistakes axi status for task worktree
+  status             Show no-mistakes axi status for task worktree, then a
+                     `fix_rounds: <n>` line (informational only) and, once
+                     n >= 2 with a gate open again, a fix-ladder hint
   sync               Run no-mistakes axi sync for task worktree
 EOF
   exit 1
@@ -1315,6 +1317,9 @@ resolve_open_gate_if_present() {
   done
 }
 
+# Counts distinct gate stamps answered with `firstmate responded fix`, so a
+# replayed resolved line for the same gate is one round. Informational only:
+# the escalation choice stays with the supervisor.
 fix_round_count() {
   local sfile="$1" count=0
   if [[ -f "$sfile" ]]; then

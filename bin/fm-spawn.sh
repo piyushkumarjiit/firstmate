@@ -50,6 +50,9 @@
 #   prints a one-line deviation notice and continues, because the registered
 #   prefix is the captain's standing preference and the brief agreement above
 #   already guarantees the worker's instructions match the branch.
+#   A no-mistakes ship into a project lacking `.no-mistakes.yaml` or
+#   `.factory/gates.yaml` prints a one-line notice naming the missing files and
+#   continues.
 #   --base-branch is the optional branch selected at intake for a ship or scout
 #   to start from and target instead of origin's default branch. A fresh launch
 #   resets its pooled copy to origin/<branch>, refusing when the project has no
