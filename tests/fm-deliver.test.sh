@@ -2333,7 +2333,9 @@ EOF
   [ "$rc" -eq 0 ] || fail "status must exit 0, got $rc: $out"
   assert_contains "$out" "fix_rounds: 2" "two fix responds in the same second count as two fix rounds"
 
-  grep 'firstmate responded fix' "$sfile" | head -n 1 >> "$sfile"
+  local replay
+  replay=$(grep -m1 'firstmate responded fix' "$sfile")
+  printf '%s\n' "$replay" >> "$sfile"
   rc=0
   out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
     FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_same_second status 2>&1) || rc=$?
