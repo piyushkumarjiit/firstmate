@@ -1317,8 +1317,11 @@ resolve_open_gate_if_present() {
   done
 }
 
-# Counts distinct gate stamps answered with `firstmate responded fix`, so a
-# replayed resolved line for the same gate is one round. Informational only:
+# Counts fix responds: one respond appends one contiguous run of
+# `firstmate responded fix` lines sharing one stamp (one per closed gate key),
+# so a run is one round, a replayed line already seen (same stamp and key) adds
+# nothing, and two responds in the same second still count as two because a
+# new gate line separates them. Informational only:
 # the escalation choice stays with the supervisor.
 fix_round_count() {
   local sfile="$1" count=0
@@ -1326,8 +1329,15 @@ fix_round_count() {
     count=$(awk '
       /^[[:space:]]*resolved/ && /: firstmate responded fix([[:space:]]|$)/ && match($0, /\[at=[0-9]+\]/) {
         stamp = substr($0, RSTART, RLENGTH)
-        if (!(stamp in seen)) { seen[stamp] = 1; n++ }
+        key = match($0, /\[key=[^]]*\]/) ? substr($0, RSTART, RLENGTH) : ""
+        id = stamp SUBSEP key
+        if (!(id in seen)) {
+          seen[id] = 1
+          if (!in_run || stamp != run_stamp) { n++; in_run = 1; run_stamp = stamp }
+        }
+        next
       }
+      { in_run = 0 }
       END { print n + 0 }
     ' "$sfile" 2>/dev/null || true)
     count=${count:-0}

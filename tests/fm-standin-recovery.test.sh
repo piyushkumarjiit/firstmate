@@ -26,6 +26,20 @@ new_world() {
   git -C "$root" commit -q --allow-empty -m init
   fm_fake_exit0 "$fakebin" tmux node chrome-devtools-axi gh gh-axi no-mistakes treehouse
   fm_fake_version_tool "$fakebin" lavish-axi FM_FAKE_LAVISH_AXI_VERSION 0.1.80
+  # Session start only prints its next-step guidance once it owns the session
+  # lock, which needs a harness in the process ancestry. CI runs this test with
+  # no harness above it, so every queried pid reports a live `claude` harness.
+  cat >"$fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+set -u
+case "$*" in
+  *"comm="*) printf '%s\n' '/usr/local/bin/claude'; exit 0 ;;
+  *"args="*) printf '%s\n' 'claude'; exit 0 ;;
+  *"ppid="*) exit 1 ;;
+esac
+exit 1
+SH
+  chmod +x "$fakebin/ps"
   printf '%s|%s|%s\n' "$root" "$home" "$fakebin"
 }
 
@@ -73,7 +87,8 @@ run_standin_at() {
 
 run_session_start() {
   local root=$1 home=$2 fakebin=$3 now=${4:-}
-  PATH="$fakebin:$PATH" \
+  env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    PATH="$fakebin:$PATH" \
     FM_TEST_SEAM=1 FM_STANDIN_NOW="$now" \
     FM_ROOT_OVERRIDE="$root" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \

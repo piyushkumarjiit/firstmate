@@ -230,9 +230,11 @@ test_plain_english_pages() {
   printf '%s' "$body" | grep -q 'shelfr' || fail "morning summary should name the project: $body"
 
   # The wedge alarm states the captain-facing outcome, never the daemon summary,
-  # marker path, or undelivered age.
+  # marker path, or undelivered age. These pages are pinned to 09:00 UTC, outside
+  # the configured quiet hours, so a priority 4 page sends rather than queueing
+  # whatever the wall clock reads when the suite runs.
   : > "$mock_log"
-  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" \
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796202000 \
     "$ROOT/bin/fm-notify.sh" hook wedge-alarm daemon
   body=$(mock_last_field "$mock_log" body)
   if printf '%s' "$body" | grep -qE 'WEDGED|undelivered|900s|subsuper-inject-wedged'; then
@@ -240,7 +242,7 @@ test_plain_english_pages() {
   fi
   # A permanently-wedged task is named by its project, pages at P4 (not P5
   # supervisor stalled), and does not leak the worker window target.
-  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" \
+  FM_HOME="$h" FM_NTFY_TRANSPORT=mock FM_NTFY_MOCK_LOG="$mock_log" FM_NTFY_NOW_EPOCH=1796202000 \
     "$ROOT/bin/fm-notify.sh" hook wake stale win-abc "stale: PERMANENTLY-WEDGED: FM_WEDGE_MAX_ESCALATIONS=3 reached"
   count=$(wc -l < "$mock_log" | tr -d ' ')
   [ "$count" -eq 2 ] || fail "expected wedge alarm plus permanently-wedged page, got $count"
