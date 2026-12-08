@@ -1511,18 +1511,20 @@ keep_group_access() {
 # --- Scoped pipeline-store grant ---------------------------------------------
 # A no-mistakes pipeline worktree's git store (NM_REPOS_ROOT/<id>.git) is owned
 # by the operator. When the launch cwd is such a worktree, the selected pool
-# account alone gets rwX (plus default ACLs) on exactly objects/, refs/, logs/,
-# and this run's worktrees/<id>/ (directories and single-link files; a
-# hard-linked object is shared with another repo), and rwx on the store root dir so it can create
-# its own lock files there. The root dir carries the sticky bit for the grant's
-# lifetime, so the pool account can never remove or rename the operator's
-# hooks/, config, no-mistakes-gate-config, or packed-refs; rewriting
-# packed-refs therefore stays operator-only. Each grant is recorded under
-# GRANT_DIR before it is applied, revoked on exit (normal, error, or signal),
-# and any grant whose launcher is gone is swept at the next launch. Revoke hands
-# pool-created files back to the operator (group rw plus an operator ACL),
-# strips only the pool account's entries, clears the residual mask on paths
-# that had no ACL before the grant, and restores the root dir mode.
+# account alone gets rwX (plus default ACLs) on exactly objects/ (minus
+# objects/info/ and objects/pack/), refs/, logs/, and this run's
+# worktrees/<id>/ (directories and single-link files; a hard-linked object is
+# shared with another repo). The store root stays operator-only, so hooks/,
+# config, commondir, no-mistakes-gate-config, and packed-refs can never be
+# created or changed by the pool account. objects/ carries the sticky bit for
+# the grant's lifetime, so the pool account cannot rename info/ or pack/ away
+# (no alternates, no pack rewrites). The operator also gets default ACLs, so
+# entries the pool account creates stay operator-writable during the run.
+# Each grant is recorded under GRANT_DIR before it is applied, revoked on exit
+# (normal, error, or signal), and any grant whose launcher is gone is swept at
+# the next launch. Revoke replaces every pool-created entry with an
+# operator-owned copy, strips the grant's entries, clears the residual mask on
+# paths that had no ACL before the grant, and restores the objects/ mode.
 NM_REPOS_ROOT="${FM_AGY_NM_REPOS:-$HOME/.no-mistakes/repos}"
 GRANT_DIR="$STATE_DIR/store-grants-$EUID"
 STORE_GRANT_REC=""
@@ -1538,9 +1540,10 @@ _grant_proc_start() {
 }
 
 # Print "<store>|<worktree-gitdir>" when the cwd is a worktree whose store sits
-# directly under NM_REPOS_ROOT, with root, store, and gitdir operator-owned.
+# directly under NM_REPOS_ROOT, with root, store, objects/ (and its info/ and
+# pack/), and gitdir operator-owned.
 store_grant_target() {
-  local root common gitdir
+  local root common gitdir d
   root=$(readlink -f "$NM_REPOS_ROOT" 2>/dev/null) || return 1
   [[ -n "$root" && -d "$root" && -O "$root" ]] || return 1
   common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
@@ -1549,6 +1552,9 @@ store_grant_target() {
   gitdir=$(readlink -f "$gitdir") || return 1
   [[ "$common" == "$root"/* && "${common#"$root"/}" != */* && -d "$common" && -O "$common" ]] || return 1
   [[ "$gitdir" == "$common/worktrees/"* && "${gitdir#"$common/worktrees/"}" != */* && -d "$gitdir" && -O "$gitdir" ]] || return 1
+  for d in "$common/objects" "$common/objects/info" "$common/objects/pack"; do
+    [[ -d "$d" && ! -L "$d" && -O "$d" ]] || return 1
+  done
   printf '%s|%s\n' "$common" "$gitdir"
 }
 
@@ -1600,6 +1606,28 @@ _grant_strip() {  # <user> <path>... : drop the user's entries from operator-own
   find "${@:2}" -xdev -uid "$EUID" -type d -exec setfacl -x "d:u:$1" {} + 2>/dev/null || true
 }
 
+# Replace every <user>-owned entry under <path>... with an operator-owned one:
+# a file is copied and renamed over the original; a directory is recreated and
+# its entries are moved in before it is renamed over the emptied original.
+_grant_reown() {  # <user> <path>...
+  local p t
+  while IFS= read -r -d '' p; do
+    t="${p%/*}/.fm-reown.$$.${p##*/}"
+    if [[ -d "$p" && ! -L "$p" ]]; then
+      mkdir "$t" 2>/dev/null || continue
+      chmod "$(stat -c %a "$p")" "$t" 2>/dev/null || true
+      find "$p" -mindepth 1 -maxdepth 1 -exec mv -t "$t" {} + 2>/dev/null || true
+      if ! mv -T "$t" "$p" 2>/dev/null; then
+        find "$t" -mindepth 1 -maxdepth 1 -exec mv -t "$p" {} + 2>/dev/null || true
+        rmdir "$t" 2>/dev/null || true
+      fi
+    elif cp -P --preserve=mode,timestamps "$p" "$t" 2>/dev/null; then
+      mv -fT "$t" "$p" 2>/dev/null || rm -f "$t"
+    fi
+  done < <(find "${@:2}" -xdev -user "$1" -print0 2>/dev/null)
+  return 0
+}
+
 # Clear the residual mask from operator-owned paths that had no extended ACL
 # before the grant and now carry no named entry.
 _grant_clear_residue() {  # <orig-acl-list> <store>
@@ -1633,17 +1661,15 @@ _grant_revoke_record() {  # <record>
     find "$1" -xdev -user "$ME" -type d -exec setfacl -m "u:$OP:rwx" -m "d:u:$OP:rwx" -x "d:u:$ME" {} + 2>/dev/null
     exit 0' _ "$store" </dev/null >/dev/null 2>&1 || true
   [[ -d "$wt" && ! -L "$wt" ]] && trees+=("$wt")
-  if (( ! GRANT_OTHER_USER )); then
-    mapfile -t -O "${#trees[@]}" trees < <(_grant_trees "$store")
-    setfacl -x "u:$user" "$store" 2>/dev/null || true
-  fi
+  (( GRANT_OTHER_USER )) || mapfile -t -O "${#trees[@]}" trees < <(_grant_trees "$store")
+  (( ${#trees[@]} )) && _grant_reown "$user" "${trees[@]}"
   (( ${#trees[@]} )) && _grant_strip "$user" "${trees[@]}"
   trees=()
   [[ -d "$wt" && ! -L "$wt" ]] && trees+=("$wt")
   (( GRANT_OTHER_ANY )) || mapfile -t -O "${#trees[@]}" trees < <(_grant_trees "$store")
   (( ${#trees[@]} )) && _grant_strip "$op" "${trees[@]}"
   if (( ! GRANT_OTHER_ANY )); then
-    chmod "$mode" "$store" 2>/dev/null || true
+    chmod "$mode" "$store/objects" 2>/dev/null || true
     _grant_clear_residue "$rec.acl" "$store"
   fi
   rm -f "$rec" "$rec.acl"
@@ -1691,7 +1717,7 @@ store_grant() {  # <pool-user>
     mode=$G_MODE
     cp "$GRANT_OTHER_REC.acl" "$rec.acl" 2>/dev/null || : > "$rec.acl"
   else
-    mode=$(stat -c %a "$store")
+    mode=$(stat -c %a "$store/objects")
     getfacl -R -s -P -p "$store" 2>/dev/null | sed -n 's/^# file: //p' > "$rec.acl" || true
   fi
   printf 'pid=%s\nstart=%s\nuser=%s\nstore=%s\nwt=%s\nmode=%s\n' \
@@ -1703,12 +1729,13 @@ store_grant() {  # <pool-user>
   # Hard-linked files (objects shared with a local clone source or another
   # store) are skipped: git never rewrites them in place, and an ACL on the
   # shared inode would reach outside this store.
+  chmod +t "$store/objects"
   if (( ${#trees[@]} )); then
-    find "${trees[@]}" -xdev -uid "$EUID" -type d -exec setfacl -m "u:$user:rwX" -m "d:u:$user:rwX" -m "d:u:$(id -un):rwx" {} + 2>/dev/null
-    find "${trees[@]}" -xdev -uid "$EUID" -type f -links 1 -exec setfacl -m "u:$user:rwX" {} + 2>/dev/null
+    find "${trees[@]}" -xdev \( -path "$store/objects/info" -o -path "$store/objects/pack" \) -prune -o \
+      -uid "$EUID" -type d -exec setfacl -m "u:$user:rwX" -m "d:u:$user:rwX" -m "d:u:$(id -un):rwx" {} + 2>/dev/null
+    find "${trees[@]}" -xdev \( -path "$store/objects/info" -o -path "$store/objects/pack" \) -prune -o \
+      -uid "$EUID" -type f -links 1 -exec setfacl -m "u:$user:rwX" {} + 2>/dev/null
   fi
-  setfacl -m "u:$user:rwx" "$store" 2>/dev/null
-  chmod +t "$store"
   exec 7>&-
 }
 
