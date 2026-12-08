@@ -1638,6 +1638,10 @@ _grant_revoke_record() {  # <record>
     setfacl -x "u:$user" "$store" 2>/dev/null || true
   fi
   (( ${#trees[@]} )) && _grant_strip "$user" "${trees[@]}"
+  trees=()
+  [[ -d "$wt" && ! -L "$wt" ]] && trees+=("$wt")
+  (( GRANT_OTHER_ANY )) || mapfile -t -O "${#trees[@]}" trees < <(_grant_trees "$store")
+  (( ${#trees[@]} )) && _grant_strip "$op" "${trees[@]}"
   if (( ! GRANT_OTHER_ANY )); then
     chmod "$mode" "$store" 2>/dev/null || true
     _grant_clear_residue "$rec.acl" "$store"
@@ -1700,7 +1704,7 @@ store_grant() {  # <pool-user>
   # store) are skipped: git never rewrites them in place, and an ACL on the
   # shared inode would reach outside this store.
   if (( ${#trees[@]} )); then
-    find "${trees[@]}" -xdev -uid "$EUID" -type d -exec setfacl -m "u:$user:rwX" -m "d:u:$user:rwX" {} + 2>/dev/null
+    find "${trees[@]}" -xdev -uid "$EUID" -type d -exec setfacl -m "u:$user:rwX" -m "d:u:$user:rwX" -m "d:u:$(id -un):rwx" {} + 2>/dev/null
     find "${trees[@]}" -xdev -uid "$EUID" -type f -links 1 -exec setfacl -m "u:$user:rwX" {} + 2>/dev/null
   fi
   setfacl -m "u:$user:rwx" "$store" 2>/dev/null
