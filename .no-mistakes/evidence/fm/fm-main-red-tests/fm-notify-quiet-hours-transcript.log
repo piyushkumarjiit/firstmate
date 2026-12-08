@@ -1,0 +1,5 @@
+== clock 23:00UTC(quiet, like CI at night): pages sent=1 queued=1
+{"server":"ntfy.sh","topic_hash8":"d8dc5aec","class":"wedge_alarm","title":"[FM] Supervisor stalled","priority":5,"tags":"rotating_light,warning","click":"","body":"Firstmate could not hand off away-mode updates, so supervision is stalled. Action: Open Firstmate session to inspect.","auth_set":false}
+== clock 09:00UTC(pinned by fix): pages sent=2 queued=0
+{"server":"ntfy.sh","topic_hash8":"d8dc5aec","class":"wedge_alarm","title":"[FM] Supervisor stalled","priority":5,"tags":"rotating_light,warning","click":"","body":"Firstmate could not hand off away-mode updates, so supervision is stalled. Action: Open Firstmate session to inspect.","auth_set":false}
+{"server":"ntfy.sh","topic_hash8":"d8dc5aec","class":"wedge_alarm","title":"[FM] Task stuck: payouts","priority":4,"tags":"warning","click":"","body":"payouts has a stuck task that needs attention. Action: Open Firstmate session to inspect.","auth_set":false}

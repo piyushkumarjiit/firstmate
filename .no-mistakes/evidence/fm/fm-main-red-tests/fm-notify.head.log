@@ -1,0 +1,14 @@
+1..10
+ok - default-off and kill switch make zero transport calls
+ok - permission, topic, and HTTPS validation enforced
+ok - captain-level filtering and explicit priority 5 verified
+ok - redaction, 512-byte cap, plain English, and strict mode verified
+ok - digest and alarm pages use plain captain-facing wording
+ok - cross-hook deduplication and priority escalation verified
+ok - overdue decision identity is its opening, so new decisions still page
+ok - posture matrix, quiet hours, batching, and rate limiting verified
+ok - loopback HTTP retries, 403 no-retry, and secret-free audit log verified
+fm-afk-contract: replaced the earlier away posture; its record is archived at /tmp/fm-notify.HVFY4P/integ/state/afk-contracts/1796755093-superseded-1796755094.afk-contract
+ok - AFK contract, secondmate non-inheritance, CLI status/dry-run, and wedge-alarm verified
+FM_TEST_COMPLETE
+bash tests/$t.test.sh  49.74s user 32.14s system 103% cpu 1:19.11 total

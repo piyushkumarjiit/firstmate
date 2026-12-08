@@ -1,0 +1,8 @@
+ok - session-start reports active stand-in, decisions, overrides, and in-flight scouts
+ok - session-start keeps X-mode cadence line while stand-in is active
+ok - session-start STANDIN line shows the delegable classes after an allow override
+ok - session-start reports expired stand-in and exit instruction
+ok - session-start does not tell the session to resume a corrupt stand-in record
+ok - session-start clean when state/.standin is absent
+ok - bearings snapshot succeeds and projects stand-in summary in JSON and TOON
+bash tests/$t.test.sh  21.12s user 33.75s system 107% cpu 50.916 total
