@@ -1607,8 +1607,9 @@ _grant_strip() {  # <user> <path>... : drop the user's entries from operator-own
 }
 
 # Replace every <user>-owned entry under <path>... with an operator-owned one:
-# a file is copied and renamed over the original; a directory is recreated and
-# its entries are moved in before it is renamed over the emptied original.
+# a file is copied into git's "<file>.lock" (skipped while git holds it) and
+# renamed over the original; a directory is recreated and its entries are moved
+# in before it is renamed over the emptied original, never clobbering an entry.
 _grant_reown() {  # <user> <path>...
   local p t
   while IFS= read -r -d '' p; do
@@ -1618,11 +1619,13 @@ _grant_reown() {  # <user> <path>...
       chmod "$(stat -c %a "$p")" "$t" 2>/dev/null || true
       find "$p" -mindepth 1 -maxdepth 1 -exec mv -t "$t" {} + 2>/dev/null || true
       if ! mv -T "$t" "$p" 2>/dev/null; then
-        find "$t" -mindepth 1 -maxdepth 1 -exec mv -t "$p" {} + 2>/dev/null || true
+        find "$t" -mindepth 1 -maxdepth 1 -exec mv -n -t "$p" {} + 2>/dev/null || true
         rmdir "$t" 2>/dev/null || true
       fi
-    elif cp -P --preserve=mode,timestamps "$p" "$t" 2>/dev/null; then
-      mv -fT "$t" "$p" 2>/dev/null || rm -f "$t"
+    elif ( set -C; : > "$p.lock" ) 2>/dev/null; then
+      if ! { cp -P --preserve=mode,timestamps "$p" "$p.lock" && mv -fT "$p.lock" "$p"; } 2>/dev/null; then
+        rm -f "$p.lock"
+      fi
     fi
   done < <(find "${@:2}" -xdev -user "$1" -print0 2>/dev/null)
   return 0

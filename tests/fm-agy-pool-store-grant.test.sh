@@ -23,6 +23,7 @@
 #      objects/info/alternates, or rename objects/info; the operator can write
 #      into what `nobody` created during the run; after revoke nothing under
 #      the store is owned by `nobody` and the repository is intact.
+#   7. Re-ownership skips a ref whose git lock is held during revoke.
 set -u
 
 # shellcheck disable=SC1091
@@ -206,14 +207,15 @@ test_non_pipeline_launch_is_a_no_op() {
   pass "launches outside a pipeline worktree change no ACL or mode"
 }
 
-test_real_pool_account_commit_rebase_and_reown() {
-  local fx="$TMP_ROOT/real" s rx me d f envs
-  if ! sudo -n -u "$PU" true 2>/dev/null; then
-    pass "skip: no passwordless sudo to $PU for the real pool-account run"
-    return 0
-  fi
+real_sudo_ok() { sudo -n -u "$PU" true 2>/dev/null; }
+
+# real_pool_start <fx>: a background launch from worktree w1 whose agy runs as
+# $PU through real sudo, commits and rebases, probes the store root and
+# objects/info, then waits for <fx>/out/real/go. Sets s, rx, BG_PID.
+real_pool_start() {
+  local fx=$1 envs
   make_fixture "$fx"
-  s="$fx/nm/repos/p.git" rx="$fx/out/real" me=$(id -un)
+  s="$fx/nm/repos/p.git" rx="$fx/out/real"
   cat > "$fx/bin/sudo" <<'SUDO'
 #!/usr/bin/env bash
 a=("$@")
@@ -253,6 +255,16 @@ AGY
     sleep 0.1
   done
   [ -e "$rx/ready" ] || { kill -KILL -- "-$BG_PID" 2>/dev/null; fail "real pool run never reached agy: $(cat "$fx/out/bg.log")"; }
+}
+
+test_real_pool_account_commit_rebase_and_reown() {
+  local fx="$TMP_ROOT/real" s rx me d f
+  if ! real_sudo_ok; then
+    pass "skip: no passwordless sudo to $PU for the real pool-account run"
+    return 0
+  fi
+  me=$(id -un)
+  real_pool_start "$fx"
 
   assert_equals "$(cat "$rx/whoami")" "$PU" "agy ran as the pool account"
   assert_equals "$(cat "$rx/git" 2>/dev/null)" ok "commit and rebase in the linked worktree succeed as the pool account"
@@ -279,9 +291,28 @@ AGY
   pass "a real pool-account commit and rebase succeed without store-root write, the operator keeps write during the run, and revoke re-owns every entry"
 }
 
+test_reown_leaves_a_ref_whose_git_lock_is_held() {
+  local fx="$TMP_ROOT/held" s rx
+  if ! real_sudo_ok; then
+    pass "skip: no passwordless sudo to $PU for the real pool-account run"
+    return 0
+  fi
+  real_pool_start "$fx"
+  [ "$(stat -c %U "$s/refs/heads/w1")" = "$PU" ] || fail "the pool rebase must leave refs/heads/w1 owned by $PU"
+  printf 'held\n' > "$s/refs/heads/w1.lock"
+  : > "$rx/go"
+  wait "$BG_PID" 2>/dev/null
+  assert_equals "$(cat "$s/refs/heads/w1.lock")" held "revoke never takes or rewrites a ref lock git holds"
+  assert_equals "$(stat -c %U "$s/refs/heads/w1")" "$PU" "a ref whose git lock is held is left for git, not swapped under it"
+  assert_equals "$(git -C "$s" rev-parse refs/heads/w1)" "$(cat "$rx/head")" "the held ref keeps its value"
+  rm -f "$s/refs/heads/w1.lock"
+  pass "re-ownership skips a ref whose git lock is held instead of racing the ref update"
+}
+
 fm_test_run \
   test_grant_scope_and_revoke_on_normal_exit \
   test_revoke_on_failure_and_signal \
   test_stale_grant_is_swept_at_next_launch \
   test_non_pipeline_launch_is_a_no_op \
-  test_real_pool_account_commit_rebase_and_reown
+  test_real_pool_account_commit_rebase_and_reown \
+  test_reown_leaves_a_ref_whose_git_lock_is_held
