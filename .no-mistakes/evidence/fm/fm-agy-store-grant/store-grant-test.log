@@ -1,0 +1,10 @@
+1..8
+ok - a pipeline launch grants only the selected account on objects/refs/logs/its worktree with a sticky objects/, never the store root, and normal exit restores the store
+ok - a failing agy run and a TERM signal both revoke the store grant
+ok - a grant left by a killed launcher is revoked at the next launch
+ok - launches outside a pipeline worktree change no ACL or mode
+ok - a real pool-account commit and rebase succeed without store-root write, the operator keeps write during the run, and revoke re-owns every entry
+ok - revoke clears a stale lock the pool account left and re-owns the ref behind it
+ok - a ref whose git lock is held is left alone, the record is kept, and the next sweep re-owns it
+ok - a pool-account fetch kept as a new pack and a rebase onto it succeed, and revoke re-owns the pack without touching existing ones
+FM_TEST_COMPLETE

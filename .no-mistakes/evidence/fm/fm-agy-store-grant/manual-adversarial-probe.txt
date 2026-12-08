@@ -1,0 +1,21 @@
+== ACL on store before launch
+== launch fm-agy-pool.sh from worktree w1 (agy as nobody through real sudo)
+launcher exit=0
+agy runs as: nobody
+  ALLOWED: commit in worktree w1
+  ALLOWED: rebase in worktree w1
+  denied : write hooks/pre-receive
+  denied : append store config
+  denied : write no-mistakes-gate-config
+  denied : create store-root commondir
+  denied : write objects/info/alternates
+  denied : write another project's ref q.git/refs/heads/evil
+  denied : write other run's worktrees/w2/HEAD
+== after revoke
+  pool-owned entries in store: 0
+  residual non-trivial ACLs under repos: 0
+  branch w1 owner: agentic ; log: pool
+  denied : nobody creates ref after revoke
+  denied : nobody appends logs/HEAD after revoke
+  git fsck: clean
+  grant records left: 0
