@@ -3,27 +3,33 @@
 #
 # A launch whose cwd is a pipeline worktree (its git store sits directly under
 # FM_AGY_NM_REPOS) grants only the selected pool account write on that one
-# store's objects/ (minus info/ and pack/), refs/, logs/, and this run's
-# worktrees/<id>/, and revokes it on exit. These tests use real setfacl and
-# getfacl with the system `nobody` account standing in for the pool account; a
-# stub sudo runs the stub agy as the test user, so no real pool account or agy
-# is touched (test 6 alone uses real sudo to run as `nobody`):
+# store's objects/ (minus info/ and the existing pack files), refs/, logs/, and
+# this run's worktrees/<id>/, and revokes it on exit. These tests use real
+# setfacl and getfacl with the system `nobody` account standing in for the pool
+# account; a stub sudo runs the stub agy as the test user, so no real pool
+# account or agy is touched (tests 6-9 alone use real sudo to run as `nobody`):
 #   1. Grant scope: only the listed paths carry the account's ACL during the
 #      run; the store root, hooks/, config, no-mistakes-gate-config,
-#      objects/info, objects/pack, another run's worktree, and another
-#      project's store never do; objects/ is sticky.
+#      objects/info, pack files, another run's worktree, and another project's
+#      store never do; objects/ is sticky.
 #   2. Normal exit removes every entry, clears residue on files created during
-#      the run, and restores the store and objects/ modes.
+#      the run, and restores the store, objects/, and objects/pack/ modes.
 #   3. A failing agy run and a TERM signal revoke the same way.
 #   4. A launcher killed with SIGKILL leaves its grant, and the next launch
 #      sweeps it.
 #   5. A launch outside a pipeline worktree changes no ACL or mode.
 #   6. With real sudo as `nobody`: a commit and a rebase in the worktree
 #      succeed; `nobody` cannot create commondir in the store root, write
-#      objects/info/alternates, or rename objects/info; the operator can write
-#      into what `nobody` created during the run; after revoke nothing under
-#      the store is owned by `nobody` and the repository is intact.
-#   7. Re-ownership skips a ref whose git lock is held during revoke.
+#      objects/info/alternates, rename objects/info, or rename an existing
+#      pack; the operator can write into what `nobody` created during the run;
+#      after revoke nothing under the store is owned by `nobody` and the
+#      repository is intact.
+#   7. A stale lock `nobody` left on its ref is cleared and the ref re-owned.
+#   8. A ref whose lock the operator's git holds during revoke is left alone,
+#      the grant record is kept, and the next launch's sweep re-owns it.
+#   9. A `nobody` fetch of more than fetch.unpackLimit objects (kept as a new
+#      pack) and a rebase onto it succeed; after revoke the new pack is
+#      operator-owned and the pre-existing packs are unchanged.
 set -u
 
 # shellcheck disable=SC1091
@@ -87,6 +93,7 @@ EOF
   mkdir -p "$fx/out"
   stat -c %a "$fx/nm/repos/p.git" > "$fx/out/orig.mode"
   stat -c %a "$fx/nm/repos/p.git/objects" > "$fx/out/orig.objmode"
+  stat -c %a "$fx/nm/repos/p.git/objects/pack" > "$fx/out/orig.packmode"
 }
 
 pool_env() {  # <fx> -> env assignments for a launch
@@ -133,6 +140,7 @@ assert_restored() {  # <fx> <label>
   [ -z "$(acl_paths "$fx/out/after.acl")" ] || fail "$2: $PU entries remain: $(acl_paths "$fx/out/after.acl" | head -5)"
   [ "$(stat -c %a "$store")" = "$(cat "$fx/out/orig.mode")" ] || fail "$2: store mode $(stat -c %a "$store") != $(cat "$fx/out/orig.mode")"
   [ "$(stat -c %a "$store/objects")" = "$(cat "$fx/out/orig.objmode")" ] || fail "$2: objects mode $(stat -c %a "$store/objects") != $(cat "$fx/out/orig.objmode")"
+  [ "$(stat -c %a "$store/objects/pack")" = "$(cat "$fx/out/orig.packmode")" ] || fail "$2: pack mode $(stat -c %a "$store/objects/pack") != $(cat "$fx/out/orig.packmode")"
   [ -z "$(getfacl -R -s -P -p "$fx/nm/repos" 2>/dev/null)" ] || fail "$2: residual ACLs: $(getfacl -R -s -P -p "$fx/nm/repos" 2>/dev/null | grep '^# file' | head -5)"
 }
 
@@ -143,10 +151,10 @@ test_grant_scope_and_revoke_on_normal_exit() {
   launch "$fx" "$fx/nm/worktrees/w1"
   [ "$RC" -eq 0 ] || fail "pipeline launch failed rc=$RC: $OUT"
   got=$(acl_paths "$fx/out/during.acl")
-  for p in "$s/objects" "$s/refs" "$s/refs/heads" "$s/logs" "$s/worktrees/w1" "$s/worktrees/w1/HEAD" "$s/objects/zz/new-during-run"; do
+  for p in "$s/objects" "$s/objects/pack" "$s/refs" "$s/refs/heads" "$s/logs" "$s/worktrees/w1" "$s/worktrees/w1/HEAD" "$s/objects/zz/new-during-run"; do
     grep -qxF "$p" <<<"$got" || fail "$p must carry the pool account's entry during the run; got: $got"
   done
-  for p in "$s" "$s/objects/info" "$s/objects/pack" "$s/hooks" "$s/config" "$s/no-mistakes-gate-config" "$s/HEAD" "$s/packed-refs" "$s/info" "$s/worktrees" "$s/worktrees/w2" "$fx/nm/repos" "$fx/nm/repos/q.git"; do
+  for p in "$s" "$s/objects/info" "$s/hooks" "$s/config" "$s/no-mistakes-gate-config" "$s/HEAD" "$s/packed-refs" "$s/info" "$s/worktrees" "$s/worktrees/w2" "$fx/nm/repos" "$fx/nm/repos/q.git"; do
     grep -qxF "$p" <<<"$got" && fail "$p must never carry the pool account's entry"
   done
   assert_not_contains "$got" "$s/hooks/" "no hook file is granted"
@@ -209,11 +217,14 @@ test_non_pipeline_launch_is_a_no_op() {
 
 real_sudo_ok() { sudo -n -u "$PU" true 2>/dev/null; }
 
-# real_pool_start <fx>: a background launch from worktree w1 whose agy runs as
-# $PU through real sudo, commits and rebases, probes the store root and
-# objects/info, then waits for <fx>/out/real/go. Sets s, rx, BG_PID.
+# real_pool_start <fx> [prep-fn]: a background launch from worktree w1 whose
+# agy runs as $PU through real sudo, probes the store root, objects/info, and
+# the existing packs, commits and rebases, then waits for <fx>/out/real/go.
+# <prep-fn> <fx> runs before the launch; markers it leaves in <fx>/out/real
+# make agy fetch and rebase (fetch) or leave a stale ref lock (mklock).
+# Sets s, rx, BG_PID.
 real_pool_start() {
-  local fx=$1 envs
+  local fx=$1 prep=${2:-} envs
   make_fixture "$fx"
   s="$fx/nm/repos/p.git" rx="$fx/out/real"
   cat > "$fx/bin/sudo" <<'SUDO'
@@ -226,15 +237,21 @@ done
 exec /usr/bin/sudo -n "${a[@]}"
 SUDO
   mkdir -p "$rx"
+  [ -z "$prep" ] || "$prep" "$fx"
   cat > "$fx/bin/agy-real" <<AGY
 #!/usr/bin/env bash
 [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]] && exit 0
 g() { git -c safe.directory='*' -c user.name=pool -c user.email=pool@example.invalid "\$@"; }
 r=$rx
 id -un > "\$r/whoami"
+for f in "$s"/objects/pack/pack-*; do mv "\$f" "\$f.x" 2>/dev/null && echo moved > "\$r/pack-rename"; done
 echo pool > pool-file.txt
 g add pool-file.txt && g commit -q -m pool-commit && g rebase -q -f HEAD~1 && echo ok > "\$r/git"
+if [ -e "\$r/fetch" ]; then
+  { g fetch -q --upload-pack="git -c safe.directory='*' upload-pack" "$fx/src" big:refs/remotes/src/big && g rebase -q refs/remotes/src/big && echo ok > "\$r/fetch-ok"; } 2> "\$r/fetch.err"
+fi
 g rev-parse HEAD > "\$r/head"
+[ -e "\$r/mklock" ] && cp "$s/refs/heads/w1" "$s/refs/heads/w1.lock"
 echo x 2>/dev/null > "$s/commondir" && echo created > "\$r/commondir"
 echo x 2>/dev/null > "$s/objects/info/alternates" && echo created > "\$r/alternates"
 mv "$s/objects/info" "$s/objects/info-moved" 2>/dev/null && echo moved > "\$r/info-rename"
@@ -272,6 +289,7 @@ test_real_pool_account_commit_rebase_and_reown() {
   assert_absent "$s/commondir" "no commondir in the store root"
   assert_absent "$rx/alternates" "the pool account cannot write objects/info/alternates"
   assert_absent "$rx/info-rename" "the pool account cannot rename objects/info away"
+  assert_absent "$rx/pack-rename" "the pool account cannot rename an existing pack"
   [ -n "$(find "$s" -user "$PU" -type d -print -quit)" ] || fail "the pool run must have created directories in the store"
   while IFS= read -r d; do
     : > "$d/op-probe" 2>/dev/null || fail "operator cannot write into pool-created dir $d during the run"
@@ -291,7 +309,30 @@ test_real_pool_account_commit_rebase_and_reown() {
   pass "a real pool-account commit and rebase succeed without store-root write, the operator keeps write during the run, and revoke re-owns every entry"
 }
 
-test_reown_leaves_a_ref_whose_git_lock_is_held() {
+grant_records() { find "$1/state/store-grants-$EUID" -name '*.grant' 2>/dev/null; }
+
+mklock_prep() { : > "$1/out/real/mklock"; }
+
+test_reown_clears_a_stale_pool_lock() {
+  local fx="$TMP_ROOT/stale-lock" s rx
+  if ! real_sudo_ok; then
+    pass "skip: no passwordless sudo to $PU for the real pool-account run"
+    return 0
+  fi
+  real_pool_start "$fx" mklock_prep
+  [ "$(stat -c %U "$s/refs/heads/w1.lock")" = "$PU" ] || fail "the pool run must leave a $PU-owned refs/heads/w1.lock"
+  : > "$rx/go"
+  wait "$BG_PID" 2>/dev/null
+  assert_equals "$(find "$s" -user "$PU" | head -5)" "" "nothing under the store is owned by the pool account after revoke"
+  assert_absent "$s/refs/heads/w1.lock" "the pool account's stale ref lock is removed"
+  assert_equals "$(stat -c %U "$s/refs/heads/w1")" "$(id -un)" "the ref behind the stale lock is operator-owned"
+  assert_equals "$(git -C "$s" rev-parse refs/heads/w1)" "$(cat "$rx/head")" "the ref keeps its value"
+  assert_equals "$(grant_records "$fx")" "" "no grant record remains"
+  assert_restored "$fx" "stale pool lock"
+  pass "revoke clears a stale lock the pool account left and re-owns the ref behind it"
+}
+
+test_held_lock_keeps_record_until_sweep() {
   local fx="$TMP_ROOT/held" s rx
   if ! real_sudo_ok; then
     pass "skip: no passwordless sudo to $PU for the real pool-account run"
@@ -303,10 +344,49 @@ test_reown_leaves_a_ref_whose_git_lock_is_held() {
   : > "$rx/go"
   wait "$BG_PID" 2>/dev/null
   assert_equals "$(cat "$s/refs/heads/w1.lock")" held "revoke never takes or rewrites a ref lock git holds"
-  assert_equals "$(stat -c %U "$s/refs/heads/w1")" "$PU" "a ref whose git lock is held is left for git, not swapped under it"
   assert_equals "$(git -C "$s" rev-parse refs/heads/w1)" "$(cat "$rx/head")" "the held ref keeps its value"
+  [ -n "$(grant_records "$fx")" ] || fail "the grant record must be kept while $PU still owns an entry"
+  assert_grep "still owns" "$fx/out/bg.log" "revoke must report the entry it could not re-own"
   rm -f "$s/refs/heads/w1.lock"
-  pass "re-ownership skips a ref whose git lock is held instead of racing the ref update"
+  launch "$fx" "$fx/plain"
+  [ "$RC" -eq 0 ] || fail "next launch failed rc=$RC: $OUT"
+  assert_equals "$(find "$s" -user "$PU" | head -5)" "" "the next launch's sweep re-owns what the held lock blocked"
+  assert_equals "$(grant_records "$fx")" "" "the sweep drops the record once nothing is pool-owned"
+  assert_equals "$(git -C "$s" rev-parse refs/heads/w1)" "$(cat "$rx/head")" "the ref keeps its value through the sweep"
+  assert_restored "$fx" "held lock sweep"
+  pass "a ref whose git lock is held is left alone, the record is kept, and the next sweep re-owns it"
+}
+
+fetch_prep() {
+  local fx=$1 i
+  git -C "$fx/src" checkout -q -b big
+  for i in $(seq 1 120); do echo "$i" > "$fx/src/f$i"; done
+  git -C "$fx/src" add . && git -C "$fx/src" -c user.name=t -c user.email=t@example.invalid commit -q -m big
+  git -C "$fx/nm/repos/p.git" repack -adq
+  (cd "$fx/nm/repos/p.git/objects/pack" && sha256sum pack-*) > "$fx/out/packs.before"
+  : > "$fx/out/real/fetch"
+}
+
+test_pool_fetch_adds_pack_and_reowns_it() {
+  local fx="$TMP_ROOT/fetch" s rx
+  if ! real_sudo_ok; then
+    pass "skip: no passwordless sudo to $PU for the real pool-account run"
+    return 0
+  fi
+  real_pool_start "$fx" fetch_prep
+  [ "$(cat "$rx/fetch-ok" 2>/dev/null)" = ok ] || fail "a pool-account fetch and rebase onto it must succeed: $(cat "$rx/fetch.err" 2>/dev/null)"
+  assert_absent "$rx/pack-rename" "the pool account cannot rename an existing pack"
+  [ -n "$(find "$s/objects/pack" -user "$PU" -name '*.pack' -print -quit)" ] || fail "the fetch must have been kept as a new pack"
+  : > "$rx/go"
+  wait "$BG_PID" 2>/dev/null
+  (cd "$s/objects/pack" && sha256sum -c --quiet "$fx/out/packs.before") || fail "pre-existing packs changed"
+  [ "$(find "$s/objects/pack" -name '*.pack' | wc -l)" -gt "$(grep -c '\.pack$' "$fx/out/packs.before")" ] || fail "the fetched pack must remain after revoke"
+  assert_equals "$(find "$s" -user "$PU" | head -5)" "" "no pack or other entry is owned by the pool account after revoke"
+  assert_equals "$(git -C "$s" rev-parse refs/heads/w1)" "$(cat "$rx/head")" "the rebased branch survives re-ownership"
+  git -C "$s" merge-base --is-ancestor refs/remotes/src/big refs/heads/w1 || fail "w1 must be rebased onto the fetched branch"
+  git -C "$s" fsck --no-progress >/dev/null 2>&1 || fail "store fails fsck after re-ownership: $(git -C "$s" fsck 2>&1 | head -5)"
+  assert_restored "$fx" "pool fetch"
+  pass "a pool-account fetch kept as a new pack and a rebase onto it succeed, and revoke re-owns the pack without touching existing ones"
 }
 
 fm_test_run \
@@ -315,4 +395,6 @@ fm_test_run \
   test_stale_grant_is_swept_at_next_launch \
   test_non_pipeline_launch_is_a_no_op \
   test_real_pool_account_commit_rebase_and_reown \
-  test_reown_leaves_a_ref_whose_git_lock_is_held
+  test_reown_clears_a_stale_pool_lock \
+  test_held_lock_keeps_record_until_sweep \
+  test_pool_fetch_adds_pack_and_reowns_it

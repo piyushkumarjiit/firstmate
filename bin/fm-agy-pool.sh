@@ -1512,19 +1512,22 @@ keep_group_access() {
 # A no-mistakes pipeline worktree's git store (NM_REPOS_ROOT/<id>.git) is owned
 # by the operator. When the launch cwd is such a worktree, the selected pool
 # account alone gets rwX (plus default ACLs) on exactly objects/ (minus
-# objects/info/ and objects/pack/), refs/, logs/, and this run's
+# objects/info/ and the files in objects/pack/), refs/, logs/, and this run's
 # worktrees/<id>/ (directories and single-link files; a hard-linked object is
 # shared with another repo). The store root stays operator-only, so hooks/,
 # config, commondir, no-mistakes-gate-config, and packed-refs can never be
-# created or changed by the pool account. objects/ carries the sticky bit for
-# the grant's lifetime, so the pool account cannot rename info/ or pack/ away
-# (no alternates, no pack rewrites). The operator also gets default ACLs, so
-# entries the pool account creates stay operator-writable during the run.
+# created or changed by the pool account. objects/ and objects/pack/ carry the
+# sticky bit for the grant's lifetime: the pool account can add new packs (a
+# fetch) but cannot replace or remove the operator's packs or rename info/
+# away (no alternates). The operator also gets default ACLs, so entries the
+# pool account creates stay operator-writable during the run.
 # Each grant is recorded under GRANT_DIR before it is applied, revoked on exit
 # (normal, error, or signal), and any grant whose launcher is gone is swept at
-# the next launch. Revoke replaces every pool-created entry with an
-# operator-owned copy, strips the grant's entries, clears the residual mask on
-# paths that had no ACL before the grant, and restores the objects/ mode.
+# the next launch. Revoke removes the pool account's stale git locks, replaces
+# every pool-created entry with an operator-owned copy, strips the grant's
+# entries, clears the residual mask on paths that had no ACL before the grant,
+# and restores the objects/ and objects/pack/ modes. While any entry is still
+# pool-owned (git holds its lock), the record is kept so the next sweep retries.
 NM_REPOS_ROOT="${FM_AGY_NM_REPOS:-$HOME/.no-mistakes/repos}"
 GRANT_DIR="$STATE_DIR/store-grants-$EUID"
 STORE_GRANT_REC=""
@@ -1571,16 +1574,16 @@ _grant_lock() {
   exec 7>>"$GRANT_DIR/.lock" && flock -x 7
 }
 
-_grant_read() {  # <record> -> G_PID G_START G_USER G_STORE G_WT G_MODE
+_grant_read() {  # <record> -> G_PID G_START G_USER G_STORE G_WT G_MODE G_PMODE
   local k v
-  G_PID="" G_START="" G_USER="" G_STORE="" G_WT="" G_MODE=""
+  G_PID="" G_START="" G_USER="" G_STORE="" G_WT="" G_MODE="" G_PMODE=""
   while IFS='=' read -r k v; do
     case "$k" in
       pid) G_PID=$v ;; start) G_START=$v ;; user) G_USER=$v ;;
-      store) G_STORE=$v ;; wt) G_WT=$v ;; mode) G_MODE=$v ;;
+      store) G_STORE=$v ;; wt) G_WT=$v ;; mode) G_MODE=$v ;; pmode) G_PMODE=$v ;;
     esac
   done < "$1"
-  [[ "$G_PID" =~ ^[0-9]+$ && "$G_USER" =~ ^[A-Za-z0-9._-]+$ && "$G_MODE" =~ ^[0-7]{3,4}$ \
+  [[ "$G_PID" =~ ^[0-9]+$ && "$G_USER" =~ ^[A-Za-z0-9._-]+$ && "$G_MODE" =~ ^[0-7]{3,4}$ && "$G_PMODE" =~ ^[0-7]{3,4}$ \
     && "$G_STORE" == /* && "$G_WT" == "$G_STORE/worktrees/"* && "${G_WT#"$G_STORE/worktrees/"}" != */* ]]
 }
 
@@ -1612,6 +1615,7 @@ _grant_strip() {  # <user> <path>... : drop the user's entries from operator-own
 # in before it is renamed over the emptied original, never clobbering an entry.
 _grant_reown() {  # <user> <path>...
   local p t
+  find "${@:2}" -xdev -user "$1" -type f -name '*.lock' -delete 2>/dev/null || true
   while IFS= read -r -d '' p; do
     t="${p%/*}/.fm-reown.$$.${p##*/}"
     if [[ -d "$p" && ! -L "$p" ]]; then
@@ -1648,12 +1652,12 @@ _grant_clear_residue() {  # <orig-acl-list> <store>
 
 # Revoke one record; the caller holds the grant lock.
 _grant_revoke_record() {  # <record>
-  local rec=$1 user store wt mode op trees=()
+  local rec=$1 user store wt mode pmode op left="" trees=()
   if ! _grant_read "$rec" || [[ ! -d "$G_STORE" || -L "$G_STORE" || ! -O "$G_STORE" ]]; then
     rm -f "$rec" "$rec.acl"
     return 0
   fi
-  user=$G_USER store=$G_STORE wt=$G_WT mode=$G_MODE
+  user=$G_USER store=$G_STORE wt=$G_WT mode=$G_MODE pmode=$G_PMODE
   op=$(stat -c %U "$store" 2>/dev/null || true)
   _grant_scan_others "$rec" "$store" "$user"
   # The pool account hands back what it created: group rw and an operator ACL.
@@ -1665,7 +1669,10 @@ _grant_revoke_record() {  # <record>
     exit 0' _ "$store" </dev/null >/dev/null 2>&1 || true
   [[ -d "$wt" && ! -L "$wt" ]] && trees+=("$wt")
   (( GRANT_OTHER_USER )) || mapfile -t -O "${#trees[@]}" trees < <(_grant_trees "$store")
-  (( ${#trees[@]} )) && _grant_reown "$user" "${trees[@]}"
+  if (( ${#trees[@]} )); then
+    _grant_reown "$user" "${trees[@]}"
+    left=$(find "${trees[@]}" -xdev -user "$user" -print -quit 2>/dev/null || true)
+  fi
   (( ${#trees[@]} )) && _grant_strip "$user" "${trees[@]}"
   trees=()
   [[ -d "$wt" && ! -L "$wt" ]] && trees+=("$wt")
@@ -1673,7 +1680,12 @@ _grant_revoke_record() {  # <record>
   (( ${#trees[@]} )) && _grant_strip "$op" "${trees[@]}"
   if (( ! GRANT_OTHER_ANY )); then
     chmod "$mode" "$store/objects" 2>/dev/null || true
+    chmod "$pmode" "$store/objects/pack" 2>/dev/null || true
     _grant_clear_residue "$rec.acl" "$store"
+  fi
+  if [[ -n "$left" ]]; then
+    echo "[fm-agy-pool] WARNING: $user still owns $left (a git lock is held); keeping $rec so the next launch retries." >&2
+    return 0
   fi
   rm -f "$rec" "$rec.acl"
 }
@@ -1703,7 +1715,7 @@ store_grant_sweep() {
 
 # Grant <user> the scoped store access when the cwd is a pipeline worktree.
 store_grant() {  # <pool-user>
-  local user=$1 target store wt mode rec trees=()
+  local user=$1 target store wt mode pmode op rec trees=()
   [[ "$STORE_GRANT_REC" != "" && "$STORE_GRANT_USER" == "$user" ]] && return 0
   store_grant_revoke
   target=$(store_grant_target) || return 0
@@ -1712,19 +1724,19 @@ store_grant() {  # <pool-user>
     echo "[fm-agy-pool] WARNING: grant record dir $GRANT_DIR is unusable; not granting pipeline store access." >&2
     return 0
   fi
-  rec="$GRANT_DIR/$$.grant"
+  rec="$GRANT_DIR/$$-$user.grant"
   mapfile -t trees < <(_grant_trees "$store" "$wt")
   _grant_scan_others "$rec" "$store" "$user"
   if [[ -n "$GRANT_OTHER_REC" ]]; then
     _grant_read "$GRANT_OTHER_REC"
-    mode=$G_MODE
+    mode=$G_MODE pmode=$G_PMODE
     cp "$GRANT_OTHER_REC.acl" "$rec.acl" 2>/dev/null || : > "$rec.acl"
   else
-    mode=$(stat -c %a "$store/objects")
+    mode=$(stat -c %a "$store/objects") pmode=$(stat -c %a "$store/objects/pack")
     getfacl -R -s -P -p "$store" 2>/dev/null | sed -n 's/^# file: //p' > "$rec.acl" || true
   fi
-  printf 'pid=%s\nstart=%s\nuser=%s\nstore=%s\nwt=%s\nmode=%s\n' \
-    "$$" "$(_grant_proc_start $$)" "$user" "$store" "$wt" "$mode" > "$rec.tmp" && mv "$rec.tmp" "$rec"
+  printf 'pid=%s\nstart=%s\nuser=%s\nstore=%s\nwt=%s\nmode=%s\npmode=%s\n' \
+    "$$" "$(_grant_proc_start $$)" "$user" "$store" "$wt" "$mode" "$pmode" > "$rec.tmp" && mv "$rec.tmp" "$rec"
   STORE_GRANT_REC=$rec STORE_GRANT_USER=$user
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -1732,10 +1744,12 @@ store_grant() {  # <pool-user>
   # Hard-linked files (objects shared with a local clone source or another
   # store) are skipped: git never rewrites them in place, and an ACL on the
   # shared inode would reach outside this store.
-  chmod +t "$store/objects"
+  op=$(id -un)
+  chmod +t "$store/objects" "$store/objects/pack"
+  setfacl -m "u:$user:rwx" -m "d:u:$op:rwx" "$store/objects/pack" 2>/dev/null
   if (( ${#trees[@]} )); then
     find "${trees[@]}" -xdev \( -path "$store/objects/info" -o -path "$store/objects/pack" \) -prune -o \
-      -uid "$EUID" -type d -exec setfacl -m "u:$user:rwX" -m "d:u:$user:rwX" -m "d:u:$(id -un):rwx" {} + 2>/dev/null
+      -uid "$EUID" -type d -exec setfacl -m "u:$user:rwX" -m "d:u:$user:rwX" -m "d:u:$op:rwx" {} + 2>/dev/null
     find "${trees[@]}" -xdev \( -path "$store/objects/info" -o -path "$store/objects/pack" \) -prune -o \
       -uid "$EUID" -type f -links 1 -exec setfacl -m "u:$user:rwX" {} + 2>/dev/null
   fi
