@@ -2340,6 +2340,20 @@ EOF
   [ "$rc" -eq 0 ] || fail "status after a replayed line must exit 0, got $rc: $out"
   assert_contains "$out" "fix_rounds: 2" "a replayed resolved fix line does not add a fix round"
 
+  local round
+  for round in 3 4; do
+    echo "needs-decision [at=300] [key=gate-review]: round $round findings" >> "$sfile"
+    env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+      FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
+      "$DELIVER" task_fix_same_second respond --action fix --findings "f$round" >/dev/null 2>&1 \
+      || fail "fix respond $round on the reused gate key failed"
+  done
+  rc=0
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_same_second status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status after same-key rounds must exit 0, got $rc: $out"
+  assert_contains "$out" "fix_rounds: 4" "same-second fix responds on a reopened gate key count as separate rounds"
+
   pass "same-second fix responds count separately and a replayed line adds nothing"
 }
 
