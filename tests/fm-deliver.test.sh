@@ -2285,6 +2285,80 @@ EOF
   pass "one fix respond closing several gate keys counts as a single fix round"
 }
 
+test_status_counts_same_second_fix_responds_as_separate_rounds() {
+  setup_fixture task_fix_same_second >/dev/null
+  local tdir="$TMP_ROOT/task_fix_same_second"
+  local real_date
+  real_date=$(command -v date)
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-}" == "axi status" ]]; then
+  echo "status: awaiting_approval"
+  exit 0
+fi
+if [[ "${1:-} ${2:-}" == "axi respond" ]]; then
+  echo "responded"
+  exit 0
+fi
+exit 0
+EOF
+  cat > "$tdir/bin/date" <<EOF
+#!/usr/bin/env bash
+if [ "\$*" = "+%s" ]; then
+  echo 1796202000
+  exit 0
+fi
+exec "$real_date" "\$@"
+EOF
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/bin/date"
+  local sfile="$tdir/state/task_fix_same_second.status"
+
+  echo "needs-decision [at=100] [key=gate-review-1]: findings" >> "$sfile"
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
+    "$DELIVER" task_fix_same_second respond --action fix --findings f1 >/dev/null 2>&1 || fail "first fix respond failed"
+  echo "needs-decision [at=200] [key=gate-review-2]: more findings" >> "$sfile"
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
+    "$DELIVER" task_fix_same_second respond --action fix --findings f2 >/dev/null 2>&1 || fail "second fix respond failed"
+
+  local stamps
+  stamps=$(grep 'firstmate responded fix' "$sfile" | grep -o '\[at=[0-9]*\]' | sort -u | wc -l | tr -d ' ')
+  [ "$stamps" -eq 1 ] || fail "frozen clock must give both fix responds one stamp, got $stamps distinct stamps"
+
+  local out rc=0
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_same_second status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status must exit 0, got $rc: $out"
+  assert_contains "$out" "fix_rounds: 2" "two fix responds in the same second count as two fix rounds"
+
+  local replay
+  replay=$(grep -m1 'firstmate responded fix' "$sfile")
+  printf '%s\n' "$replay" >> "$sfile"
+  rc=0
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_same_second status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status after a replayed line must exit 0, got $rc: $out"
+  assert_contains "$out" "fix_rounds: 2" "a replayed resolved fix line does not add a fix round"
+
+  local round
+  for round in 3 4; do
+    echo "needs-decision [at=300] [key=gate-review]: round $round findings" >> "$sfile"
+    env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+      FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_TAB=off \
+      "$DELIVER" task_fix_same_second respond --action fix --findings "f$round" >/dev/null 2>&1 \
+      || fail "fix respond $round on the reused gate key failed"
+  done
+  rc=0
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fix_same_second status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status after same-key rounds must exit 0, got $rc: $out"
+  assert_contains "$out" "fix_rounds: 4" "same-second fix responds on a reopened gate key count as separate rounds"
+
+  pass "same-second fix responds count separately and a replayed line adds nothing"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_non_main_user \
@@ -2337,4 +2411,5 @@ fm_test_run \
   test_run_recovered_head_keeps_blocker_guard \
   test_run_refuses_blocker_at_intermediate_head \
   test_status_reports_fix_rounds_and_escalation_hint \
-  test_status_counts_one_fix_round_per_respond_across_gate_keys
+  test_status_counts_one_fix_round_per_respond_across_gate_keys \
+  test_status_counts_same_second_fix_responds_as_separate_rounds
