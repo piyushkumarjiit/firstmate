@@ -25,6 +25,8 @@ set -euo pipefail
 #   FM_AGY_LIVE_TIMEOUT   Seconds bound per live agy query (default 30)
 #   FM_AGY_MAX_ACTIVE     Override both family account limits (hydrogen_accounts
 #                         and neon_accounts)
+#   FM_AGY_NM_REPOS       no-mistakes pipeline store root that scoped per-run
+#                         store grants apply under (default ~/.no-mistakes/repos)
 #   FM_AGY_AGENTS_PER_ACCOUNT
 #                         Override agents per account limit (default 3; any agy
 #                         process owned by an account counts as one agent)
@@ -1392,6 +1394,7 @@ cleanup_pool_tmp() {
   [[ "$RUN_LOG_EPHEMERAL" -eq 1 ]] && rm -f "$RUN_LOG"
   (( ${#SCHEMA_COPIES[@]} > 0 )) && rm -f "${SCHEMA_COPIES[@]}"
   [[ -n "${STDIN_BUF:-}" ]] && rm -f "$STDIN_BUF"
+  store_grant_revoke || true
   return 0
 }
 trap cleanup_pool_tmp EXIT
@@ -1505,6 +1508,206 @@ keep_group_access() {
     sweep' </dev/null >/dev/null 2>&1 8>&- &
 }
 
+# --- Scoped pipeline-store grant ---------------------------------------------
+# A no-mistakes pipeline worktree's git store (NM_REPOS_ROOT/<id>.git) is owned
+# by the operator. When the launch cwd is such a worktree, the selected pool
+# account alone gets rwX (plus default ACLs) on exactly objects/, refs/, logs/,
+# and this run's worktrees/<id>/ (directories and single-link files; a
+# hard-linked object is shared with another repo), and rwx on the store root dir so it can create
+# its own lock files there. The root dir carries the sticky bit for the grant's
+# lifetime, so the pool account can never remove or rename the operator's
+# hooks/, config, no-mistakes-gate-config, or packed-refs; rewriting
+# packed-refs therefore stays operator-only. Each grant is recorded under
+# GRANT_DIR before it is applied, revoked on exit (normal, error, or signal),
+# and any grant whose launcher is gone is swept at the next launch. Revoke hands
+# pool-created files back to the operator (group rw plus an operator ACL),
+# strips only the pool account's entries, clears the residual mask on paths
+# that had no ACL before the grant, and restores the root dir mode.
+NM_REPOS_ROOT="${FM_AGY_NM_REPOS:-$HOME/.no-mistakes/repos}"
+GRANT_DIR="$STATE_DIR/store-grants-$EUID"
+STORE_GRANT_REC=""
+STORE_GRANT_USER=""
+
+_grant_proc_start() {
+  local s
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  s=${s##*) }
+  # shellcheck disable=SC2086 # split the stat fields on purpose
+  set -- $s
+  printf '%s\n' "${20:-}"
+}
+
+# Print "<store>|<worktree-gitdir>" when the cwd is a worktree whose store sits
+# directly under NM_REPOS_ROOT, with root, store, and gitdir operator-owned.
+store_grant_target() {
+  local root common gitdir
+  root=$(readlink -f "$NM_REPOS_ROOT" 2>/dev/null) || return 1
+  [[ -n "$root" && -d "$root" && -O "$root" ]] || return 1
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  gitdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 1
+  common=$(readlink -f "$common") || return 1
+  gitdir=$(readlink -f "$gitdir") || return 1
+  [[ "$common" == "$root"/* && "${common#"$root"/}" != */* && -d "$common" && -O "$common" ]] || return 1
+  [[ "$gitdir" == "$common/worktrees/"* && "${gitdir#"$common/worktrees/"}" != */* && -d "$gitdir" && -O "$gitdir" ]] || return 1
+  printf '%s|%s\n' "$common" "$gitdir"
+}
+
+_grant_trees() {  # <store> [wtdir] -> operator-owned recursive grant roots
+  local p
+  for p in "$1/objects" "$1/refs" "$1/logs" ${2:+"$2"}; do
+    if [[ -d "$p" && ! -L "$p" && -O "$p" ]]; then printf '%s\n' "$p"; fi
+  done
+}
+
+_grant_lock() {
+  [[ -d "$GRANT_DIR" ]] || mkdir -m 0700 "$GRANT_DIR" 2>/dev/null || true
+  [[ -d "$GRANT_DIR" && ! -L "$GRANT_DIR" && -O "$GRANT_DIR" ]] || return 1
+  exec 7>>"$GRANT_DIR/.lock" && flock -x 7
+}
+
+_grant_read() {  # <record> -> G_PID G_START G_USER G_STORE G_WT G_MODE
+  local k v
+  G_PID="" G_START="" G_USER="" G_STORE="" G_WT="" G_MODE=""
+  while IFS='=' read -r k v; do
+    case "$k" in
+      pid) G_PID=$v ;; start) G_START=$v ;; user) G_USER=$v ;;
+      store) G_STORE=$v ;; wt) G_WT=$v ;; mode) G_MODE=$v ;;
+    esac
+  done < "$1"
+  [[ "$G_PID" =~ ^[0-9]+$ && "$G_USER" =~ ^[A-Za-z0-9._-]+$ && "$G_MODE" =~ ^[0-7]{3,4}$ \
+    && "$G_STORE" == /* && "$G_WT" == "$G_STORE/worktrees/"* && "${G_WT#"$G_STORE/worktrees/"}" != */* ]]
+}
+
+_grant_live() { [[ -n "$G_START" && "$(_grant_proc_start "$G_PID" || true)" == "$G_START" ]]; }
+
+# Scan live records other than <self> on <store>: GRANT_OTHER_ANY, GRANT_OTHER_USER
+# (same <user>), and GRANT_OTHER_REC (one of them, holding the pre-grant mode and
+# ACL list).
+_grant_scan_others() {  # <self-record> <store> <user>
+  local rec
+  GRANT_OTHER_ANY=0 GRANT_OTHER_USER=0 GRANT_OTHER_REC=""
+  for rec in "$GRANT_DIR"/*.grant; do
+    [[ -f "$rec" && -O "$rec" && "$rec" != "$1" ]] || continue
+    _grant_read "$rec" && _grant_live && [[ "$G_STORE" == "$2" ]] || continue
+    GRANT_OTHER_ANY=1 GRANT_OTHER_REC=$rec
+    [[ "$G_USER" == "$3" ]] && GRANT_OTHER_USER=1
+  done
+  return 0
+}
+
+_grant_strip() {  # <user> <path>... : drop the user's entries from operator-owned paths
+  find "${@:2}" -xdev -uid "$EUID" -exec setfacl -x "u:$1" {} + 2>/dev/null || true
+  find "${@:2}" -xdev -uid "$EUID" -type d -exec setfacl -x "d:u:$1" {} + 2>/dev/null || true
+}
+
+# Clear the residual mask from operator-owned paths that had no extended ACL
+# before the grant and now carry no named entry.
+_grant_clear_residue() {  # <orig-acl-list> <store>
+  local p
+  getfacl -R -s -P -p "$2" 2>/dev/null | awk '
+    /^# file: /{ if (f != "" && !n) print f; f = substr($0, 9); n = 0; next }
+    /^(default:)?(user|group):[^:]+:/{ n = 1 }
+    END{ if (f != "" && !n) print f }' |
+    while IFS= read -r p; do
+      [[ -O "$p" ]] || continue
+      grep -qxF -- "$p" "$1" 2>/dev/null && continue
+      setfacl -b "$p" 2>/dev/null || true
+    done
+}
+
+# Revoke one record; the caller holds the grant lock.
+_grant_revoke_record() {  # <record>
+  local rec=$1 user store wt mode op trees=()
+  if ! _grant_read "$rec" || [[ ! -d "$G_STORE" || -L "$G_STORE" || ! -O "$G_STORE" ]]; then
+    rm -f "$rec" "$rec.acl"
+    return 0
+  fi
+  user=$G_USER store=$G_STORE wt=$G_WT mode=$G_MODE
+  op=$(stat -c %U "$store" 2>/dev/null || true)
+  _grant_scan_others "$rec" "$store" "$user"
+  # The pool account hands back what it created: group rw and an operator ACL.
+  # shellcheck disable=SC2016  # expanded by the pool account's bash, not here
+  sudo -n -H -u "$user" /usr/bin/env OP="$op" ME="$user" bash -c '
+    find "$1" -xdev -user "$ME" ! -perm -g=rw -exec chmod g+rwX {} + 2>/dev/null
+    find "$1" -xdev -user "$ME" ! -type d -exec setfacl -m "u:$OP:rwX" {} + 2>/dev/null
+    find "$1" -xdev -user "$ME" -type d -exec setfacl -m "u:$OP:rwx" -m "d:u:$OP:rwx" -x "d:u:$ME" {} + 2>/dev/null
+    exit 0' _ "$store" </dev/null >/dev/null 2>&1 || true
+  [[ -d "$wt" && ! -L "$wt" ]] && trees+=("$wt")
+  if (( ! GRANT_OTHER_USER )); then
+    mapfile -t -O "${#trees[@]}" trees < <(_grant_trees "$store")
+    setfacl -x "u:$user" "$store" 2>/dev/null || true
+  fi
+  (( ${#trees[@]} )) && _grant_strip "$user" "${trees[@]}"
+  if (( ! GRANT_OTHER_ANY )); then
+    chmod "$mode" "$store" 2>/dev/null || true
+    _grant_clear_residue "$rec.acl" "$store"
+  fi
+  rm -f "$rec" "$rec.acl"
+}
+
+# Revoke this launcher's grant.
+store_grant_revoke() {
+  [[ -n "$STORE_GRANT_REC" ]] || return 0
+  if _grant_lock; then
+    _grant_revoke_record "$STORE_GRANT_REC"
+    exec 7>&-
+  fi
+  STORE_GRANT_REC="" STORE_GRANT_USER=""
+}
+
+# Revoke every recorded grant whose launcher is no longer live.
+store_grant_sweep() {
+  local rec
+  [[ -d "$GRANT_DIR" ]] && compgen -G "$GRANT_DIR/*.grant" >/dev/null || return 0
+  _grant_lock || return 0
+  for rec in "$GRANT_DIR"/*.grant; do
+    [[ -f "$rec" && -O "$rec" ]] || continue
+    _grant_read "$rec" && _grant_live && continue
+    _grant_revoke_record "$rec"
+  done
+  exec 7>&-
+}
+
+# Grant <user> the scoped store access when the cwd is a pipeline worktree.
+store_grant() {  # <pool-user>
+  local user=$1 target store wt mode rec trees=()
+  [[ "$STORE_GRANT_REC" != "" && "$STORE_GRANT_USER" == "$user" ]] && return 0
+  store_grant_revoke
+  target=$(store_grant_target) || return 0
+  store=${target%%|*} wt=${target#*|}
+  if ! _grant_lock; then
+    echo "[fm-agy-pool] WARNING: grant record dir $GRANT_DIR is unusable; not granting pipeline store access." >&2
+    return 0
+  fi
+  rec="$GRANT_DIR/$$.grant"
+  mapfile -t trees < <(_grant_trees "$store" "$wt")
+  _grant_scan_others "$rec" "$store" "$user"
+  if [[ -n "$GRANT_OTHER_REC" ]]; then
+    _grant_read "$GRANT_OTHER_REC"
+    mode=$G_MODE
+    cp "$GRANT_OTHER_REC.acl" "$rec.acl" 2>/dev/null || : > "$rec.acl"
+  else
+    mode=$(stat -c %a "$store")
+    getfacl -R -s -P -p "$store" 2>/dev/null | sed -n 's/^# file: //p' > "$rec.acl" || true
+  fi
+  printf 'pid=%s\nstart=%s\nuser=%s\nstore=%s\nwt=%s\nmode=%s\n' \
+    "$$" "$(_grant_proc_start $$)" "$user" "$store" "$wt" "$mode" > "$rec.tmp" && mv "$rec.tmp" "$rec"
+  STORE_GRANT_REC=$rec STORE_GRANT_USER=$user
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # Hard-linked files (objects shared with a local clone source or another
+  # store) are skipped: git never rewrites them in place, and an ACL on the
+  # shared inode would reach outside this store.
+  if (( ${#trees[@]} )); then
+    find "${trees[@]}" -xdev -uid "$EUID" -type d -exec setfacl -m "u:$user:rwX" -m "d:u:$user:rwX" {} + 2>/dev/null
+    find "${trees[@]}" -xdev -uid "$EUID" -type f -links 1 -exec setfacl -m "u:$user:rwX" {} + 2>/dev/null
+  fi
+  setfacl -m "u:$user:rwx" "$store" 2>/dev/null
+  chmod +t "$store"
+  exec 7>&-
+}
+
 IS_INTERACTIVE=0
 for _a in "${AGY_ARGS[@]}"; do
   case "$_a" in
@@ -1562,6 +1765,8 @@ ATTEMPT=0
 EXIT_CODE=0
 KEPT_ACCESS_USERS=""
 
+if [[ "${AGY_ARGS[0]:-}" != models ]]; then store_grant_sweep || true; fi
+
 while (( ATTEMPT < MAX_ATTEMPTS )); do
   ATTEMPT=$(( ATTEMPT + 1 ))
   SELECTED_USER=""
@@ -1606,6 +1811,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     record_sticky_user "$SELECTED_USER"
     mirror_trust
     grant_task_data "$SELECTED_USER"
+    store_grant "$SELECTED_USER" || true
     case " $KEPT_ACCESS_USERS " in
       *" $SELECTED_USER "*) ;;
       *)
