@@ -2434,6 +2434,17 @@ EOF
   jq -e '.exhausted == false' "$fx/state/gpro1.state.json" >/dev/null \
     || fail "accepted Hydrogen call at 18% must not mark Neon account exhausted when neon_min_pct=20: $(cat "$fx/state/gpro1.state.json")"
 
+  #     (c) same inverted floors: rejected Neon call (floor=20) on reserved Neon at 18% must not block Hydrogen (floor=15)
+  rm -f "$fx/state/gpro1.state.json" "$fx/usage.jsonl"
+  : > "$fx/run_calls.log"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 75 ] || fail "Neon at 18% with neon_min_pct=20 must exit 75, got $RC: $OUT"
+  jq -e '.exhausted == false' "$fx/state/gpro1.state.json" >/dev/null \
+    || fail "Neon skip at 18% must not mark reserved account exhausted while Hydrogen floor 15 still allows it: $(cat "$fx/state/gpro1.state.json")"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 0 ] || fail "Hydrogen at 18% must still run on reserved gpro1 after a Neon skip, got $RC: $OUT"
+  [ "$(cat "$fx/run_calls.log")" = "gpro1" ] || fail "Hydrogen must run on gpro1, got: $(cat "$fx/run_calls.log")"
+
   # 4. Hard exhaustion at 0%: Neon at 0% with neon_min_pct=0 skips, sets exhausted:true, exits 75
   fx="$TMP_ROOT/floors_zero"
   make_discovery_fixture "$fx" gpro1

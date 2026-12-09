@@ -848,8 +848,11 @@ model_min_pct() {
 account_min_pct() {
   local fam
   fam=$(_account_family_live "$1")
-  [[ "$fam" == "unknown" ]] && fam="hydrogen"
-  family_min_pct "$fam"
+  if [[ "$fam" == "neon" ]]; then
+    printf '%s\n' $(( NEON_MIN_PCT < HYDROGEN_MIN_PCT ? NEON_MIN_PCT : HYDROGEN_MIN_PCT ))
+  else
+    family_min_pct hydrogen
+  fi
 }
 
 family_limit() {
