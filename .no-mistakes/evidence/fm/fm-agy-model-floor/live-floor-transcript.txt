@@ -1,0 +1,105 @@
+=== S1 default limits (conf omits floors): 3 Neon-capable accounts at 8/3/1% ===
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-neon-medium -p review
+[fm-agy-pool] Routing model 'gemini-4-neon-medium' to 'n1' (8% remaining, floor=0%)...
+AGY RAN as n1: --model gemini-4-neon-medium -p review
+[exit=0]
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --user n3 --model gemini-4-neon-medium -p review
+[fm-agy-pool] Routing model 'gemini-4-neon-medium' to 'n3' (1% remaining, floor=0%)...
+AGY RAN as n3: --model gemini-4-neon-medium -p review
+[exit=0]
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/fm-agy-pool.sh --status
+limits: 2 hydrogen and 3 neon accounts in use at once, 3 agents per account; floors: 15% hydrogen, 0% neon ($FX/etc/gpro-limits.conf)
+ACCOUNT     STATUS         REMAINING        RESET_AT               CHECKED_AT                 CATALOG_TIER       AGENTS
+n1          READY          8%               2099-12-05T00:00:00Z   2026-12-09T15:39:04-06:00  reserved (neon)    0/3
+n2          READY          unknown          unknown                unknown                    unknown            0/3
+n3          READY          1%               2099-12-05T00:00:00Z   2026-12-09T15:39:15-06:00  reserved (neon)    0/3
+[exit=0]
+
+=== S2 Hydrogen keeps 15% reserve: h1=12% h2=80% ===
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-hydrogen-high -p build
+[fm-agy-pool] Account 'h1' live quota is 12% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'h2' (80% remaining, floor=15%)...
+AGY RAN as h2: --model gemini-4-hydrogen-high -p build
+[exit=0]
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-hydrogen-high -p build
+[fm-agy-pool] Account 'h1' live quota is 12% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] Account 'h2' live quota is 15% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] ERROR: No eligible account in $FX/etc/gpro-pool.conf for model 'gemini-4-hydrogen-high' above 15% remaining quota.
+[exit=75]
+
+=== S3 (Q3) Flash shares hydrogen floor: h1=12% h2=15% ===
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-3.8-flash-high -p x
+[fm-agy-pool] Account 'h1' live quota is 12% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] Account 'h2' live quota is 15% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] ERROR: No eligible account in $FX/etc/gpro-pool.conf for model 'gemini-3.8-flash-high' above 15% remaining quota.
+[exit=75]
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-3.8-flash-high -p x
+[fm-agy-pool] Account 'h1' live quota is 12% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'h2' (16% remaining, floor=15%)...
+AGY RAN as h2: --model gemini-3.8-flash-high -p x
+[exit=0]
+
+=== S4 (Q2) FM_AGY_MIN_PCT override and validation, one Neon account at 10% ===
+
+$ env FM_AGY_MIN_PCT=20 $WORKTREE/bin/agy-pool/agy --model gemini-4-neon-medium -p x
+[fm-agy-pool] Account 'n1' live quota is 10% (floor=20%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] ERROR: No eligible account in $FX/etc/gpro-pool.conf for model 'gemini-4-neon-medium' above 20% remaining quota.
+[exit=75]
+
+$ env FM_AGY_MIN_PCT=100 $WORKTREE/bin/agy-pool/agy --model gemini-4-neon-medium -p x  (100 invalid -> ignored, neon floor stays 0)
+[fm-agy-pool] Routing model 'gemini-4-neon-medium' to 'n1' (10% remaining, floor=0%)...
+AGY RAN as n1: --model gemini-4-neon-medium -p x  (100 invalid -> ignored, neon floor stays 0)
+[exit=0]
+
+$ env FM_AGY_MIN_PCT=abc $WORKTREE/bin/fm-agy-pool.sh --status
+limits: 2 hydrogen and 3 neon accounts in use at once, 3 agents per account; floors: 15% hydrogen, 0% neon ($FX/etc/gpro-limits.conf)
+ACCOUNT     STATUS         REMAINING        RESET_AT               CHECKED_AT                 CATALOG_TIER       AGENTS
+n1          READY          unknown          unknown                unknown                    unknown            0/3
+[exit=0]
+
+$ env FM_AGY_MIN_PCT=0 $WORKTREE/bin/fm-agy-pool.sh --status
+limits: 2 hydrogen and 3 neon accounts in use at once, 3 agents per account; floors: 0% hydrogen, 0% neon ($FX/etc/gpro-limits.conf)
+ACCOUNT     STATUS         REMAINING        RESET_AT               CHECKED_AT                 CATALOG_TIER       AGENTS
+n1          READY          unknown          unknown                unknown                    unknown            0/3
+[exit=0]
+
+=== S5 conf floors hydrogen_min_pct=20 neon_min_pct=5 + invalid lines ===
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-neon-medium -p x (5% at floor 5 -> skip)
+[fm-agy-pool] Account 'n1' live quota is 5% (floor=5%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] ERROR: No eligible account in $FX/etc/gpro-pool.conf for model 'gemini-4-neon-medium' above 5% remaining quota.
+[exit=75]
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-neon-medium -p x (6% above floor 5)
+[fm-agy-pool] Routing model 'gemini-4-neon-medium' to 'n1' (6% remaining, floor=5%)...
+AGY RAN as n1: --model gemini-4-neon-medium -p x (6% above floor 5)
+[exit=0]
+
+=== S6 adversarial: Hydrogen fallback onto reserved Neon account at 10% must not poison it for Neon ===
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-hydrogen-high -p x
+[fm-agy-pool] Account 'h1' live quota is 10% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] Account 'n1' live quota is 10% (floor=15%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] ERROR: No eligible account in $FX/etc/gpro-pool.conf for model 'gemini-4-hydrogen-high' above 15% remaining quota.
+[exit=75]
+state exhausted flags: h1=true n1=false
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-neon-medium -p x
+[fm-agy-pool] Routing model 'gemini-4-neon-medium' to 'n1' (10% remaining, floor=0%)...
+AGY RAN as n1: --model gemini-4-neon-medium -p x
+[exit=0]
+
+=== S7 Neon hard exhaustion at 0% ===
+
+$ env -u FM_AGY_MIN_PCT $WORKTREE/bin/agy-pool/agy --model gemini-4-neon-medium -p x
+[fm-agy-pool] Account 'n1' live quota is 0% (floor=0%), exhausted until 2099-12-05T00:00:00Z; skipping to next account.
+[fm-agy-pool] ERROR: No eligible account in $FX/etc/gpro-pool.conf for model 'gemini-4-neon-medium' above 0% remaining quota.
+[exit=75]
+n1 exhausted=true

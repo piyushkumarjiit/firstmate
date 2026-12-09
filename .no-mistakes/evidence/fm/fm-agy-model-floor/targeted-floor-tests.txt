@@ -1,0 +1,5 @@
+1..3
+ok - per-model-family quota floors, non-poisoning invariant, config parsing, and FM_AGY_MIN_PCT override work
+ok - gpro-limits.conf and env overrides control limits cleanly and ignore invalid values
+ok - neon and hydrogen limits are separate and hydrogen never spills onto neon for capacity
+FM_TEST_COMPLETE
