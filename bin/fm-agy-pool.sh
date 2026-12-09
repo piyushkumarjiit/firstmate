@@ -12,11 +12,12 @@ set -euo pipefail
 # Environment variables:
 #   POOL_CONF             Pool account list (default /etc/firstmate/gpro-pool.conf)
 #   FM_AGY_LIMITS_CONF    Pool limits file (default gpro-limits.conf beside POOL_CONF):
-#                         hydrogen_accounts=2, neon_accounts=2, agents_per_account=3
+#                         hydrogen_accounts=2, neon_accounts=2, agents_per_account=3,
+#                         hydrogen_min_pct=15, neon_min_pct=0
 #   AGY_BIN               Real agy binary (default /usr/local/bin/agy)
 #   FM_AGY_STATE_DIR      Shared pool state dir (default /tmp/fm-agy-pool)
 #   FM_AGY_USAGE_LOG      JSONL usage log (default /var/log/firstmate/agy-usage.jsonl)
-#   FM_AGY_MIN_PCT        Minimum remaining pct floor (default 15)
+#   FM_AGY_MIN_PCT        Override both family quota floors (0..99)
 #   FM_AGY_WINDOW_SEC     Fallback reset window seconds (default 18000)
 #   FM_AGY_BUDGET_SEC     Fallback budget seconds (default 5400)
 #   FM_AGY_MODELS_TTL     Model catalog cache TTL seconds (default 86400)
@@ -48,7 +49,6 @@ AGY_BIN="${AGY_BIN:-/usr/local/bin/agy}"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 STATE_DIR="${FM_AGY_STATE_DIR:-/tmp/fm-agy-pool}"
 USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
-MIN_REMAINING_PCT="${FM_AGY_MIN_PCT:-15}"         # Switch accounts when <= 15% left
 WINDOW_SECONDS="${FM_AGY_WINDOW_SEC:-18000}"       # Fallback 5-hour rolling window
 DEFAULT_BUDGET_SEC="${FM_AGY_BUDGET_SEC:-5400}"    # Fallback budget
 MODELS_TTL="${FM_AGY_MODELS_TTL:-86400}"           # 24h catalog cache TTL
@@ -58,6 +58,8 @@ LIMITS_CONF="${FM_AGY_LIMITS_CONF:-$(dirname "$POOL_CONF")/gpro-limits.conf}"
 HYDROGEN_ACCOUNTS=2
 NEON_ACCOUNTS=2
 AGENTS_PER_ACCOUNT=3
+HYDROGEN_MIN_PCT=15
+NEON_MIN_PCT=0
 if [[ -f "$LIMITS_CONF" ]]; then
   while IFS='=' read -r _lk _lv || [[ -n "${_lk:-}" ]]; do
     _lk="${_lk%%#*}"
@@ -66,11 +68,13 @@ if [[ -f "$LIMITS_CONF" ]]; then
     _lv="${_lv%%#*}"
     _lv="${_lv#"${_lv%%[![:space:]]*}"}"
     _lv="${_lv%"${_lv##*[![:space:]]}"}"
-    [[ -n "$_lk" && "$_lv" =~ ^[1-9][0-9]*$ ]] || continue
+    [[ -n "$_lk" ]] || continue
     case "$_lk" in
-      hydrogen_accounts)  HYDROGEN_ACCOUNTS="$_lv" ;;
-      neon_accounts)      NEON_ACCOUNTS="$_lv" ;;
-      agents_per_account) AGENTS_PER_ACCOUNT="$_lv" ;;
+      hydrogen_accounts)  [[ "$_lv" =~ ^[1-9][0-9]*$ ]] && HYDROGEN_ACCOUNTS="$_lv" ;;
+      neon_accounts)      [[ "$_lv" =~ ^[1-9][0-9]*$ ]] && NEON_ACCOUNTS="$_lv" ;;
+      agents_per_account) [[ "$_lv" =~ ^[1-9][0-9]*$ ]] && AGENTS_PER_ACCOUNT="$_lv" ;;
+      hydrogen_min_pct)   [[ "$_lv" =~ ^(0|[1-9][0-9]?)$ ]] && HYDROGEN_MIN_PCT="$_lv" ;;
+      neon_min_pct)       [[ "$_lv" =~ ^(0|[1-9][0-9]?)$ ]] && NEON_MIN_PCT="$_lv" ;;
     esac
   done < "$LIMITS_CONF"
 fi
@@ -80,6 +84,10 @@ if [[ "${FM_AGY_MAX_ACTIVE:-}" =~ ^[1-9][0-9]*$ ]]; then
 fi
 if [[ "${FM_AGY_AGENTS_PER_ACCOUNT:-}" =~ ^[1-9][0-9]*$ ]]; then
   AGENTS_PER_ACCOUNT="$FM_AGY_AGENTS_PER_ACCOUNT"
+fi
+if [[ "${FM_AGY_MIN_PCT:-}" =~ ^(0|[1-9][0-9]?)$ ]]; then
+  HYDROGEN_MIN_PCT="$FM_AGY_MIN_PCT"
+  NEON_MIN_PCT="$FM_AGY_MIN_PCT"
 fi
 [[ "$MODELS_TTL" =~ ^[0-9]+$ ]] || MODELS_TTL=86400
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
@@ -218,9 +226,10 @@ get_remaining_pct() {
 }
 
 is_user_exhausted() {
-  local pct
+  local pct floor
   pct=$(get_remaining_pct "$1")
-  (( pct <= MIN_REMAINING_PCT ))
+  floor=$(model_min_pct "${2:-${ROUTE_MODEL:-}}")
+  (( pct <= floor ))
 }
 
 # Read-only check: is the account's recorded exhaustion window still open.
@@ -516,7 +525,14 @@ log_usage_event() {
 #   manual - print verbose lines + "<pct> <reset>", log usage_check manual;
 #            return 1 on query failure
 record_live_quota() {
-  local mode="$1" user="$2" group="${3:-Gemini Models}" verbose="false"
+  local mode="$1" user="$2" group="${3:-Gemini Models}" floor="${4:-}" verbose="false"
+  if [[ -z "$floor" ]]; then
+    if [[ "$mode" == "manual" ]]; then
+      floor=$(account_min_pct "$user")
+    else
+      floor=$(model_min_pct "${ROUTE_MODEL:-}")
+    fi
+  fi
   [[ "$mode" == "manual" ]] && verbose="true"
   _LIVE_PCT="" _LIVE_RESET=""
 
@@ -550,9 +566,11 @@ record_live_quota() {
   if [[ "$_LIVE_PCT" =~ ^[0-9]+$ ]]; then
     rst_epoch=$(reset_to_epoch "$_LIVE_RESET")
     save_account_quota "$user" "$group" "$_LIVE_PCT" "$_LIVE_RESET" "$wk_pct" "$wk_reset" "$fh_pct" "$fh_reset" "$rst_epoch"
-    if (( _LIVE_PCT <= MIN_REMAINING_PCT )); then
+    if (( _LIVE_PCT <= floor )); then
       low=1
-      mark_account_exhausted "$user" "$rst_epoch"
+      if (( _LIVE_PCT <= $(account_min_pct "$user") )); then
+        mark_account_exhausted "$user" "$rst_epoch"
+      fi
     fi
   fi
 
@@ -579,18 +597,19 @@ record_live_quota() {
 evaluate_candidate_account() {
   local u="$1" model="$2" group="$3" allow_reserved="$4"
   _EVAL_PICKED="" _EVAL_LIVE_PCT=""
-  local want_neon=0
+  local want_neon=0 floor
   is_neon_model "$model" && want_neon=1
+  floor=$(model_min_pct "$model")
 
   case " $_CHECKED_USAGE " in *" $u "*) return 1 ;; esac
   id "$u" >/dev/null 2>&1 || return 1
   is_authenticated "$u" || return 1
-  is_user_exhausted "$u" && return 1
+  is_user_exhausted "$u" "$model" && return 1
 
   local last_pct="" last_exh=false
   IFS='|' read -r last_pct _ last_exh < <(get_last_quota_reading "$u" "$group") || true
   [[ "$last_exh" == "true" ]] && return 1
-  if [[ "$last_pct" =~ ^[0-9]+$ ]] && (( last_pct <= MIN_REMAINING_PCT )); then
+  if [[ "$last_pct" =~ ^[0-9]+$ ]] && (( last_pct <= floor )); then
     return 1
   fi
 
@@ -615,9 +634,9 @@ evaluate_candidate_account() {
 
   _CHECKED_USAGE="$_CHECKED_USAGE $u"
   local lrc=0
-  record_live_quota gate "$u" "$group" || lrc=$?
+  record_live_quota gate "$u" "$group" "$floor" || lrc=$?
   if (( lrc == 2 )); then
-    echo "[fm-agy-pool] Account '$u' live quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}; skipping to next account." >&2
+    echo "[fm-agy-pool] Account '$u' live quota is ${_LIVE_PCT}% (floor=${floor}%), exhausted until ${_LIVE_RESET}; skipping to next account." >&2
     return 1
   fi
   _EVAL_PICKED="$u"
@@ -687,7 +706,7 @@ pick_sticky_user() {
       echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' is not authenticated." >&2
       return 1
     fi
-    if is_user_exhausted "$explicit_user"; then
+    if is_user_exhausted "$explicit_user" "$model"; then
       echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' is marked exhausted for model '${model:-default}'." >&2
       return 1
     fi
@@ -697,10 +716,11 @@ pick_sticky_user() {
         return 1
       fi
     fi
-    local lrc=0
-    record_live_quota gate "$explicit_user" "$group" || lrc=$?
+    local floor lrc=0
+    floor=$(model_min_pct "$model")
+    record_live_quota gate "$explicit_user" "$group" "$floor" || lrc=$?
     if (( lrc == 2 )); then
-      echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}." >&2
+      echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' quota is ${_LIVE_PCT}% (floor=${floor}%), exhausted until ${_LIVE_RESET}." >&2
       return 1
     fi
     printf '%s|%s\n' "$explicit_user" "$_LIVE_PCT"
@@ -814,6 +834,24 @@ model_family() {
   if is_neon_model "${1:-}"; then printf 'neon\n'; else printf 'hydrogen\n'; fi
 }
 
+family_min_pct() {
+  case "${1:-hydrogen}" in
+    neon) printf '%s\n' "$NEON_MIN_PCT" ;;
+    *)    printf '%s\n' "$HYDROGEN_MIN_PCT" ;;
+  esac
+}
+
+model_min_pct() {
+  family_min_pct "$(model_family "${1:-}")"
+}
+
+account_min_pct() {
+  local fam
+  fam=$(_account_family_live "$1")
+  [[ "$fam" == "unknown" ]] && fam="hydrogen"
+  family_min_pct "$fam"
+}
+
 family_limit() {
   case "${1:-hydrogen}" in
     neon) printf '%s\n' "$NEON_ACCOUNTS" ;;
@@ -911,7 +949,7 @@ cmd_usage() {
     echo "[fm-agy-pool] ERROR: Another pool account ('${active_users[0]}') is currently active; refusing live usage check for '$target' (${#active_users[@]} pool accounts active, cap is $limit (FM_AGY_MAX_ACTIVE))." >&2
     exit 75
   fi
-  if ! record_live_quota manual "$target" "Gemini Models"; then
+  if ! record_live_quota manual "$target" "Gemini Models" "$(family_min_pct "$fam")"; then
     echo "[fm-agy-pool] ERROR: Failed to query live usage for '$target'." >&2
     exit 1
   fi
@@ -919,8 +957,8 @@ cmd_usage() {
 }
 
 cmd_status() {
-  printf "limits: %s hydrogen and %s neon accounts in use at once, %s agents per account (%s)\n" \
-    "$HYDROGEN_ACCOUNTS" "$NEON_ACCOUNTS" "$AGENTS_PER_ACCOUNT" "$LIMITS_CONF"
+  printf "limits: %s hydrogen and %s neon accounts in use at once, %s agents per account; floors: %s%% hydrogen, %s%% neon (%s)\n" \
+    "$HYDROGEN_ACCOUNTS" "$NEON_ACCOUNTS" "$AGENTS_PER_ACCOUNT" "$HYDROGEN_MIN_PCT" "$NEON_MIN_PCT" "$LIMITS_CONF"
   printf "%-11s %-14s %-16s %-22s %-26s %-18s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS"
   local u
   for u in "${GPRO_USERS[@]}"; do
@@ -939,7 +977,7 @@ cmd_status() {
       [[ -n "$r" ]] && rst_str="$r"
       [[ -n "$t" ]] && chk_ts="$t"
       if [[ "$p" =~ ^[0-9]+$ ]]; then
-        if (( p <= MIN_REMAINING_PCT )); then pct="${p}% (skip)"; else pct="${p}%"; fi
+        if (( p <= $(account_min_pct "$u") )); then pct="${p}% (skip)"; else pct="${p}%"; fi
       fi
     fi
 
@@ -1289,6 +1327,8 @@ select_pool_user() {
     fam=$(model_family "$ROUTE_MODEL")
   fi
   limit=$(family_limit "$fam")
+  local floor
+  floor=$(model_min_pct "$ROUTE_MODEL")
   mapfile -t active_users < <(find_active_pool_users "$fam")
 
   if [[ -n "$EXPLICIT_USER" ]]; then
@@ -1299,9 +1339,9 @@ select_pool_user() {
         echo "[fm-agy-pool] ERROR: pool at capacity: $POOL_ROOM_DETAIL." >&2
         return 75
       fi
-      if is_user_allowed_for_model "$EXPLICIT_USER" "$ROUTE_MODEL" && ! is_user_exhausted "$EXPLICIT_USER"; then
+      if is_user_allowed_for_model "$EXPLICIT_USER" "$ROUTE_MODEL" && ! is_user_exhausted "$EXPLICIT_USER" "$ROUTE_MODEL"; then
         local rrc=0
-        record_live_quota start "$EXPLICIT_USER" "$(model_usage_group "$ROUTE_MODEL")" || rrc=$?
+        record_live_quota start "$EXPLICIT_USER" "$(model_usage_group "$ROUTE_MODEL")" "$floor" || rrc=$?
         if (( rrc == 2 )); then
           active_low=1
         else
@@ -1323,7 +1363,7 @@ select_pool_user() {
     for active_user in "${active_users[@]}"; do
       (( $(account_load "$active_user") < AGENTS_PER_ACCOUNT )) || continue
       is_user_allowed_for_model "$active_user" "$ROUTE_MODEL" || continue
-      is_user_exhausted "$active_user" && continue
+      is_user_exhausted "$active_user" "$ROUTE_MODEL" && continue
       if (( want_neon == 0 )) && catalog_is_reserved "$active_user"; then
         fit_reserved+=("$active_user")
       else
@@ -1337,7 +1377,7 @@ select_pool_user() {
       local u rrc
       for u in ${ordered[@]+"${ordered[@]}"}; do
         rrc=0
-        record_live_quota start "$u" "$group" || rrc=$?
+        record_live_quota start "$u" "$group" "$floor" || rrc=$?
         if (( rrc == 2 )); then
           active_low=1
           continue
@@ -1351,7 +1391,7 @@ select_pool_user() {
 
   if [[ -z "$picked" ]]; then
     if [[ -n "$EXPLICIT_USER" ]] && (( active_low == 1 )) && (( ${#active_users[@]} < limit )); then
-      echo "[fm-agy-pool] ERROR: Requested user '$EXPLICIT_USER' quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}." >&2
+      echo "[fm-agy-pool] ERROR: Requested user '$EXPLICIT_USER' quota is ${_LIVE_PCT}% (floor=${floor}%), exhausted until ${_LIVE_RESET}." >&2
       return 1
     fi
     if (( ${#active_users[@]} >= limit )); then
@@ -1817,6 +1857,7 @@ if [[ "${AGY_ARGS[0]:-}" != models ]]; then store_grant_sweep || true; fi
 
 while (( ATTEMPT < MAX_ATTEMPTS )); do
   ATTEMPT=$(( ATTEMPT + 1 ))
+  ROUTE_FLOOR=$(model_min_pct "${ROUTE_MODEL:-}")
   SELECTED_USER=""
   SELECTED_PCT=""
   select_rc=0
@@ -1841,7 +1882,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
       exit 75
     fi
     if [[ $select_rc -ne 75 ]]; then
-      echo "[fm-agy-pool] ERROR: No eligible account in $POOL_CONF for model '${ROUTE_MODEL:-default}' above ${MIN_REMAINING_PCT}% remaining quota." >&2
+      echo "[fm-agy-pool] ERROR: No eligible account in $POOL_CONF for model '${ROUTE_MODEL:-default}' above ${ROUTE_FLOOR}% remaining quota." >&2
     fi
     exit 75
   fi
@@ -1853,7 +1894,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   chmod 0644 "$RUN_LOG" 2>/dev/null || true
   RUN_LOG_OFFSET=$(wc -c < "$RUN_LOG" 2>/dev/null || echo 0)
 
-  echo "[fm-agy-pool] Routing model '${ROUTE_MODEL:-default}' to '$SELECTED_USER' (${PCT_LABEL} remaining, floor=${MIN_REMAINING_PCT}%)..." >&2
+  echo "[fm-agy-pool] Routing model '${ROUTE_MODEL:-default}' to '$SELECTED_USER' (${PCT_LABEL} remaining, floor=${ROUTE_FLOOR}%)..." >&2
 
   if [[ "${AGY_ARGS[0]:-}" != models ]]; then
     record_sticky_user "$SELECTED_USER"
@@ -1922,7 +1963,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
 
   record_run "$SELECTED_USER" "$DURATION" "$HIT_QUOTA"
   if [[ "${AGY_ARGS[0]:-}" != models ]]; then
-    record_live_quota end "$SELECTED_USER" "$(model_usage_group "${ROUTE_MODEL:-}")"
+    record_live_quota end "$SELECTED_USER" "$(model_usage_group "${ROUTE_MODEL:-}")" "$ROUTE_FLOOR"
   fi
   if (( EXIT_CODE == 0 )) && [[ "${AGY_ARGS[0]:-}" != models ]]; then
     record_conversation_owner "$SELECTED_USER" "$(tail -c +"$((RUN_LOG_OFFSET + 1))" "$RUN_LOG" 2>/dev/null | tail -n 200 || true)"

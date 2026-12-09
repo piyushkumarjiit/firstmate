@@ -2355,6 +2355,149 @@ EOF
   pass "--release ends only the named task's pool agy processes"
 }
 
+test_per_model_quota_floors() {
+  # 1. Neon runs at 8% with default floor 0
+  local fx="$TMP_ROOT/floors_neon8"
+  make_discovery_fixture "$fx" gpro1
+  printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\n' > "$fx/models.gpro1"
+  printf 'Gemini Models\tWeekly Limit Remaining\t8%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t8%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 0 ] || fail "Neon at 8% with floor 0 must succeed, got $RC: $OUT"
+  assert_contains "$OUT" "Routing model 'gemini-4-neon-medium' to 'gpro1' (8% remaining, floor=0%)" "Neon routing log must show floor=0%"
+  [ "$(cat "$fx/run_calls.log")" = "gpro1" ] || fail "Neon must execute on gpro1"
+
+  # 2. Hydrogen skips 12% with default floor 15, routes to healthy 80%, and exits 75 when none > 15%
+  fx="$TMP_ROOT/floors_hydro12"
+  make_discovery_fixture "$fx" gpro1 gpro2
+  hydrogen_catalogs "$fx" gpro1 gpro2
+  printf 'Gemini Models\tWeekly Limit Remaining\t12%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t12%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  printf 'Gemini Models\tWeekly Limit Remaining\t80%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t80%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro2"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 0 ] || fail "Hydrogen must skip 12% and route to 80%, got $RC: $OUT"
+  assert_contains "$OUT" "floor=15%" "Hydrogen routing log must show floor=15%"
+  [ "$(cat "$fx/run_calls.log")" = "gpro2" ] || fail "Hydrogen must run on gpro2, got: $(cat "$fx/run_calls.log")"
+
+  printf 'Gemini Models\tWeekly Limit Remaining\t12%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t12%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro2"
+  : > "$fx/run_calls.log"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 75 ] || fail "Hydrogen with all accounts at 12% must exit 75, got $RC: $OUT"
+
+  # 3. Cross-family non-poisoning: Hydrogen fallback onto reserved Neon at 10% skips without poisoning Neon
+  fx="$TMP_ROOT/floors_non_poison"
+  make_discovery_fixture "$fx" gpro1 gpro2
+  hydrogen_catalogs "$fx" gpro1
+  printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\n' > "$fx/models.gpro2"
+  printf 'Gemini Models\tWeekly Limit Remaining\t10%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t10%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  printf 'Gemini Models\tWeekly Limit Remaining\t10%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t10%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro2"
+
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 75 ] || fail "Hydrogen with gpro1=10% and reserved gpro2=10% must exit 75, got $RC: $OUT"
+  assert_contains "$OUT" "floor=15%" "Hydrogen skip must log floor=15%"
+  jq -e '.exhausted == false and .quota["Gemini Models"].min_pct == 10' "$fx/state/gpro2.state.json" >/dev/null \
+    || fail "reserved Neon account gpro2 at 10% must stay exhausted:false with min_pct=10: $(cat "$fx/state/gpro2.state.json")"
+  jq -e '.exhausted == true' "$fx/state/gpro1.state.json" >/dev/null \
+    || fail "standard Hydrogen account gpro1 at 10% must be exhausted:true"
+
+  : > "$fx/usage_calls.log"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 75 ] || fail "second Hydrogen launch must still exit 75, got $RC: $OUT"
+  [ ! -s "$fx/usage_calls.log" ] || fail "second Hydrogen launch must skip cached 10% without live /usage: $(cat "$fx/usage_calls.log")"
+
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 0 ] || fail "Neon launch must still route to non-poisoned gpro2 at 10%, got $RC: $OUT"
+  [ "$(cat "$fx/run_calls.log")" = "gpro2" ] || fail "Neon must run on gpro2, got: $(cat "$fx/run_calls.log")"
+
+  # 3b. Accepted call (low=0) must never mark its own account exhausted:
+  #     (a) Neon call (floor=0) on unknown-family account (no catalog -> account_min_pct=15) at 10%
+  fx="$TMP_ROOT/floors_unknown_non_poison"
+  make_discovery_fixture "$fx" gpro1
+  use_load_files "$fx"
+  echo 1 > "$fx/load.gpro1"
+  : > "$fx/fail_models"
+  printf 'Gemini Models\tWeekly Limit Remaining\t10%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t10%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" FM_AGY_MAX_ACTIVE=1 -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 0 ] || fail "active unknown-family account for Neon at 10% must succeed, got $RC: $OUT"
+  jq -e '.exhausted == false' "$fx/state/gpro1.state.json" >/dev/null \
+    || fail "accepted Neon call on unknown-family account at 10% must not mark exhausted: $(cat "$fx/state/gpro1.state.json")"
+
+  #     (b) neon_min_pct=20 > hydrogen_min_pct=15: accepted Hydrogen call (floor=15) on reserved Neon at 18%
+  fx="$TMP_ROOT/floors_inverted_non_poison"
+  make_discovery_fixture "$fx" gpro1
+  printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\n' > "$fx/models.gpro1"
+  printf 'Gemini Models\tWeekly Limit Remaining\t18%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t18%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  cat > "$fx/gpro-limits.conf" <<'EOF'
+hydrogen_min_pct = 15
+neon_min_pct = 20
+EOF
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 0 ] || fail "Hydrogen at 18% with floor 15 must succeed even if neon_min_pct=20, got $RC: $OUT"
+  jq -e '.exhausted == false' "$fx/state/gpro1.state.json" >/dev/null \
+    || fail "accepted Hydrogen call at 18% must not mark Neon account exhausted when neon_min_pct=20: $(cat "$fx/state/gpro1.state.json")"
+
+  # 4. Hard exhaustion at 0%: Neon at 0% with neon_min_pct=0 skips, sets exhausted:true, exits 75
+  fx="$TMP_ROOT/floors_zero"
+  make_discovery_fixture "$fx" gpro1
+  printf 'gemini-4-neon-medium\tGemini 4 Neon (Medium)\n' > "$fx/models.gpro1"
+  printf 'Gemini Models\tWeekly Limit Remaining\t0%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t0%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 75 ] || fail "Neon at 0% must exit 75, got $RC: $OUT"
+  jq -e '.exhausted == true' "$fx/state/gpro1.state.json" >/dev/null \
+    || fail "Neon at 0% must set exhausted:true: $(cat "$fx/state/gpro1.state.json")"
+
+  # 5. gpro-limits.conf parsing, invalid values, and --status output
+  fx="$TMP_ROOT/floors_conf"
+  make_discovery_fixture "$fx" gpro1 gpro2
+  hydrogen_catalogs "$fx" gpro1
+  printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\n' > "$fx/models.gpro2"
+  cat > "$fx/gpro-limits.conf" <<'EOF'
+hydrogen_min_pct = 20
+neon_min_pct = 5
+EOF
+  printf 'Gemini Models\tWeekly Limit Remaining\t20%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t20%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  printf 'Gemini Models\tWeekly Limit Remaining\t5%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t5%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro2"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 75 ] || fail "Neon at 5% with neon_min_pct=5 must exit 75, got $RC: $OUT"
+  printf 'Gemini Models\tWeekly Limit Remaining\t6%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t6%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro2"
+  rm -f "$fx/state/gpro2.state.json" "$fx/usage.jsonl"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 0 ] || fail "Neon at 6% with neon_min_pct=5 must succeed, got $RC: $OUT"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 75 ] || fail "Hydrogen at 20% (and gpro2=6%) with hydrogen_min_pct=20 must exit 75, got $RC: $OUT"
+
+  # Invalid floor values fall back to defaults (15 and 0), and --status formats per-account (skip)
+  cat > "$fx/gpro-limits.conf" <<'EOF'
+neon_min_pct = -1
+neon_min_pct = 100
+hydrogen_min_pct = abc
+EOF
+  : > "$fx/usage.jsonl"
+  jq -nc '{ts:"2099-12-05T00:00:00Z", provider:"google-ai-pro-direct", user:"gpro1", model:"gemini-4-hydrogen-high", task:"t", event:"usage_check", group:"Gemini Models", gemini_min_pct:12, reset:"2099-12-05T05:00:00Z", decision:"skip"}' >> "$fx/usage.jsonl"
+  jq -nc '{ts:"2099-12-05T00:00:00Z", provider:"google-ai-pro-direct", user:"gpro2", model:"gemini-4-neon-medium", task:"t", event:"usage_check", group:"Gemini Models", gemini_min_pct:8, reset:"2099-12-05T05:00:00Z", decision:"start"}' >> "$fx/usage.jsonl"
+  discovery_run "$fx" FM_AGY_MIN_PCT="" -- --status
+  [ "$RC" -eq 0 ] || fail "--status failed: $RC $OUT"
+  assert_contains "$OUT" "floors: 15% hydrogen, 0% neon" "invalid floor values must fall back to 15% hydrogen, 0% neon"
+  assert_contains "$OUT" "12% (skip)" "standard Hydrogen account at 12% must show (skip)"
+  if printf '%s\n' "$OUT" | grep -q '8% (skip)'; then
+    fail "reserved Neon account at 8% with neon_min_pct=0 must not show (skip): $OUT"
+  fi
+  assert_contains "$OUT" "8%" "reserved Neon account at 8% must show 8%"
+
+  # 6. FM_AGY_MIN_PCT env override overrides both family floors
+  fx="$TMP_ROOT/floors_env_override"
+  make_discovery_fixture "$fx" gpro1
+  printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\n' > "$fx/models.gpro1"
+  printf 'Gemini Models\tWeekly Limit Remaining\t10%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t10%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  discovery_run "$fx" FM_AGY_MIN_PCT=20 -- --model gemini-4-neon-medium -p hi
+  [ "$RC" -eq 75 ] || fail "FM_AGY_MIN_PCT=20 must override neon_min_pct and skip 10%, got $RC: $OUT"
+
+  rm -f "$fx/state/gpro1.state.json" "$fx/usage.jsonl"
+  printf 'Gemini Models\tWeekly Limit Remaining\t12%%\t2099-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t12%%\t2099-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  discovery_run "$fx" FM_AGY_MIN_PCT=0 -- --model gemini-4-hydrogen-high -p hi
+  [ "$RC" -eq 0 ] || fail "FM_AGY_MIN_PCT=0 must override hydrogen_min_pct and allow 12%, got $RC: $OUT"
+
+  pass "per-model-family quota floors, non-poisoning invariant, config parsing, and FM_AGY_MIN_PCT override work"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -2395,4 +2538,5 @@ fm_test_run \
   test_neon_and_hydrogen_limits_are_separate_and_neon_stays_neon \
   test_limits_file_and_overrides \
   test_concurrent_launches_cannot_overfill_an_account \
-  test_release_ends_only_the_named_task_agy
+  test_release_ends_only_the_named_task_agy \
+  test_per_model_quota_floors
