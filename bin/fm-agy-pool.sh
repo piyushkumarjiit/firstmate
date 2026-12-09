@@ -517,8 +517,9 @@ log_usage_event() {
 }
 
 # Single owner for querying live /usage, persisting quota state, marking low
-# accounts exhausted, and appending the JSONL record. Sets _LIVE_PCT and
-# _LIVE_RESET. Modes:
+# accounts exhausted, and appending the JSONL record. <floor> is the caller's
+# model-family floor for the low/skip decision; the account-level exhausted
+# flag uses account_min_pct instead. Sets _LIVE_PCT and _LIVE_RESET. Modes:
 #   gate   - log usage_check start/skip/unknown; return 2 when <= floor
 #   start  - log usage_check start/skip/unknown; return 2 when <= floor (reuse)
 #   end    - log quota_end (post-task reading)
@@ -838,6 +839,9 @@ model_min_pct() {
   family_min_pct "$(model_family "${1:-}")"
 }
 
+# Floor for the account-level exhausted flag. A reserved (Neon-catalog) account
+# can also serve Hydrogen-family fallback, so it is flagged only at or below the
+# lower of both family floors; one family's floor must not block the other.
 account_min_pct() {
   local fam
   fam=$(_account_family_live "$1")
