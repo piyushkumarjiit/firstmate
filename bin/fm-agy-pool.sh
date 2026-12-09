@@ -228,7 +228,7 @@ get_remaining_pct() {
 is_user_exhausted() {
   local pct floor
   pct=$(get_remaining_pct "$1")
-  floor=$(model_min_pct "${2:-${ROUTE_MODEL:-}}")
+  floor=$(model_min_pct "$2")
   (( pct <= floor ))
 }
 
@@ -525,14 +525,7 @@ log_usage_event() {
 #   manual - print verbose lines + "<pct> <reset>", log usage_check manual;
 #            return 1 on query failure
 record_live_quota() {
-  local mode="$1" user="$2" group="${3:-Gemini Models}" floor="${4:-}" verbose="false"
-  if [[ -z "$floor" ]]; then
-    if [[ "$mode" == "manual" ]]; then
-      floor=$(account_min_pct "$user")
-    else
-      floor=$(model_min_pct "${ROUTE_MODEL:-}")
-    fi
-  fi
+  local mode="$1" user="$2" group="${3:-Gemini Models}" floor="$4" verbose="false"
   [[ "$mode" == "manual" ]] && verbose="true"
   _LIVE_PCT="" _LIVE_RESET=""
 
