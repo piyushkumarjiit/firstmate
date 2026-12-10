@@ -116,6 +116,23 @@ test_refuse_drive_call_after_gitdir_changes() {
   pass "refuses the next drive call once the worktree .git file changes after the start-up check"
 }
 
+test_gitdir_check_accepts_paths_with_spaces() {
+  local tdir="$TMP_ROOT/task_space" base sha err rc=0
+  base="$tdir/my work"
+  mkdir -p "$tdir/state" "$tdir/data/task_space"
+  fm_git_init_commit "$base/proj" >/dev/null
+  git -C "$base/proj" worktree add -q -b fm/task_space "$base/wt" 2>/dev/null
+  sha=$(git -C "$base/wt" rev-parse HEAD)
+  printf 'endpoint_task_id=task_space\nworktree=%s\nproject=%s\nbranch=fm/task_space\nmode=no-mistakes\n' \
+    "$base/wt" "$base/proj" > "$tdir/state/task_space.meta"
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_space.status"
+  err=$(env FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_space ready 2>&1) || rc=$?
+  assert_not_contains "$err" "resolves outside project" "a linked worktree under a path with a space must pass the gitdir check"
+  assert_not_contains "$err" "refusing" "a linked worktree under a path with a space must not be refused"
+  pass "accepts a project and linked worktree whose paths contain a space"
+}
+
 test_refuse_forged_project_in_meta() {
   local tdir="$TMP_ROOT/task_metaforge" sha err rc evil meta
   mkdir -p "$tdir/state" "$tdir/data/task_metaforge"
@@ -2488,6 +2505,7 @@ fm_test_run \
   test_refuse_redirected_worktree_gitdir \
   test_refuse_forged_project_in_meta \
   test_refuse_drive_call_after_gitdir_changes \
+  test_gitdir_check_accepts_paths_with_spaces \
   test_refuse_non_main_user \
   test_refuse_missing_or_mismatched_meta \
   test_refuse_worktree_branch_mismatch \

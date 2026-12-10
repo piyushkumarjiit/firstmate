@@ -173,15 +173,15 @@ if ! operator_only "$PROJECT_COMMON" || ! operator_only "$PROJECT_COMMON/config"
   echo "error: project .git '$PROJECT_COMMON' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)" >&2
   exit 1
 fi
-wt_gitdirs() {  # <worktree>: prints "<common> <gitdir>", physical paths
+wt_gitdirs() {  # <worktree>: prints <common> and <gitdir>, one per line, physical paths
   local common gitdir
   common=$(wt_git "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
     common=$(cd "$common" 2>/dev/null && pwd -P) || common=
   gitdir=$(wt_git "$1" rev-parse --absolute-git-dir 2>/dev/null) &&
     gitdir=$(cd "$gitdir" 2>/dev/null && pwd -P) || gitdir=
-  printf '%s %s\n' "$common" "$gitdir"
+  printf '%s\n%s\n' "$common" "$gitdir"
 }
-read -r WT_COMMON WT_GITDIR < <(wt_gitdirs "$WORKTREE")
+{ IFS= read -r WT_COMMON; IFS= read -r WT_GITDIR; } < <(wt_gitdirs "$WORKTREE")
 if [[ "${WT_COMMON:-}" != "$PROJECT_COMMON" ||
       ( "${WT_GITDIR:-}" != "$PROJECT_COMMON" && "${WT_GITDIR:-}" != "$PROJECT_COMMON"/worktrees/* ) ]]; then
   echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_DIR' .git; refusing" >&2
@@ -191,7 +191,7 @@ fi
 # directories verified above, and the project .git must still be operator-only.
 wt_unchanged() {  # <worktree>
   local common gitdir
-  read -r common gitdir < <(wt_gitdirs "$1")
+  { IFS= read -r common; IFS= read -r gitdir; } < <(wt_gitdirs "$1")
   if [[ "$1" == "$WORKTREE" && "${common:-}" == "$PROJECT_COMMON" && "${gitdir:-}" == "$WT_GITDIR" ]] &&
      operator_only "$PROJECT_COMMON" && operator_only "$PROJECT_COMMON/config"; then
     return 0
