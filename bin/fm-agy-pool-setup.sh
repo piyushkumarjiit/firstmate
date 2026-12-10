@@ -203,17 +203,21 @@ step_task_paths() {
 # because the operator runs git there.
 clone_git_dirs() { # <clone>: the writable .git subdirectories, one per line
   local e
+  printf '%s\n' "$1/.git/worktrees"
   for e in "$1"/.git/*/ "$1"/.git/.[!.]*/; do
     [[ -d "$e" && ! -L "${e%/}" ]] || continue
     e=${e%/}
-    [[ "${e##*/}" != hooks ]] && printf '%s\n' "$e"
+    case "${e##*/}" in hooks|worktrees) ;; *) printf '%s\n' "$e" ;; esac
   done
 }
 
 clone_extra_acl() { # <user> <clone>: paths that still carry an entry for <user>
   local u=$1 clone=$2 p
-  for p in "$clone" "$clone/.git" "$clone/.git/config"; do
+  for p in "$clone" "$clone/.git"; do
     [[ -e "$p" ]] && has_acl "$p" "^(default:)?user:${u}:" && printf '%s\n' "$p"
+  done
+  for p in "$clone"/.git/* "$clone"/.git/.[!.]*; do
+    [[ -f "$p" && ! -L "$p" ]] && has_acl "$p" "^user:${u}:" && printf '%s\n' "$p"
   done
   [[ -d "$clone/.git/hooks" ]] && getfacl -R -P -p "$clone/.git/hooks" 2>/dev/null | grep -Eq "^(default:)?user:${u}:" && printf '%s\n' "$clone/.git/hooks"
 }
@@ -239,7 +243,7 @@ step_projects() {
           if [[ -n "$extra" ]]; then
             # Older setups granted the whole clone recursively; take back the
             # working tree, the .git top level, hooks/, and config.
-            if find "$clone" \( -path "$clone/.git/*" ! -path "$clone/.git/hooks" ! -path "$clone/.git/hooks/*" ! -path "$clone/.git/config" \) -prune -o ! -type l -exec setfacl -x "u:${u}" {} + 2>/dev/null &&
+            if find "$clone" \( -path "$clone/.git/*" -type d ! -path "$clone/.git/hooks" ! -path "$clone/.git/hooks/*" \) -prune -o ! -type l -exec setfacl -x "u:${u}" {} + 2>/dev/null &&
                find "$clone" \( -path "$clone/.git/*" ! -path "$clone/.git/hooks" ! -path "$clone/.git/hooks/*" \) -prune -o -type d -exec setfacl -x "d:u:${u}" {} + 2>/dev/null; then
               fixed "removed $u entries from $clone working tree, .git top level, hooks, and config"
             else
@@ -249,6 +253,7 @@ step_projects() {
           fi
           if [[ $granted -eq 0 ]]; then
             local fail=0
+            [[ -e "$clone/.git/worktrees" || -L "$clone/.git/worktrees" ]] || mkdir "$clone/.git/worktrees" 2>/dev/null || fail=1
             while IFS= read -r d; do
               setfacl -R -m "u:${u}:rwX" -m "d:u:${u}:rwX" "$d" 2>/dev/null || fail=1
             done < <(clone_git_dirs "$clone")
@@ -258,10 +263,10 @@ step_projects() {
               need_root "cannot set ACL for $u on project clone $clone" "sudo setfacl -R -m u:${u}:rwX -m d:u:${u}:rwX <each $clone/.git subdirectory except hooks>"
             fi
           fi
-        elif [[ $granted -eq 0 ]]; then
-          miss "project clone $clone not writable by $u"
-        else
+        elif [[ -n "$extra" ]]; then
           miss "project clone $clone grants $u more than its .git subdirectories: $(tr '\n' ' ' <<<"$extra")"
+        else
+          miss "project clone $clone not writable by $u"
         fi
       done
     else

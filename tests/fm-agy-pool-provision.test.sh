@@ -391,6 +391,9 @@ test_migration_is_idempotent() {
     [[ -n $(find "$p" -maxdepth 0 \( -perm /022 -o ! -group "$op" \)) ]] && { fail "still pool-writable: $p"; return; }
   done
   getfacl -p "$h/bin" | grep -Eq '^default:(mask|group)::.w' && { fail "bin/ default ACL still grants write"; return; }
+  for p in "$h" "$h/bin" "$h/bin/fm-x.sh" "$h/.git" "$h/.git/HEAD" "$h/.git/config" "$h/projects/p1/.git/HEAD"; do
+    getfacl -p "$p" | grep -Eq "^(default:)?group:${pool}:" && { fail "named pool entry left on $p"; return; }
+  done
   for p in "$h/state" "$h/data" "$h/.git/objects" "$h/projects/p1/.git/refs"; do
     [[ -n $(find "$p" -maxdepth 0 -group "$pool" -perm -g=rwx) ]] || { fail "not pool-writable: $p"; return; }
   done
@@ -400,4 +403,27 @@ test_migration_is_idempotent() {
   pass "the migration tightens an over-granted home once and is a no-op on re-run"
 }
 
-fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses test_acl_plan_excludes_code_paths_and_gh test_integrity_refuses_group_writable_or_foreign_files test_dry_run_refuses_repo_paths_overlapping_home test_migration_is_idempotent
+test_named_pool_entry_on_protected_file_is_detected() {
+  local h="$TMP_ROOT/named-home" op pool out g
+  op=$(id -gn)
+  pool=""
+  for g in $(id -Gn); do [[ "$g" != "$op" ]] && { pool=$g; break; }; done
+  if [[ -z "$pool" ]] || ! command -v setfacl >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and a second group"
+    return
+  fi
+  make_fake_home "$h"
+  run_plan() { bash -c '. "$1"; fm_agy_pool_acl_plan "$2" | fm_agy_pool_apply_plan "$3" "$4" "$5"' _ "$PROVISION" "$h" "$1" "$pool" "$op"; }
+  run_plan apply >/dev/null || { fail "first apply failed"; return; }
+  setfacl -m "g:${pool}:rwx" "$h/.git/HEAD" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  chmod g-w "$h/.git/HEAD"
+  out=$(run_plan dry-run)
+  grep -q "^would change protect $h/.git/HEAD\$" <<<"$out" || { fail "named pool entry under a no-write mask not flagged: $out"; return; }
+  run_plan apply >/dev/null || { fail "apply failed"; return; }
+  chmod g+w "$h/.git/HEAD"
+  [[ $(getfacl -p "$h/.git/HEAD" | sed -n 's/^mask:://p') == rw? ]] && getfacl -p "$h/.git/HEAD" | grep -q "^group:${pool}:" &&
+    { fail "a later g+w chmod reopens the pool group entry"; return; }
+  pass "a named pool-group ACL entry on a protected file is flagged and removed"
+}
+
+fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses test_acl_plan_excludes_code_paths_and_gh test_integrity_refuses_group_writable_or_foreign_files test_dry_run_refuses_repo_paths_overlapping_home test_migration_is_idempotent test_named_pool_entry_on_protected_file_is_detected

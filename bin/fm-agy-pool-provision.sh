@@ -367,7 +367,7 @@ fm_agy_pool_plan_ok() {
     top|protect)
       [[ "$action" == top ]] && { depth=(-maxdepth 0); recurse=(); }
       [[ -z $(find "$path" "${depth[@]}" \( ! -group "$op_group" -o \( ! -type l -perm /022 \) \) -print -quit 2>/dev/null) ]] || return 1
-      ! getfacl "${recurse[@]}" -P -p -d "$path" 2>/dev/null | grep -Eq '^default:(mask|group|other)::.w'
+      ! getfacl "${recurse[@]}" -P -p "$path" 2>/dev/null | grep -Eq "^default:(mask|group|other)::.w|^(default:)?group:${pool_group}:"
       ;;
     writable)
       [[ -z $(find "$path" "${FM_AGY_POOL_GIT_PRUNE[@]}" "${FM_AGY_POOL_GIT_SKIP[@]}" \
@@ -387,12 +387,16 @@ fm_agy_pool_plan_fix() {
     top)
       chgrp -h "$op_group" "$path"
       [[ -L "$path" ]] && return 0
+      setfacl -x "g:${pool_group}" "$path"
+      [[ ! -d "$path" ]] || setfacl -x "d:g:${pool_group}" "$path"
       chmod go-w "$path"
       [[ ! -d "$path" ]] || setfacl -d -m g::rx,m::rx,o::rx "$path"
       ;;
     protect)
       chgrp -R -h "$op_group" "$path"
       [[ -L "$path" ]] && return 0
+      find "$path" ! -type l -exec setfacl -x "g:${pool_group}" {} +
+      find "$path" -type d -exec setfacl -x "d:g:${pool_group}" {} +
       chmod -R go-w "$path"
       find "$path" -type d -exec setfacl -d -m g::rx,m::rx,o::rx {} +
       ;;
@@ -608,7 +612,10 @@ EOF
     if [[ "$(sudo -H -u "$PRIMARY_USER" git --git-dir="$gitdir" config --get core.sharedRepository 2>/dev/null)" != group ]]; then
       sudo -H -u "$PRIMARY_USER" git --git-dir="$gitdir" config core.sharedRepository group || true
     fi
+    [[ -e "$gitdir/worktrees" || -L "$gitdir/worktrees" ]] || sudo -H -u "$PRIMARY_USER" mkdir "$gitdir/worktrees" || true
   done < <(grep -E '^protect .*/\.git/config$' <<<"$plan")
+  # shellcheck disable=SC2086
+  plan=$(fm_agy_pool_acl_plan "$fm_home_dir" $REPO_PATHS)
   fm_agy_pool_apply_plan apply "$SHARED_GROUP" "$primary_group" <<<"$plan" || return 1
 
   # 4. Regenerate passwordless sudoers rule dynamically for all active POOL_CONF users

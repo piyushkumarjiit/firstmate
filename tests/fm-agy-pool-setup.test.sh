@@ -179,6 +179,23 @@ test_projects_step_checks_and_applies_clone_access() {
   pass "the projects step reports an ungranted clone, applies the ACL, "
 }
 
+test_projects_step_prepares_worktrees_and_strips_top_level_entries() {
+  local home="$TMP_ROOT/projhome3" out
+  mkdir -p "$home/projects/p1" "$home/data"
+  git -C "$home/projects/p1" init -q
+  rm -rf "$home/projects/p1/.git/worktrees"
+  setfacl -m "u:$ME:rw" "$home/projects/p1/.git/HEAD" || { fail "fixture ACL"; return; }
+  out=$(FM_HOME="$home" run_setup check)
+  grep -q "MISSING project clone $home/projects/p1" <<<"$out" || { fail "clone without worktrees/ or with a HEAD entry not reported: $out"; return; }
+  out=$(FM_HOME="$home" run_setup apply)
+  [[ -d "$home/projects/p1/.git/worktrees" ]] || { fail "apply did not create .git/worktrees: $out"; return; }
+  getfacl -p "$home/projects/p1/.git/worktrees" | grep -q "^default:user:$ME:rwx" || { fail "worktrees/ lacks the default ACL: $out"; return; }
+  getfacl -p "$home/projects/p1/.git/HEAD" | grep -q "^user:$ME:" && { fail "HEAD entry left: $out"; return; }
+  out=$(FM_HOME="$home" run_setup check)
+  grep -q "ok      project clone $home/projects/p1 writable by $ME" <<<"$out" || { fail "clone not confirmed after apply: $out"; return; }
+  pass "the projects step creates .git/worktrees with the ACL and strips pool entries from top-level .git files"
+}
+
 test_apply_removes_operator_github_credential_from_pool_accounts() {
   local out rc helper
   helper="!GH_CONFIG_DIR=$TMP_ROOT/gh $TMP_ROOT/bin/gh auth git-credential"
@@ -229,4 +246,4 @@ test_projects_step_keeps_hooks_config_and_working_tree_operator_only() {
   pass "the projects step grants only .git subdirectories and takes back hooks, config, and the working tree"
 }
 
-fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access test_apply_removes_operator_github_credential_from_pool_accounts test_projects_step_keeps_hooks_config_and_working_tree_operator_only
+fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access test_apply_removes_operator_github_credential_from_pool_accounts test_projects_step_keeps_hooks_config_and_working_tree_operator_only test_projects_step_prepares_worktrees_and_strips_top_level_entries
