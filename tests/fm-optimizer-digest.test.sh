@@ -393,6 +393,97 @@ PY
   pass "an approve respond without a Resolved line is credited before the next park or respond"
 }
 
+test_approval_credited_only_to_ask_user_findings() {
+  local h out
+  h=$(make_home askuser_only)
+  mkdir -p "$h/data/a1" "$h/data/a2"
+  fm_write_meta "$h/state/a1.meta" "project=nu"
+  fm_write_meta "$h/state/a2.meta" "project=xi"
+  cat > "$h/data/a1/drive.log" <<'LOG'
+findings[2]{id,severity,file,line,description,action}:
+  FG008-doc-coverage,info,,0,doc-coverage not configured,no-op
+  SC002-cap,warning,,0,Diff size exceeds cap,ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/a1.status
+[fm-deliver] Running respond in /tmp/wa1: no-mistakes axi respond --step lint --action approve
+[fm-deliver] Resolved gate 'gate-lint': firstmate responded approve
+LOG
+  cat > "$h/data/a2/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  FG008-doc-coverage,info,,0,doc-coverage not configured,no-op
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/a2.status
+[fm-deliver] Running respond in /tmp/wa2: no-mistakes axi respond --step lint --action approve
+[fm-deliver] Resolved gate 'gate-lint': firstmate responded approve
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected actionable clusters: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+by = {(c["repo"], c["signature"]): c for c in d["actionable_clusters"]}
+assert by[("nu", "doc-coverage not configured")]["manual_approvals"] == 0, by
+assert by[("nu", "diff size exceeds cap")]["manual_approvals"] == 1, by
+assert by[("xi", "doc-coverage not configured")]["manual_approvals"] == 0, by
+PY
+  pass "manual approvals are credited only to ask-user findings, never to no-op/info rows"
+}
+
+test_normalize_sig_clusters_sc002_diff_cap() {
+  local h out
+  h=$(make_home sc002_cluster)
+  for t in s1 s2 s3; do
+    mkdir -p "$h/data/$t"
+    fm_write_meta "$h/state/$t.meta" "project=omicron"
+  done
+  cat > "$h/data/s1/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  SC002-cap,warning,,0,Diff size of 669 lines exceeds cap of 600 lines. Top files by changed lines: tests/a.py (341), src/b.py (328),ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/s1.status
+LOG
+  cat > "$h/data/s2/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  SC002-cap,warning,,0,Diff size of 1204 lines exceeds cap of 600 lines. Top files by changed lines: benchmarks/keys/k1.json (900), src/c.py (304),ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/s2.status
+LOG
+  cat > "$h/data/s3/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  SC002-cap,warning,,0,Diff size of 712 lines exceeds cap of 600 lines. Top files by changed lines: viewer-app/test/app.test.ts (500), src/d.py (212),ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/s3.status
+LOG
+  out=$(run_digest "$h" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected SC002 diff-cap events to cluster: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = d["actionable_clusters"]
+assert len(cs) == 1, cs
+assert cs[0]["occurrences"] == 3, cs[0]
+assert cs[0]["signature"] == "diff size of <n> lines exceeds cap of <n> lines.", cs[0]["signature"]
+PY
+  pass "normalize_sig normalises bare numbers and cuts at Top files by changed lines:"
+}
+
+test_wait_elapsed_not_counted_as_error() {
+  local h out
+  h=$(make_home wait_elapsed)
+  for t in w1 w2 w3; do
+    mkdir -p "$h/data/$t"
+    fm_write_meta "$h/state/$t.meta" "project=pi"
+    cat > "$h/data/$t/drive.log" <<LOG
+[fm-deliver] Parked at gate 'ci', appended needs-decision to state/$t.status
+[fm-deliver] Run still in progress; reattaching (1/15)
+error: wait of 8m0s elapsed while driving the run
+LOG
+  done
+  out=$(run_digest "$h" --min-occurrences 3)
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+waits = [c for c in d["actionable_clusters"] if "wait of" in c["signature"]]
+assert not waits, waits
+PY
+  pass "wait of <N>m<N>s elapsed while driving the run is not counted as an error"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
@@ -405,3 +496,6 @@ test_fix_purpose_counts_invocations
 test_never_send_term_with_digits_is_scrubbed
 test_failed_then_retried_approval_counts_once
 test_unresolved_approve_is_credited_before_next_park_or_respond
+test_approval_credited_only_to_ask_user_findings
+test_normalize_sig_clusters_sc002_diff_cap
+test_wait_elapsed_not_counted_as_error

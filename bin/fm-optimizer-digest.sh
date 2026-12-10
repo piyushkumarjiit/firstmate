@@ -136,6 +136,8 @@ SHA_RE = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
 LINE_COL_RE = re.compile(r":\d+(?::\d+)?")
 LINE_WORD_RE = re.compile(r"\bline\s+\d+\b", re.IGNORECASE)
 DUR_RE = re.compile(r"\b\d+(?:\.\d+)?(?:ms|s|m)\b")
+NUM_RE = re.compile(r"\b\d+\b")
+TOP_FILES_RE = re.compile(r"\s*Top files by changed lines:.*", re.IGNORECASE | re.DOTALL)
 PATH_RE = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|/tmp)(?:/[^\s:'\",)]*)?|[^\s]*\.treehouse(?:/[^\s:'\",)]*)?")
 SECRET_PATTERNS = [
     (re.compile(r"\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]+\b"), "[REDACTED]"),
@@ -165,10 +167,11 @@ def scrub(text: str) -> str:
 
 def normalize_sig(text: str) -> str:
     s = ANSI_RE.sub("", text)
+    s = TOP_FILES_RE.sub("", s)
     if fm_home:
         s = s.replace(fm_home, "<path>")
     for pat, repl in ((PATH_RE, "<path>"), (TS_RE, "<ts>"), (UUID_RE, "<uuid>"), (SHA_RE, "<sha>"),
-                      (LINE_COL_RE, ":<n>"), (LINE_WORD_RE, "line <n>"), (DUR_RE, "<dur>")):
+                      (LINE_COL_RE, ":<n>"), (LINE_WORD_RE, "line <n>"), (DUR_RE, "<dur>"), (NUM_RE, "<n>")):
         s = pat.sub(repl, s)
     return re.sub(r"\s+", " ", s).strip().lower()[:120]
 
@@ -271,7 +274,10 @@ RESPOND_RE = re.compile(r"\[fm-deliver\]\s+Running respond in (.+?):\s+no-mistak
 RESPOND_FAILED_RE = re.compile(r"\[fm-deliver\]\s+respond failed \(exit")
 RUNNING_IN_RE = re.compile(r"\[fm-deliver\]\s+Running \S+ in ([^\s:]+)")
 TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{([^}]*)\}:")
-ERR_LINE_RE = re.compile(r"^\s*(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$", re.IGNORECASE)
+ERR_LINE_RE = re.compile(
+    r"^\s*(?!error:\s*wait of \d+m\d+s elapsed while driving the run\b)(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$",
+    re.IGNORECASE,
+)
 DRIVE_RUN_ID_RE = re.compile(r"(?:--run(?:=|\s+)|\brun_id[:=]\s*|\bid:\s*)['\"]?([0-9a-fA-F-]{8,64}|[A-Za-z0-9._-]{6,64})['\"]?")
 
 def credit_approval(parked_keys: list, repo: str, step: str, task_id: str, excerpt: str) -> None:
@@ -303,7 +309,7 @@ if src_drive and data_dir.is_dir():
                     repo = repo_name(m.group(1))
                     break
         repo = repo or "unknown"
-        findings_left, desc_idx, desc_tail, pending, last_step = 0, -1, 0, [], "unknown"
+        findings_left, desc_idx, desc_tail, action_idx, pending, last_step = 0, -1, 0, -1, [], "unknown"
         last_parked_keys: list[tuple[str, str, str, str]] = []
         approve_pending: tuple[str, str] | None = None
         approval_done = False
@@ -315,12 +321,23 @@ if src_drive and data_dir.is_dir():
                 cols = [c.strip() for c in m_hdr.group(2).split(",")]
                 desc_idx = cols.index("description") if "description" in cols else -1
                 desc_tail = len(cols) - 1 - desc_idx if desc_idx >= 0 else 0
+                action_idx = cols.index("action") if "action" in cols else -1
                 findings_left = int(m_hdr.group(1))
                 continue
             if findings_left > 0:
                 parts = ln.strip().split(",", desc_idx) if desc_idx >= 0 else []
                 if len(parts) > desc_idx >= 0:
-                    pending.append((parts[desc_idx].rsplit(",", desc_tail)[0].strip(), ln.strip()))
+                    tail = parts[desc_idx].rsplit(",", desc_tail)
+                    desc = tail[0].strip()
+                    if action_idx < 0:
+                        action = None
+                    elif action_idx < desc_idx:
+                        action = parts[action_idx].strip()
+                    elif action_idx > desc_idx and len(tail) > action_idx - desc_idx:
+                        action = tail[action_idx - desc_idx].strip()
+                    else:
+                        action = None
+                    pending.append((desc, ln.strip(), action))
                 findings_left -= 1
                 continue
             m_park = PARK_RE.search(ln)
@@ -329,8 +346,10 @@ if src_drive and data_dir.is_dir():
                     credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
                 last_step, last_parked_keys = m_park.group(1), []
                 approve_pending, approval_done = None, False
-                for desc, raw in (pending or [(f"parked at gate {last_step}", ln.strip())]):
-                    last_parked_keys.append(add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw))
+                for desc, raw, action in (pending or [(f"parked at gate {last_step}", ln.strip(), "ask-user")]):
+                    k = add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+                    if action is None or action.lower() == "ask-user":
+                        last_parked_keys.append(k)
                 pending.clear()
                 continue
             m_resp = RESPOND_RE.search(ln)
@@ -356,7 +375,7 @@ if src_drive and data_dir.is_dir():
                 add_event(repo, "drive_log", last_step, (m_err.group(1) or ln).strip(), occ=1, task_id=task_id, excerpt=ln.strip())
         if approve_pending:
             credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
-        for desc, raw in pending:
+        for desc, raw, _action in pending:
             add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
 
 def known_col(cols: set[str], name: str) -> str | None:
