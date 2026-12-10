@@ -992,6 +992,31 @@ test_agy_direct_pr_routes_through_launcher_with_pool_config() {
   pass "fm-spawn: a direct-PR agy ship routes through the pool launcher when a pool config exists"
 }
 
+test_agy_pool_spawn_grants_project_worktrees_to_pool_group() {
+  local id rec out rc pc gitdir
+  if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and an agents group"
+    return
+  fi
+  id="agy-poolgrant-$$"
+  rec=$(make_agy_spawn_case poolgrant "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  gitdir=$(git -C "$WT_DIR" rev-parse --path-format=absolute --git-dir)
+  setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode direct-PR --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "pool agy ship must spawn: $out"
+  getfacl -p "$PROJ_DIR/.git/worktrees" | grep -q '^default:group:agents:rwx' ||
+    fail "project .git/worktrees lacks the agents default grant: $(getfacl -p "$PROJ_DIR/.git/worktrees")"
+  getfacl -p "$gitdir" | grep -q '^group:agents:rwx' ||
+    fail "the new worktree's git directory lacks the agents grant: $(getfacl -p "$gitdir")"
+  getfacl -p "$PROJ_DIR/.git" | grep -q 'group:agents' && fail "the .git top level must stay ungranted"
+  pass "fm-spawn: a pool agy ship grants the agents group its project's .git/worktrees and the new worktree's git directory"
+}
+
 # Pool routing for every task shape, and --account naming. The fake id and sudo
 # make gpro1 and gpro2 signed-in pool accounts (gpro3 unsigned); cached catalogs
 # give gpro2 Neon and gpro1 Flash+Hydrogen only.
@@ -1230,6 +1255,7 @@ test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn
 test_agy_missing_binary_refuses_before_pane_creation
 test_agy_pool_route_requires_real_pool_config
 test_agy_direct_pr_routes_through_launcher_with_pool_config
+test_agy_pool_spawn_grants_project_worktrees_to_pool_group
 test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account() {
   local id rec sm_home out rc meta
   id="agy-secondmate-p7-$$"

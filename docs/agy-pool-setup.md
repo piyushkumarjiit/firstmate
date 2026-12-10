@@ -6,7 +6,7 @@ Gemini work runs from separate Linux accounts through the pool launcher, so the 
 
 Run `sudo bin/fm-agy-pool-provision.sh` first.
 It creates the isolated Linux pool users listed in `/etc/firstmate/gpro-pool.conf` ([example](examples/gpro-pool.conf.example)), the shared group, the system `agy` copy, the ACLs, and the sudoers rule.
-`sudo bin/fm-agy-pool-provision.sh --dry-run` (root not required) prints its permission plan and what a run would change, which is also how to preview the migration that takes back the whole-home write grant older versions gave the pool group.
+Running `sudo bin/fm-agy-pool-provision.sh` also migrates hosts provisioned by older versions: it takes back the whole-home write grant they gave the pool group and prints an `ok` or `changed` line for each path it checks.
 Its header owns the full setup order, the environment variables, adding or removing an account, and how to undo.
 
 ## Commands
@@ -70,6 +70,7 @@ What a pool account can read but not write: this home's code and configuration (
 What a pool account cannot read: the operator's `gh` login and git credentials, and other pool accounts' sign-ins.
 
 Content a pool account wrote is untrusted input to the operator: the operator, or a worker running as the operator, that runs git, tests, or scripts inside a pool-writable worktree or reads a pool-writable record acts on that content.
+`bin/fm-deliver.sh` closes the redirected-gitdir path to operator code execution: before it uses a task worktree recorded with a `project=`, it refuses unless the worktree's git directory and common directory resolve inside that project's own `.git`, so a pool account cannot point the worktree's `.git` file or `commondir` at a config it controls; and every git call it makes on the worktree runs with `core.fsmonitor` and `core.hooksPath` disabled.
 
 ## Limits
 

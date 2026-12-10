@@ -1763,7 +1763,8 @@ for _a in "${AGY_ARGS[@]}"; do
   esac
 done
 
-# Hand read-only gh config only to interactive direct-PR and local-only ship workers.
+# Point interactive direct-PR and local-only ship workers at the operator's gh
+# config path; pool accounts cannot read it, so this hands them no credential.
 forward_gh_config() {
   local meta kind mode dir
   (( IS_INTERACTIVE )) || return 0

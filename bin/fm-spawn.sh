@@ -794,6 +794,22 @@ agy_pool_configured() {
     grep -Eqv '^[[:space:]]*(#|$)' "${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
 }
 
+# A pool worker commits through its worktree's linked git directory under the
+# project's .git/worktrees/, which the operator's git recreates without the
+# shared agents group's grant once the project's last worktree is pruned; give
+# worktrees/ and everything in it (this worktree's directory included) the
+# same group grant bin/fm-agy-pool.sh gives task temp roots. Only a git
+# directory directly under that operator-owned worktrees/ is granted.
+agy_pool_grant_worktrees() {  # <worktree>
+  local common gitdir
+  command -v setfacl >/dev/null 2>&1 || return 0
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  gitdir=$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
+  common=$(readlink -f "$common") && gitdir=$(readlink -f "$gitdir") || return 0
+  [ "$(dirname "$gitdir")" = "$common/worktrees" ] && [ ! -L "$common/worktrees" ] && [ -O "$common/worktrees" ] || return 0
+  setfacl -R -m g:agents:rwX -m d:g:agents:rwX "$common/worktrees" 2>/dev/null || true
+}
+
 usage() {
   # The whole leading comment block, ending at the first line that is not a
   # comment. Derived rather than a fixed line range, which silently truncated
@@ -6578,6 +6594,7 @@ agy)
   else
     spawn_trust_args=("$WT" "$PROJ_ABS")
   fi
+  [ "$KIND" = secondmate ] || [ "$AGY_BIN" != "$SCRIPT_DIR/agy-pool/agy" ] || agy_pool_grant_worktrees "$WT"
   if "$FM_ROOT/bin/fm-agy-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
     AGY_TRUST_PREREGISTERED=1
   else

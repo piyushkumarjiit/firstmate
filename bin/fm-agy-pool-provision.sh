@@ -2,11 +2,9 @@
 # Root provisioner for the Gemini (agy) account pool: creates the isolated Linux
 # pool users, the shared group, a system-wide agy copy, ACLs, and the sudoers rule.
 #
-# Usage: sudo bin/fm-agy-pool-provision.sh [--dry-run|--help]
+# Usage: sudo bin/fm-agy-pool-provision.sh [--help]
 #   Must run as root (via sudo). Idempotent: re-running changes nothing already
 #   correct, and it is the same command to run again after adding an account.
-#   --dry-run  read-only, root not required: print the step 3 permission plan,
-#              one "ok" or "would change" line per path, and exit.
 #   Refuses to run when this script or its directory is owned by anyone other
 #   than root or PRIMARY_USER, or is writable by group or other: it runs as
 #   root, so a file a pool account could edit would hand that account root.
@@ -81,7 +79,7 @@
 #      The .git directories planned are the firstmate home's, each projects/
 #      clone's, and those found within three levels of a REPO_PATHS root; each
 #      also gets core.sharedRepository=group (set as PRIMARY_USER). A path
-#      already matching the plan is left untouched; --dry-run shows the plan.
+#      already matching the plan is left untouched.
 #   4. Writes /etc/sudoers.d/firstmate-gpro letting PRIMARY_USER run only
 #      /usr/bin/env, AGY_BIN, and the absolute paths of test, find and git
 #      (resolved with type -P; the pool launcher runs these via sudo -n) as the
@@ -445,25 +443,35 @@ fm_agy_pool_provision_usage() {
   sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
+# Refuses (status 1) when any worktree root in $2... is, holds, or sits inside
+# the firstmate home $1: only that home's state/, data/, and .git directories
+# are made writable, by name.
+fm_agy_pool_check_repo_paths() {
+  local home="$1" repo
+  shift
+  for repo in "$@"; do
+    repo=$(cd "$repo" 2>/dev/null && pwd -P) || continue
+    if [[ "$home" == "$repo" || "$home" == "$repo"/* || "$repo" == "$home"/* ]]; then
+      echo "ERROR: REPO_PATHS entry $repo overlaps the firstmate home $home; only its state/, data/, and .git directories are made writable, by name" >&2
+      return 1
+    fi
+  done
+}
+
 fm_agy_pool_provision_main() {
-  local dry_run=0
   case "${1:-}" in
     -h|--help) fm_agy_pool_provision_usage; return 0 ;;
-    --dry-run) dry_run=1 ;;
     '') ;;
     *) echo "ERROR: unknown argument: $1 (see --help)" >&2; return 2 ;;
   esac
 
-  if [[ $EUID -ne 0 && $dry_run -eq 0 ]]; then
+  if [[ $EUID -ne 0 ]]; then
     echo "ERROR: must run as root: sudo $0" >&2
     return 1
   fi
 
   POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
   PRIMARY_USER="${PRIMARY_USER:-${SUDO_USER:-}}"
-  if [[ $dry_run -eq 1 && -z "$PRIMARY_USER" ]]; then
-    PRIMARY_USER=$(id -un)
-  fi
   if [[ -z "$PRIMARY_USER" || "$PRIMARY_USER" == root ]]; then
     echo "ERROR: set PRIMARY_USER to the operator account (run via sudo from that account)" >&2
     return 1
@@ -482,7 +490,7 @@ fm_agy_pool_provision_main() {
     return 1
   fi
   REPO_PATHS="${REPO_PATHS:-$primary_home/.treehouse $primary_home/treehouse $primary_home/workspace}"
-  local script_dir fm_home_dir config_dir self primary_uid primary_group repo
+  local script_dir fm_home_dir config_dir self primary_uid primary_group
   script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   self="$script_dir/$(basename "${BASH_SOURCE[0]}")"
   fm_home_dir="${FM_HOME:-$(cd "$script_dir/.." && pwd)}"
@@ -494,20 +502,8 @@ fm_agy_pool_provision_main() {
   # The provisioner runs as root: refuse if a pool account could have edited it.
   fm_agy_pool_check_integrity "$primary_uid" "$self" "$script_dir" || return 1
 
-  for repo in $REPO_PATHS; do
-    repo=$(cd "$repo" 2>/dev/null && pwd -P) || continue
-    if [[ "$fm_home_dir" == "$repo" || "$fm_home_dir" == "$repo"/* || "$repo" == "$fm_home_dir"/* ]]; then
-      echo "ERROR: REPO_PATHS entry $repo overlaps the firstmate home $fm_home_dir; only its state/, data/, and .git directories are made writable, by name" >&2
-      return 1
-    fi
-  done
-
-  if [[ $dry_run -eq 1 ]]; then
-    echo "=== Permission plan (dry run; nothing changed) ==="
-    # shellcheck disable=SC2086
-    fm_agy_pool_acl_plan "$fm_home_dir" $REPO_PATHS | fm_agy_pool_apply_plan dry-run "$SHARED_GROUP" "$primary_group"
-    return 0
-  fi
+  # shellcheck disable=SC2086
+  fm_agy_pool_check_repo_paths "$fm_home_dir" $REPO_PATHS || return 1
 
   # 0. Initialize POOL_CONF if missing
   mkdir -p "$(dirname "$POOL_CONF")"

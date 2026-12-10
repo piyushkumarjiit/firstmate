@@ -139,16 +139,35 @@ if [[ -z "$WORKTREE" || ! -d "$WORKTREE" ]]; then
   exit 1
 fi
 
+# A pool account can write the worktree, so every git call made here on it
+# ignores fsmonitor and hooks, and the worktree's git directories must resolve
+# inside the recorded project's own .git.
+wt_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$@"; }
+PROJECT_DIR=$(sed -n 's/^project=//p' "$META_FILE" | head -n 1)
+if [[ -n "$PROJECT_DIR" ]]; then
+  PROJECT_COMMON=$(wt_git "$PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+    PROJECT_COMMON=$(cd "$PROJECT_COMMON" 2>/dev/null && pwd -P) || PROJECT_COMMON=
+  WT_COMMON=$(wt_git "$WORKTREE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+    WT_COMMON=$(cd "$WT_COMMON" 2>/dev/null && pwd -P) || WT_COMMON=
+  WT_GITDIR=$(wt_git "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null) &&
+    WT_GITDIR=$(cd "$WT_GITDIR" 2>/dev/null && pwd -P) || WT_GITDIR=
+  if [[ -z "$PROJECT_COMMON" || "$WT_COMMON" != "$PROJECT_COMMON" ||
+        ( "$WT_GITDIR" != "$PROJECT_COMMON" && "$WT_GITDIR" != "$PROJECT_COMMON"/worktrees/* ) ]]; then
+    echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_DIR' .git; refusing" >&2
+    exit 1
+  fi
+fi
+
 # 4. Branch check: worktree branch matches meta
 EXPECTED_BRANCH=$(grep -E '^branch=' "$META_FILE" | head -n 1 | cut -d= -f2-)
-ACTUAL_BRANCH=$(git -C "$WORKTREE" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+ACTUAL_BRANCH=$(wt_git "$WORKTREE" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 if [[ "$ACTUAL_BRANCH" != "$EXPECTED_BRANCH" ]]; then
   echo "error: worktree branch '$ACTUAL_BRANCH' does not match meta branch '$EXPECTED_BRANCH'" >&2
   exit 1
 fi
 
 # 5. Clean tree check
-STATUS_PORCELAIN=$(git -C "$WORKTREE" status --porcelain 2>/dev/null || true)
+STATUS_PORCELAIN=$(wt_git "$WORKTREE" status --porcelain 2>/dev/null || true)
 if [[ -n "$STATUS_PORCELAIN" ]]; then
   echo "error: worktree '$WORKTREE' has uncommitted changes" >&2
   exit 1
@@ -167,8 +186,8 @@ if [[ -z "$COMMITTED_SHA" ]]; then
   exit 1
 fi
 
-ACTUAL_SHA=$(git -C "$WORKTREE" rev-parse HEAD 2>/dev/null || true)
-EXPECTED_SHA=$(git -C "$WORKTREE" rev-parse "$COMMITTED_SHA" 2>/dev/null || true)
+ACTUAL_SHA=$(wt_git "$WORKTREE" rev-parse HEAD 2>/dev/null || true)
+EXPECTED_SHA=$(wt_git "$WORKTREE" rev-parse "$COMMITTED_SHA" 2>/dev/null || true)
 
 # Returns 0 when worktree HEAD is a custody-returned pipeline head from an
 # earlier no-mistakes run on this branch, proven from `no-mistakes axi status`.
@@ -208,7 +227,7 @@ elif [[ "$SUBCMD" == "run" ]]; then
     echo "error: worktree HEAD '$ACTUAL_SHA' does not match worker committed SHA '$COMMITTED_SHA'" >&2
     exit 1
   elif [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
-    if ! git -C "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$ACTUAL_SHA" 2>/dev/null; then
+    if ! wt_git "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$ACTUAL_SHA" 2>/dev/null; then
       echo "error: worktree HEAD '$ACTUAL_SHA' does not match worker committed SHA '$COMMITTED_SHA' (not a descendant)" >&2
       exit 1
     fi
@@ -220,7 +239,7 @@ elif [[ "$SUBCMD" == "run" ]]; then
   fi
 else
   # For respond, status, sync: HEAD must equal or descend from COMMITTED_SHA
-  if ! git -C "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$ACTUAL_SHA" 2>/dev/null; then
+  if ! wt_git "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$ACTUAL_SHA" 2>/dev/null; then
     echo "error: worktree HEAD '$ACTUAL_SHA' is not an ancestor of or equal to committed SHA '$COMMITTED_SHA'" >&2
     exit 1
   fi
@@ -235,8 +254,8 @@ recorded_blocker_for_head() {
   rec_head=$(sed -n 's/^head=//p' "$BLOCKER_FILE" | head -n 1)
   rec_kind=$(sed -n 's/^kind=//p' "$BLOCKER_FILE" | head -n 1)
   [[ -n "$rec_head" && -n "$EXPECTED_SHA" && -n "$ACTUAL_SHA" ]] || return 1
-  git -C "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$rec_head" 2>/dev/null || return 1
-  git -C "$WORKTREE" merge-base --is-ancestor "$rec_head" "$ACTUAL_SHA" 2>/dev/null || return 1
+  wt_git "$WORKTREE" merge-base --is-ancestor "$EXPECTED_SHA" "$rec_head" 2>/dev/null || return 1
+  wt_git "$WORKTREE" merge-base --is-ancestor "$rec_head" "$ACTUAL_SHA" 2>/dev/null || return 1
   printf '%s\n' "$rec_kind"
 }
 
@@ -829,7 +848,7 @@ handle_gate_or_outcome() {
       if [[ -n "$green_pr" ]]; then
         local green_head now
         green_head=$(fm_nm_field "$status_toon" head_sha | tr -d '"'"'")
-        [[ -n "$green_head" ]] || green_head=$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)
+        [[ -n "$green_head" ]] || green_head=$(wt_git "$wt" rev-parse HEAD 2>/dev/null || true)
         now=$(date +%s)
         echo "done [at=$now]: head $green_head PR $green_pr checks green" >> "$stat_file"
         echo "[fm-deliver] Outcome 'checks-passed' with PR $green_pr; reported PR-ready" >> "$dlog"
@@ -947,7 +966,7 @@ handle_gate_or_outcome() {
         # The run's own published head is authoritative; the local branch can
         # lag it when sync reads an older run's custody record.
         final_head=$(fm_nm_field "$status_toon" head_sha | tr -d '"'"'")
-        [[ -n "$final_head" ]] || final_head=$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)
+        [[ -n "$final_head" ]] || final_head=$(wt_git "$wt" rev-parse HEAD 2>/dev/null || true)
         pr_url=$(fm_nm_field "$status_toon" pr)
         pr_url=$(echo "$pr_url" | tr -d '"'"'")
 

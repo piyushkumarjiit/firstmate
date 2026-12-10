@@ -44,6 +44,39 @@ EOF
   printf '%s' "$sha"
 }
 
+test_refuse_redirected_worktree_gitdir() {
+  local tdir="$TMP_ROOT/task_redirect" sha err rc evil
+  mkdir -p "$tdir/state" "$tdir/data/task_redirect"
+  fm_git_init_commit "$tdir/proj" >/dev/null
+  git -C "$tdir/proj" worktree add -q -b fm/task_redirect "$tdir/wt" 2>/dev/null
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  printf 'endpoint_task_id=task_redirect\nworktree=%s\nproject=%s\nbranch=fm/task_redirect\nmode=no-mistakes\n' \
+    "$tdir/wt" "$tdir/proj" > "$tdir/state/task_redirect.meta"
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_redirect.status"
+  deliver() {
+    rc=0
+    err=$(env FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+      FM_MAIN_USER="$(id -un)" "$DELIVER" task_redirect ready 2>&1) || rc=$?
+  }
+  deliver
+  assert_not_contains "$err" "resolves outside project" "an untouched linked worktree must pass the gitdir check"
+  # What a pool account could do: point the worktree at a git directory it
+  # controls whose config runs a command through core.fsmonitor.
+  evil="$tdir/evil"
+  git clone -q --bare "$tdir/proj" "$evil"
+  git -C "$evil" update-ref refs/heads/fm/task_redirect "$sha"
+  git -C "$evil" symbolic-ref HEAD refs/heads/fm/task_redirect
+  printf '#!/bin/sh\ntouch "%s/pwned"\n' "$tdir" > "$tdir/fsmon"; chmod +x "$tdir/fsmon"
+  git -C "$evil" config core.fsmonitor "$tdir/fsmon"
+  git -C "$evil" config core.bare false
+  printf 'gitdir: %s\n' "$evil" > "$tdir/wt/.git"
+  deliver
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on a redirected gitdir, got $rc: $err"
+  assert_contains "$err" "resolves outside project" "error must name the redirected gitdir"
+  [ ! -e "$tdir/pwned" ] || fail "the redirected config's fsmonitor command ran as the operator"
+  pass "refuses a worktree whose git directory is redirected outside the project, without running its fsmonitor"
+}
+
 test_refuse_non_main_user() {
   local sha
   sha=$(setup_fixture task_user)
@@ -2361,6 +2394,7 @@ EOF
 
 fm_test_run \
   test_ready_condition \
+  test_refuse_redirected_worktree_gitdir \
   test_refuse_non_main_user \
   test_refuse_missing_or_mismatched_meta \
   test_refuse_worktree_branch_mismatch \

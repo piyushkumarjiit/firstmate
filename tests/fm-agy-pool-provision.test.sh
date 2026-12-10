@@ -324,13 +324,13 @@ test_integrity_refuses_group_writable_or_foreign_files() {
   out=$(bash -c '. "$1"; shift; fm_agy_pool_check_integrity "$@"' _ "$PROVISION" "$me" "$d/bin/fm-agy-pool-provision.sh" "$d/bin" 2>&1) ||
     { fail "clean copy refused: $out"; return; }
   chmod g+w "$d/bin/fm-agy-pool-provision.sh"
-  out=$(PRIMARY_USER=$(id -un) FM_HOME="$TMP_ROOT/integ" REPO_PATHS="$TMP_ROOT/none" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
-  [[ $rc -eq 1 ]] || { fail "group-writable provisioner ran (rc=$rc): $out"; return; }
+  out=$(bash -c '. "$1"; shift; fm_agy_pool_check_integrity "$@"' _ "$PROVISION" "$me" "$d/bin/fm-agy-pool-provision.sh" "$d/bin" 2>&1); rc=$?
+  [[ $rc -eq 1 ]] || { fail "group-writable provisioner accepted (rc=$rc): $out"; return; }
   grep -q 'writable by group or other' <<<"$out" || { fail "refusal message missing: $out"; return; }
   chmod 0755 "$d/bin/fm-agy-pool-provision.sh"; chmod 0777 "$d/bin"
-  out=$(PRIMARY_USER=$(id -un) FM_HOME="$TMP_ROOT/integ" REPO_PATHS="$TMP_ROOT/none" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
+  out=$(bash -c '. "$1"; shift; fm_agy_pool_check_integrity "$@"' _ "$PROVISION" "$me" "$d/bin/fm-agy-pool-provision.sh" "$d/bin" 2>&1); rc=$?
   chmod 0755 "$d/bin"
-  [[ $rc -eq 1 ]] || { fail "provisioner in a world-writable directory ran (rc=$rc): $out"; return; }
+  [[ $rc -eq 1 ]] || { fail "provisioner in a world-writable directory accepted (rc=$rc): $out"; return; }
   if [[ $me -ne 0 ]]; then
     out=$(bash -c '. "$1"; shift; fm_agy_pool_check_integrity "$@"' _ "$PROVISION" 99999 "$d/bin/fm-agy-pool-provision.sh" 2>&1) &&
       { fail "file owned by neither root nor the operator accepted"; return; }
@@ -339,19 +339,18 @@ test_integrity_refuses_group_writable_or_foreign_files() {
   pass "the provisioner refuses when it or its directory is group-writable or foreign-owned"
 }
 
-test_dry_run_refuses_repo_paths_overlapping_home() {
-  local d="$TMP_ROOT/overlap" out rc
-  mkdir -p "$d/bin"
-  cp "$PROVISION" "$d/bin/fm-agy-pool-provision.sh"
-  chmod 0755 "$d" "$d/bin" "$d/bin/fm-agy-pool-provision.sh"
-  out=$(PRIMARY_USER=$(id -un) REPO_PATHS="$d" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
-  [[ $rc -eq 1 ]] || { fail "REPO_PATHS holding the home accepted (rc=$rc): $out"; return; }
-  grep -q 'overlaps the firstmate home' <<<"$out" || { fail "overlap message missing: $out"; return; }
-  out=$(PRIMARY_USER=$(id -un) REPO_PATHS="$TMP_ROOT/absent" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
-  [[ $rc -eq 0 ]] || { fail "dry run failed (rc=$rc): $out"; return; }
-  grep -q '^would change top '"$d"'$\|^ok           top '"$d"'$' <<<"$out" || { fail "dry run printed no plan: $out"; return; }
-  grep -q 'permission plan: [0-9]* change(s) pending' <<<"$out" || { fail "dry run summary missing: $out"; return; }
-  pass "--dry-run needs no root, prints the plan, and refuses REPO_PATHS overlapping the home"
+test_repo_paths_overlapping_home_are_refused() {
+  local d="$TMP_ROOT/overlap" out rc p
+  mkdir -p "$d/home/state" "$d/wt"
+  check() { bash -c '. "$1"; shift; fm_agy_pool_check_repo_paths "$@"' _ "$PROVISION" "$d/home" "$@" 2>&1; }
+  for p in "$d" "$d/home" "$d/home/state"; do
+    out=$(check "$d/wt" "$p"); rc=$?
+    [[ $rc -eq 1 ]] || { fail "REPO_PATHS entry $p overlapping the home accepted (rc=$rc): $out"; return; }
+    grep -q 'overlaps the firstmate home' <<<"$out" || { fail "overlap message missing: $out"; return; }
+  done
+  out=$(check "$d/wt" "$TMP_ROOT/absent"); rc=$?
+  [[ $rc -eq 0 ]] || { fail "disjoint REPO_PATHS refused (rc=$rc): $out"; return; }
+  pass "REPO_PATHS entries that are, hold, or sit inside the firstmate home are refused"
 }
 
 test_migration_is_idempotent() {
@@ -426,4 +425,4 @@ test_named_pool_entry_on_protected_file_is_detected() {
   pass "a named pool-group ACL entry on a protected file is flagged and removed"
 }
 
-fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses test_acl_plan_excludes_code_paths_and_gh test_integrity_refuses_group_writable_or_foreign_files test_dry_run_refuses_repo_paths_overlapping_home test_migration_is_idempotent test_named_pool_entry_on_protected_file_is_detected
+fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses test_acl_plan_excludes_code_paths_and_gh test_integrity_refuses_group_writable_or_foreign_files test_repo_paths_overlapping_home_are_refused test_migration_is_idempotent test_named_pool_entry_on_protected_file_is_detected
