@@ -55,8 +55,8 @@ function nodePersists(separators, index) {
   return true;
 }
 
-function deny(code) {
-  return { decision: "deny", code, reason: REASONS[code] };
+function deny(code, { hasFollowingCommands = false } = {}) {
+  return { decision: "deny", code, reason: REASONS[code], hasFollowingCommands };
 }
 
 function hasPathQualifiedCommandPrefix(position) {
@@ -129,7 +129,7 @@ function decision(command, { home = "" } = {}) {
     if (!CD_BUILTINS.has(command.value)) continue;
     if (position.wrappers.some((wrapper) => FORKING_WRAPPERS.has(wrapper))) continue;
     if (cdTargetsHome(command, position, wordIndex, home)) continue;
-    return deny("persistent-cd");
+    return deny("persistent-cd", { hasFollowingCommands: index < nodes.length - 1 });
   }
   return { decision: "allow" };
 }
@@ -186,7 +186,8 @@ if (invokedDirectly()) {
       if (result.decision === "allow") {
         process.stdout.write("allow\n");
       } else {
-        process.stdout.write(`deny\t${result.code}\t${result.reason}\n`);
+        const suffix = result.hasFollowingCommands ? "\trewrite" : "";
+        process.stdout.write(`deny\t${result.code}\t${result.reason}${suffix}\n`);
       }
     }
   } catch (error) {
