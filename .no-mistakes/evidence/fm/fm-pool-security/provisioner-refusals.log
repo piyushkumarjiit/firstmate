@@ -1,0 +1,17 @@
+## 1. provisioner script group-writable (a pool account could have edited it) -> root refuses
+ERROR: $W/home/bin/fm-agy-pool-provision.sh is writable by group or other (mode 775); refusing to run. Fix: chmod go-w '$W/home/bin/fm-agy-pool-provision.sh'
+exit=1
+
+## 2. its bin/ directory group-writable -> refuses
+ERROR: $W/home/bin is writable by group or other (mode 775); refusing to run. Fix: chmod go-w '$W/home/bin'
+exit=1
+
+## 3. REPO_PATHS entry inside the firstmate home (projects/) -> refuses
+ERROR: REPO_PATHS entry $W/home/projects overlaps the firstmate home $W/home; only its state/, data/, and .git directories are made writable, by name
+exit=1
+
+## 4. REPO_PATHS entry that holds the firstmate home -> refuses
+ERROR: REPO_PATHS entry $W overlaps the firstmate home $W/home; only its state/, data/, and .git directories are made writable, by name
+exit=1
+
+no pool.conf created (refused before step 0): ok

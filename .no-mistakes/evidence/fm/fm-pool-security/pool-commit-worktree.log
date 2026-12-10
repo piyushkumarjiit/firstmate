@@ -1,0 +1,11 @@
+# (a) worktree task2 created by the operator AFTER the permission plan; commit as pool account deepak:
+374d91a pool commit task2
+porcelain=[]
+# operator view of task2: 374d91a pool commit task2
+# (b) pre-existing worktree task1 after fm-spawn's agy_pool_grant_worktrees (code extracted verbatim from bin/fm-spawn.sh):
+13b719a pool commit task1
+# operator view of task1: 13b719a pool commit task1
+# protected paths still not writable after the grant:
+not writable fmhome/projects/proj/.git/config
+not writable fmhome/projects/proj/.git/hooks
+not writable fmhome/projects/proj/.git

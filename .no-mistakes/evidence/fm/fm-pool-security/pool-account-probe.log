@@ -1,0 +1,32 @@
+# Probing as real pool account deepak (uid 1002) after the permission plan
+not writable  fmhome
+not writable  fmhome/bin
+not writable  fmhome/bin/fm-x.sh
+not writable  fmhome/config/a.conf
+not writable  fmhome/AGENTS.md
+not writable  fmhome/.agents
+not writable  fmhome/.git
+not writable  fmhome/.git/config
+not writable  fmhome/.git/hooks
+not writable  fmhome/projects/proj
+not writable  fmhome/projects/proj/README
+not writable  fmhome/projects/proj/.git
+not writable  fmhome/projects/proj/.git/config
+not writable  fmhome/projects/proj/.git/hooks
+writable      fmhome/state
+writable      fmhome/data
+writable      fmhome/projects/proj/.git/objects
+writable      fmhome/projects/proj/.git/refs
+writable      fmhome/projects/proj/.git/worktrees
+writable      treehouse
+writable      treehouse/task1
+# attempts as deepak:
+sh: 1: cannot create $W/fmhome/bin/fm-x.sh: Permission denied
+sh: 1: cannot create $W/fmhome/projects/proj/.git/hooks/pre-commit: Permission denied
+mv: cannot move '$W/fmhome/bin' to '$W/fmhome/bin.old': Permission denied
+error: could not lock config file $W/fmhome/projects/proj/.git/config: Permission denied
+status-write OK
+data-write OK
+# pool builder commit in its worktree:
+fatal: cannot update the ref 'HEAD': unable to append to '/tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/worktrees/task1/logs/HEAD': Permission denied
+# operator sees commit on task1: f1a2488 init

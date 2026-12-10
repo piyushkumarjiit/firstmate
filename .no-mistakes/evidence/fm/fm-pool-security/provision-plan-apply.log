@@ -1,0 +1,43 @@
+changed      top /tmp/fmsec.3pNBUR/fmhome
+changed      protect /tmp/fmsec.3pNBUR/fmhome/AGENTS.md
+changed      protect /tmp/fmsec.3pNBUR/fmhome/bin
+changed      protect /tmp/fmsec.3pNBUR/fmhome/config
+ok           writable /tmp/fmsec.3pNBUR/fmhome/data
+changed      protect /tmp/fmsec.3pNBUR/fmhome/docs
+changed      top /tmp/fmsec.3pNBUR/fmhome/projects
+changed      top /tmp/fmsec.3pNBUR/fmhome/projects/proj
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/README
+changed      top /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/COMMIT_EDITMSG
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/HEAD
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/MERGE_RR
+ok           writable /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/branches
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/config
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/description
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/hooks
+changed      protect /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/index
+ok           writable /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/info
+ok           writable /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/logs
+ok           writable /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/objects
+ok           writable /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/refs
+ok           writable /tmp/fmsec.3pNBUR/fmhome/projects/proj/.git/rr-cache
+ok           writable /tmp/fmsec.3pNBUR/fmhome/state
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.agents
+changed      top /tmp/fmsec.3pNBUR/fmhome/.git
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.git/COMMIT_EDITMSG
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.git/HEAD
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.git/MERGE_RR
+ok           writable /tmp/fmsec.3pNBUR/fmhome/.git/branches
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.git/config
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.git/description
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.git/hooks
+changed      protect /tmp/fmsec.3pNBUR/fmhome/.git/index
+ok           writable /tmp/fmsec.3pNBUR/fmhome/.git/info
+ok           writable /tmp/fmsec.3pNBUR/fmhome/.git/logs
+ok           writable /tmp/fmsec.3pNBUR/fmhome/.git/objects
+ok           writable /tmp/fmsec.3pNBUR/fmhome/.git/refs
+ok           writable /tmp/fmsec.3pNBUR/fmhome/.git/rr-cache
+ok           writable /tmp/fmsec.3pNBUR/treehouse
+permission plan: 25 change(s) applied
+--- second run (idempotency) ---
+permission plan: 0 change(s) applied

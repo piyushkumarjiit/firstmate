@@ -1,0 +1,48 @@
+## BEFORE (old-setup state): can deepak read the operator's gh token? YES
+## BEFORE: deepak credential helper: !GH_CONFIG_DIR=$W/gh /usr/bin/gh auth git-credential
+## BEFORE: deepak can write clone .git/config? YES
+
+## check (read-only) reports the holes:
+MISSING project clone $W/fmhome/projects/proj grants deepak more than its .git subdirectories: $W/fmhome/projects/proj $W/fmhome/projects/proj/.git $W/fmhome/projects/proj/.git/COMMIT_EDITMSG $W/fmhome/projects/proj/.git/HEAD $W/fmhome/projects/proj/.git/MERGE_RR $W/fmhome/projects/proj/.git/config $W/fmhome/projects/proj/.git/description $W/fmhome/projects/proj/.git/index $W/fmhome/projects/proj/.git/hooks 
+MISSING operator gh config $W/gh has an ACL for pool account deepak
+MISSING operator gh credentials $W/gh/hosts.yml readable by pool account deepak (fix: chmod go-rwx '$W/gh/hosts.yml')
+MISSING pool account deepak has a git credential helper using the operator's gh login
+MISSING operator push credentials: no working gh login for agentic in $W/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+
+## apply:
+fixed   removed deepak ACL from operator gh config $W/gh
+ok      operator gh credentials not readable by deepak
+fixed   removed operator GitHub credential helper for deepak
+MISSING operator push credentials: no working gh login for agentic in $W/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+
+## check after apply:
+ok      project clone $W/fmhome/projects/proj writable by deepak
+ok      operator gh config has no ACL for deepak
+ok      operator gh credentials not readable by deepak
+ok      no operator GitHub credential helper for deepak
+MISSING operator push credentials: no working gh login for agentic in $W/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+
+## AFTER: deepak can read gh hosts.yml? no
+## AFTER: deepak credential helper: []
+## AFTER: deepak can write clone .git/config? no; .git/hooks? no; working tree? no
+## AFTER: deepak can write .git/objects? yes; .git/worktrees? yes
+## pool commit from a worktree after setup apply:
+sh: 1: cannot create a: Permission denied
+## second apply is idempotent:
+(no fixed/ROOT lines for gh, credential, project)
+## pool commit (deepak) from a worktree under a pool-writable root, after setup apply:
+fatal: detected dubious ownership in repository at '$W/treehouse/wt1'
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory $W/treehouse/wt1
+operator sees: d0c5f0b init
+## (retry with safe.directory '*' as the provisioner sets for pool users)
+fatal: Unable to create '$W/fmhome/projects/proj/.git/worktrees/wt1/index.lock': Permission denied
+operator sees: d0c5f0b init
+## .git/worktrees was recreated by the operator's git after the last worktree was pruned (lost the pool grant); fm-spawn's agy_pool_grant_worktrees restores it:
+f89e751 pool commit
+operator sees: f89e751 pool commit
+clone .git/config still not writable by deepak: ok

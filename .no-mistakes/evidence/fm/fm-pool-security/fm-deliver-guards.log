@@ -1,0 +1,25 @@
+## 1. migrated host: fm-deliver status passes every guard and hands off to no-mistakes (repo has no gate, so no-mistakes itself answers)
+error: repo not initialized (run 'no-mistakes init' first)
+help[1]: Run `no-mistakes init` to set up the gate in this repository
+fix_rounds: 0
+exit=1
+
+## 2. adversarial: project .git/config pool-writable (agents group ACL, pre-migration state)
+error: project .git '$W/fmhome/projects/proj/.git' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)
+exit=1
+
+## 3. adversarial: pool account deepak repoints the worktree .git file at its own repo whose config sets core.fsmonitor
+worktree .git now: gitdir: $W/treehouse/evil.git
+error: worktree '$W/treehouse/t1' git directory resolves outside project '$W/fmhome/projects/proj' .git; refusing
+exit=1
+no fsmonitor command ran as the operator
+
+## 4. adversarial: state/t1.meta project= repointed at the pool-owned repo
+error: project .git '$W/treehouse/evil.git' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)
+exit=1
+
+## 5. restored: guards pass again
+error: repo not initialized (run 'no-mistakes init' first)
+help[1]: Run `no-mistakes init` to set up the gate in this repository
+fix_rounds: 0
+exit=1
