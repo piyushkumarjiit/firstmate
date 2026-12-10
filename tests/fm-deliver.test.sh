@@ -78,6 +78,44 @@ test_refuse_redirected_worktree_gitdir() {
   pass "refuses a worktree whose git directory is redirected outside the project, without running its fsmonitor"
 }
 
+test_refuse_drive_call_after_gitdir_changes() {
+  local tdir="$TMP_ROOT/task_regitdir" sha evil last_status calls
+  mkdir -p "$tdir/state" "$tdir/data/task_regitdir" "$tdir/bin"
+  fm_git_init_commit "$tdir/proj" >/dev/null
+  git -C "$tdir/proj" worktree add -q -b fm/task_regitdir "$tdir/wt" 2>/dev/null
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  printf 'endpoint_task_id=task_regitdir\nworktree=%s\nproject=%s\nbranch=fm/task_regitdir\nmode=local-only\n' \
+    "$tdir/wt" "$tdir/proj" > "$tdir/state/task_regitdir.meta"
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_regitdir.status"
+  printf "# Task\n## Captain's intent\nShip it\n## Firstmate spec\nSpec\n" > "$tdir/data/task_regitdir/brief.md"
+  evil="$tdir/evil"
+  git clone -q --bare "$tdir/proj" "$evil"
+  git -C "$evil" update-ref refs/heads/fm/task_regitdir "$sha"
+  git -C "$evil" symbolic-ref HEAD refs/heads/fm/task_regitdir
+  git -C "$evil" config core.bare false
+  # The first drive call stands in for a pool account rewriting the worktree's
+  # .git file while fm-deliver is already past its start-up check.
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'echo "$*" >> %q\n' "$tdir/calls"
+    # shellcheck disable=SC2016
+    printf 'if [[ "$2" == run ]]; then printf %q %q > %q; fi\n' 'gitdir: %s\n' "$evil" "$tdir/wt/.git"
+    printf 'printf %q\n' 'run:\n  id: "01TEST"\n  status: completed\noutcome: passed\n'
+  } > "$tdir/bin/no-mistakes"
+  chmod +x "$tdir/bin/no-mistakes"
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 \
+    "$DELIVER" task_regitdir run >/dev/null 2>&1 || true
+  calls=$(cat "$tdir/calls" 2>/dev/null || true)
+  assert_contains "$calls" "axi run --intent" "the first drive call must run against the verified worktree"
+  [ "$(grep -c . <<<"$calls")" -eq 1 ] || fail "no-mistakes ran again after the worktree .git changed: $calls"
+  last_status=$(tail -n 1 "$tdir/state/task_regitdir.status")
+  assert_contains "$last_status" "blocked" "a changed gitdir must leave the task blocked"
+  assert_contains "$last_status" "git directory changed" "the blocked line must name the changed gitdir"
+  pass "refuses the next drive call once the worktree .git file changes after the start-up check"
+}
+
 test_refuse_forged_project_in_meta() {
   local tdir="$TMP_ROOT/task_metaforge" sha err rc evil meta
   mkdir -p "$tdir/state" "$tdir/data/task_metaforge"
@@ -2449,6 +2487,7 @@ fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
   test_refuse_forged_project_in_meta \
+  test_refuse_drive_call_after_gitdir_changes \
   test_refuse_non_main_user \
   test_refuse_missing_or_mismatched_meta \
   test_refuse_worktree_branch_mismatch \

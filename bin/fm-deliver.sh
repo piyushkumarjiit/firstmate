@@ -148,7 +148,11 @@ fi
 wt_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$@"; }
 operator_only() {  # <path>: owned by this user, writable by no other user
   local uid gid mode acl
-  read -r uid gid mode < <(stat -c '%u %g %a' -- "$1" 2>/dev/null) || return 1
+  if [[ "$(uname -s)" == Darwin ]]; then
+    read -r uid gid mode < <(/usr/bin/stat -f '%u %g %Lp' -- "$1" 2>/dev/null) || return 1
+  else
+    read -r uid gid mode < <(stat -c '%u %g %a' -- "$1" 2>/dev/null) || return 1
+  fi
   [[ "$uid" == "$EUID" ]] || return 1
   (( (8#$mode & 8#002) == 0 )) || return 1
   (( (8#$mode & 8#020) == 0 )) && return 0
@@ -169,15 +173,37 @@ if ! operator_only "$PROJECT_COMMON" || ! operator_only "$PROJECT_COMMON/config"
   echo "error: project .git '$PROJECT_COMMON' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)" >&2
   exit 1
 fi
-WT_COMMON=$(wt_git "$WORKTREE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-  WT_COMMON=$(cd "$WT_COMMON" 2>/dev/null && pwd -P) || WT_COMMON=
-WT_GITDIR=$(wt_git "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null) &&
-  WT_GITDIR=$(cd "$WT_GITDIR" 2>/dev/null && pwd -P) || WT_GITDIR=
-if [[ "$WT_COMMON" != "$PROJECT_COMMON" ||
-      ( "$WT_GITDIR" != "$PROJECT_COMMON" && "$WT_GITDIR" != "$PROJECT_COMMON"/worktrees/* ) ]]; then
+wt_gitdirs() {  # <worktree>: prints "<common> <gitdir>", physical paths
+  local common gitdir
+  common=$(wt_git "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+    common=$(cd "$common" 2>/dev/null && pwd -P) || common=
+  gitdir=$(wt_git "$1" rev-parse --absolute-git-dir 2>/dev/null) &&
+    gitdir=$(cd "$gitdir" 2>/dev/null && pwd -P) || gitdir=
+  printf '%s %s\n' "$common" "$gitdir"
+}
+read -r WT_COMMON WT_GITDIR < <(wt_gitdirs "$WORKTREE")
+if [[ "${WT_COMMON:-}" != "$PROJECT_COMMON" ||
+      ( "${WT_GITDIR:-}" != "$PROJECT_COMMON" && "${WT_GITDIR:-}" != "$PROJECT_COMMON"/worktrees/* ) ]]; then
   echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_DIR' .git; refusing" >&2
   exit 1
 fi
+# Before each no-mistakes call: the worktree must still resolve to the git
+# directories verified above, and the project .git must still be operator-only.
+wt_unchanged() {  # <worktree>
+  local common gitdir
+  read -r common gitdir < <(wt_gitdirs "$1")
+  if [[ "$1" == "$WORKTREE" && "${common:-}" == "$PROJECT_COMMON" && "${gitdir:-}" == "$WT_GITDIR" ]] &&
+     operator_only "$PROJECT_COMMON" && operator_only "$PROJECT_COMMON/config"; then
+    return 0
+  fi
+  echo "error: worktree '$1' git directory changed since the delivery check (now '${gitdir:-none}'); refusing" >&2
+  return 1
+}
+nm_guard() {  # <worktree> <status-file>: wt_unchanged, recording a refusal as blocked
+  wt_unchanged "$1" && return 0
+  echo "blocked [at=$(date +%s)]: worktree git directory changed after the delivery check; refusing to run no-mistakes" >> "$2"
+  return 1
+}
 
 # 4. Branch check: worktree branch matches meta
 EXPECTED_BRANCH=$(grep -E '^branch=' "$META_FILE" | head -n 1 | cut -d= -f2-)
@@ -214,6 +240,7 @@ EXPECTED_SHA=$(wt_git "$WORKTREE" rev-parse "$COMMITTED_SHA" 2>/dev/null || true
 # earlier no-mistakes run on this branch, proven from `no-mistakes axi status`.
 verify_recovered_pipeline_head() {
   local nm_status run_branch sync_state next_code pipeline_head resolved_pipeline_head local_head resolved_local_head
+  wt_unchanged "$WORKTREE" || return 1
   nm_status=$(fm_nm_run_checked "$WORKTREE" 15 axi status || true)
   grep -q '^run:' <<<"$nm_status" || return 1
   run_branch=$(fm_nm_strip_quotes "$(fm_nm_field "$nm_status" branch)")
@@ -284,6 +311,7 @@ if [[ "$SUBCMD" == ready ]]; then
   # The worker's latest lifecycle line must be the done report itself.
   last_state=$(grep -E '^[[:space:]]*(working|done|blocked|needs-decision|paused)([[:space:]]|\[|:)' "$STATUS_FILE" | tail -n 1 || true)
   [[ "$last_state" =~ ^[[:space:]]*done.*committed ]] || exit 1
+  wt_unchanged "$WORKTREE" || exit 1
   run_head=$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null | sed -n 's/^[[:space:]]*head_sha:[[:space:]]*"\{0,1\}\([0-9a-f]*\).*/\1/p' | head -n 1)
   [[ "$run_head" != "$ACTUAL_SHA" ]] || exit 1
   ! recorded_blocker_for_head >/dev/null || exit 1
@@ -825,6 +853,7 @@ handle_gate_or_outcome() {
 
   while :; do
     local status_toon attempts=0 max_reattach="${FM_DELIVER_REATTACH_MAX:-15}" green_pr=""
+    nm_guard "$wt" "$stat_file" || return 0
     status_toon=$(cd "$wt" && no-mistakes axi status 2>/dev/null || true)
 
     # A drive call returns when its bounded hold (8m) elapses even though the run
@@ -841,8 +870,10 @@ handle_gate_or_outcome() {
       report_herdr_deliver_state working "validating (reattach ${attempts}/${max_reattach})" || true
       close_exited_pool_builder_pane || true
       local run_out="" started=$SECONDS
+      nm_guard "$wt" "$stat_file" || return 0
       run_out=$(cd "$wt" && no-mistakes axi run 2>&1 || true)
       printf '%s\n' "$run_out" >> "$dlog"
+      nm_guard "$wt" "$stat_file" || return 0
       status_toon=$(cd "$wt" && no-mistakes axi status 2>/dev/null || true)
       # Once checks are green the reattach returns checks-passed immediately while
       # the CI monitor keeps the run "running" until merge, so status never shows it.
@@ -981,6 +1012,7 @@ handle_gate_or_outcome() {
         esac
 
         echo "[fm-deliver] Outcome '$outcome'; running sync command: ${sync_argv[*]}" >> "$dlog"
+        nm_guard "$wt" "$stat_file" || return 0
         ( cd "$wt" && "${sync_argv[@]}" ) >> "$dlog" 2>&1 || true
 
         local final_head pr_url
@@ -1014,11 +1046,14 @@ handle_gate_or_outcome() {
         echo "[fm-deliver] Quota exhausted for $adv_role model '$adv_old'; restarting on same head with fallback '$adv_new'" >> "$dlog"
         echo "working [at=$now]: $adv_role model $adv_old exhausted; failing over to $adv_new" >> "$stat_file"
 
+        nm_guard "$wt" "$stat_file" || return 0
         ( cd "$wt" && no-mistakes axi abort ) >> "$dlog" 2>&1 || true
         local rec_status rec_state
+        nm_guard "$wt" "$stat_file" || return 0
         rec_status=$(cd "$wt" && no-mistakes axi status 2>/dev/null || true)
         rec_state=$(fm_nm_branch_sync_state "$rec_status")
         if [[ "$rec_state" == "pipeline_owned" ]] || grep -q 'no-mistakes axi sync --recover' <<<"$rec_status"; then
+          nm_guard "$wt" "$stat_file" || return 0
           ( cd "$wt" && no-mistakes axi sync --recover ) >> "$dlog" 2>&1 || true
         fi
 
@@ -1029,6 +1064,7 @@ handle_gate_or_outcome() {
         log_offset=$(wc -c < "$dlog" 2>/dev/null || echo 0)
         echo "[fm-deliver] Restarting axi run in $wt with ${adv_role}=$adv_new" >> "$dlog"
         report_herdr_deliver_state working "failover to $adv_new" || true
+        nm_guard "$wt" "$stat_file" || return 0
         ( cd "$wt" && no-mistakes axi run --intent "$INTENT" "${RUN_EXTRA_ARGS[@]}" ) >> "$dlog" 2>&1 || true
         continue
       fi
@@ -1393,6 +1429,7 @@ fix_round_count() {
 case "$SUBCMD" in
   status)
     status_rc=0
+    wt_unchanged "$WORKTREE" || exit 1
     ( cd "$WORKTREE" && no-mistakes axi status "$@" ) || status_rc=$?
     fix_rounds=$(fix_round_count "$STATUS_FILE")
     echo "fix_rounds: $fix_rounds"
@@ -1402,6 +1439,7 @@ case "$SUBCMD" in
     exit "$status_rc"
     ;;
   sync)
+    wt_unchanged "$WORKTREE" || exit 1
     ( cd "$WORKTREE" && no-mistakes axi sync "$@" )
     exit $?
     ;;
@@ -1414,8 +1452,10 @@ case "$SUBCMD" in
     respond_rc=0
     # Responding can take a full fix round, so the tab shows working for it.
     report_herdr_deliver_state working "responding" || true
+    nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
     ( cd "$WORKTREE" && no-mistakes axi respond "${NORM_ARGS[@]}" ) >> "$DRIVE_LOG" 2>&1 || respond_rc=$?
     if [[ "$respond_rc" -ne 0 ]]; then
+      nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
       # An answer no-mistakes accepted can still exit nonzero, and the run then
       # advances unattended. Only a run that has demonstrably left the answered
       # gate is closed and driven on; otherwise the gate stays open.
@@ -1432,6 +1472,7 @@ case "$SUBCMD" in
     if [[ "${FM_DELIVER_FOREGROUND:-0}" == "1" ]]; then
       handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET"
     else
+      nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
       post_status=$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)
       if ! grep -q '^gate:' <<<"$post_status" &&
         { fm_nm_run_is_executing "$post_status" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$post_status"; }; then
@@ -1461,6 +1502,7 @@ case "$SUBCMD" in
       export_role_env
       LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
       echo "[fm-deliver] Starting axi run in $WORKTREE with intent: $INTENT" >> "$DRIVE_LOG"
+      nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
       ( cd "$WORKTREE" && no-mistakes axi run --intent "$INTENT" "$@" ) >> "$DRIVE_LOG" 2>&1 || true
       handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET"
       exit 0
@@ -1481,6 +1523,7 @@ case "$SUBCMD" in
       export_role_env
       LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
       echo "[fm-deliver] Running axi run in foreground..."
+      nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
       ( cd "$WORKTREE" && no-mistakes axi run --intent "$INTENT" "${RUN_EXTRA_ARGS[@]}" ) >> "$DRIVE_LOG" 2>&1 || true
       handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET"
     else
