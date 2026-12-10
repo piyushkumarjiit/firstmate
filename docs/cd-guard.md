@@ -104,7 +104,7 @@ A broken hook must never deny every shell tool call.
 Identical in shape to `docs/arm-pretool-check.md`:
 
 - Allow (and inert-outside-primary) returns exit 0 with both streams empty.
-- Rewrite (`--claude` only, when the offending top-level `cd`/`pushd`/`popd` is followed by more commands) returns exit 0 with `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"( <original command> )"}}}` on stdout and stderr empty; a bare `cd` or trailing `cd` with no following commands stays denied.
+- Rewrite (`--claude` stdin only, when the offending top-level `cd`/`pushd`/`popd` is followed by more commands) returns exit 0 with `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":<original tool_input with "command":"( <original command>\n)">}}` on stdout and stderr empty. The closing paren sits on its own line so a trailing comment or heredoc terminator in the original command stays valid shell, and every other `tool_input` field (`timeout`, `run_in_background`, `description`, ...) is preserved because Claude replaces the whole tool input with `updatedInput`. A bare `cd` or trailing `cd` with no following commands stays denied.
 - Deny returns exit 2 and writes `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[persistent-cd] reason"}` to stderr.
 - Default deny mode also writes `{"decision":"deny","reason":"[persistent-cd] reason"}` to stdout for Grok.
 - `--claude` suppresses stdout completely because Claude ignores a PreToolUse deny when stdout is nonempty.

@@ -210,7 +210,7 @@ run_matrix_entry() {
   if [ "$entry" = claude ] && { [ "$id" = B09 ] || [ "$id" = B18 ]; }; then
     [ "$rc" -eq 0 ] || fail "$id via claude must rewrite-allow, got exit $rc: $(cat "$err_file")"
     [ ! -s "$err_file" ] || fail "$id via claude rewrite-allow must leave stderr empty: $(cat "$err_file")"
-    jq -e --arg cmd "( $cmd )" '
+    jq -e --arg cmd "( $cmd"$'\n'")" '
       .hookSpecificOutput.hookEventName == "PreToolUse" and
       .hookSpecificOutput.permissionDecision == "allow" and
       .hookSpecificOutput.updatedInput.command == $cmd
@@ -245,7 +245,7 @@ test_claude_rewrite_when_followed_by_commands() {
     expect_code 0 "$rc" "claude must rewrite-allow '$cmd'"
     [ ! -s "$err" ] || fail "claude rewrite-allow must leave stderr empty for '$cmd': $(cat "$err")"
     rm -f "$err"
-    printf '%s' "$out" | jq -e --arg cmd "( $cmd )" '
+    printf '%s' "$out" | jq -e --arg cmd "( $cmd"$'\n'")" '
       .hookSpecificOutput.hookEventName == "PreToolUse" and
       .hookSpecificOutput.permissionDecision == "allow" and
       .hookSpecificOutput.updatedInput.command == $cmd
@@ -253,6 +253,35 @@ test_claude_rewrite_when_followed_by_commands() {
       || fail "claude rewrite-allow output mismatch for '$cmd': $out"
   done
   pass "cd-guard: claude rewrites top-level cd followed by more commands to subshell updatedInput"
+}
+
+test_claude_rewrite_is_valid_shell_and_preserves_tool_input() {
+  local cmd out rewritten payload sandbox expected actual
+  sandbox="$TMP_ROOT/rewrite-exec"
+  mkdir -p "$sandbox/projects/foo"
+  printf 'marker\n' >"$sandbox/projects/foo/file.txt"
+  for cmd in \
+    'cd projects/foo && cat file.txt # show the marker' \
+    "cd projects/foo && cat <<EOF
+heredoc-body
+EOF"
+  do
+    payload=$(jq -cn --arg command "$cmd" '{tool_name:"Bash",tool_input:{command:$command,timeout:600000,run_in_background:true,description:"d"}}')
+    out=$(printf '%s' "$payload" | "$CHECK" --claude 2>/dev/null)
+    expect_code 0 "$?" "claude must rewrite-allow '$cmd'"
+    printf '%s' "$out" | jq -e '
+      .hookSpecificOutput.updatedInput.timeout == 600000 and
+      .hookSpecificOutput.updatedInput.run_in_background == true and
+      .hookSpecificOutput.updatedInput.description == "d"
+    ' >/dev/null 2>&1 || fail "claude rewrite must preserve other tool_input fields for '$cmd': $out"
+    rewritten=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.command')
+    bash -n -c "$rewritten" 2>/dev/null || fail "claude rewrite must be valid bash for '$cmd': $rewritten"
+    expected=$(cd "$sandbox" && bash -c "$cmd" 2>&1)
+    actual=$(cd "$sandbox" && bash -c "$rewritten; pwd" 2>&1)
+    [ "$actual" = "$expected"$'\n'"$(cd "$sandbox" && pwd)" ] \
+      || fail "claude rewrite must run like the original without moving the shell for '$cmd': $actual"
+  done
+  pass "cd-guard: claude rewrite stays valid shell with comments/heredocs and preserves tool_input fields"
 }
 
 test_claude_bare_cd_and_trailing_cd_stay_denied() {
@@ -503,5 +532,6 @@ test_prefilter_skips_node_without_cd_substring
 test_policy_cli_direct
 test_scripts_are_shellcheck_clean
 test_claude_rewrite_when_followed_by_commands
+test_claude_rewrite_is_valid_shell_and_preserves_tool_input
 test_claude_bare_cd_and_trailing_cd_stay_denied
 test_rewrite_unchanged_non_primary_and_other_harnesses
