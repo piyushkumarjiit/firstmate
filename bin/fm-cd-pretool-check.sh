@@ -26,8 +26,9 @@
 #   ALLOW - exit 0 and no output.
 #   REWRITE, --claude stdin - when a persistent top-level cd is followed by
 #          more commands, exit 0 with Claude Code PreToolUse hookSpecificOutput
-#          on stdout setting permissionDecision "allow" and updatedInput set to
-#          the original tool_input with command = "( <original command>\n)".
+#          on stdout carrying no permissionDecision and updatedInput set to the
+#          original tool_input with command = "( <original command>\n)", so
+#          Claude's normal permission rules and mode still decide the call.
 #   DENY - exit 2, a Claude-shaped deny object on stderr, and a Grok-shaped
 #          deny object on stdout unless --claude was supplied.
 #   DENY, --cursor - exit 0 and Cursor's own decision object on stdout. Cursor
@@ -196,7 +197,7 @@ fi
 
 if [ "$CLAUDE_MODE" -eq 1 ] && [ "$CMD_SET" -eq 0 ] && [ "$REWRITE" = "rewrite" ]; then
   REWRITTEN="( $CMD"$'\n'")"
-  printf '%s' "$PAYLOAD" | jq -c --arg cmd "$REWRITTEN" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",updatedInput:(.tool_input + {command:$cmd})}}' 2>/dev/null || exit 0
+  printf '%s' "$PAYLOAD" | jq -c --arg cmd "$REWRITTEN" '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(.tool_input + {command:$cmd})}}' 2>/dev/null || exit 0
   exit 0
 fi
 

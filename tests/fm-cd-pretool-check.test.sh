@@ -212,7 +212,7 @@ run_matrix_entry() {
     [ ! -s "$err_file" ] || fail "$id via claude rewrite-allow must leave stderr empty: $(cat "$err_file")"
     jq -e --arg cmd "( $cmd"$'\n'")" '
       .hookSpecificOutput.hookEventName == "PreToolUse" and
-      .hookSpecificOutput.permissionDecision == "allow" and
+      (.hookSpecificOutput | has("permissionDecision") | not) and
       .hookSpecificOutput.updatedInput.command == $cmd
     ' "$out_file" >/dev/null 2>&1 \
       || fail "$id via claude rewrite-allow must emit PreToolUse updatedInput.command: $(cat "$out_file")"
@@ -247,7 +247,7 @@ test_claude_rewrite_when_followed_by_commands() {
     rm -f "$err"
     printf '%s' "$out" | jq -e --arg cmd "( $cmd"$'\n'")" '
       .hookSpecificOutput.hookEventName == "PreToolUse" and
-      .hookSpecificOutput.permissionDecision == "allow" and
+      (.hookSpecificOutput | has("permissionDecision") | not) and
       .hookSpecificOutput.updatedInput.command == $cmd
     ' >/dev/null 2>&1 \
       || fail "claude rewrite-allow output mismatch for '$cmd': $out"
@@ -270,6 +270,7 @@ EOF"
     out=$(printf '%s' "$payload" | "$CHECK" --claude 2>/dev/null)
     expect_code 0 "$?" "claude must rewrite-allow '$cmd'"
     printf '%s' "$out" | jq -e '
+      (.hookSpecificOutput | has("permissionDecision") | not) and
       .hookSpecificOutput.updatedInput.timeout == 600000 and
       .hookSpecificOutput.updatedInput.run_in_background == true and
       .hookSpecificOutput.updatedInput.description == "d"
