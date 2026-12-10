@@ -275,7 +275,7 @@ RESPOND_FAILED_RE = re.compile(r"\[fm-deliver\]\s+respond failed \(exit")
 RUNNING_IN_RE = re.compile(r"\[fm-deliver\]\s+Running \S+ in ([^\s:]+)")
 TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{([^}]*)\}:")
 ERR_LINE_RE = re.compile(
-    r"^\s*(?!error:\s*wait of \d+m\d+s elapsed while driving the run\b)(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$",
+    r"^\s*(?!error:\s*wait of (?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?s elapsed while driving the run\b)(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$",
     re.IGNORECASE,
 )
 DRIVE_RUN_ID_RE = re.compile(r"(?:--run(?:=|\s+)|\brun_id[:=]\s*|\bid:\s*)['\"]?([0-9a-fA-F-]{8,64}|[A-Za-z0-9._-]{6,64})['\"]?")
@@ -328,7 +328,7 @@ if src_drive and data_dir.is_dir():
                 parts = ln.strip().split(",", desc_idx) if desc_idx >= 0 else []
                 if len(parts) > desc_idx >= 0:
                     tail = parts[desc_idx].rsplit(",", desc_tail)
-                    desc = tail[0].strip()
+                    desc = tail[0].strip().strip('"')
                     if action_idx < 0:
                         action = None
                     elif action_idx < desc_idx:
