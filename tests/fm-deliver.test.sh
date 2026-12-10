@@ -77,6 +77,47 @@ test_refuse_redirected_worktree_gitdir() {
   pass "refuses a worktree whose git directory is redirected outside the project, without running its fsmonitor"
 }
 
+test_refuse_pool_writable_gitdir_without_project() {
+  local tdir="$TMP_ROOT/task_metaforge" sha err rc evil
+  mkdir -p "$tdir/state" "$tdir/data/task_metaforge"
+  fm_git_init_commit "$tdir/proj" >/dev/null
+  git -C "$tdir/proj" worktree add -q -b fm/task_metaforge "$tdir/wt" 2>/dev/null
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  # The task meta is pool-writable, so a pool account can drop project=.
+  printf 'endpoint_task_id=task_metaforge\nworktree=%s\nbranch=fm/task_metaforge\nmode=no-mistakes\n' \
+    "$tdir/wt" > "$tdir/state/task_metaforge.meta"
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_metaforge.status"
+  deliver() {
+    rc=0
+    err=$(env FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+      FM_MAIN_USER="$(id -un)" "$DELIVER" task_metaforge ready 2>&1) || rc=$?
+  }
+  deliver
+  assert_not_contains "$err" "operator-only" "an operator-owned project .git must pass without project="
+  evil="$tdir/evil"
+  git clone -q --bare "$tdir/proj" "$evil"
+  git -C "$evil" update-ref refs/heads/fm/task_metaforge "$sha"
+  git -C "$evil" symbolic-ref HEAD refs/heads/fm/task_metaforge
+  printf '#!/bin/sh\ntouch "%s/pwned"\n' "$tdir" > "$tdir/fsmon"; chmod +x "$tdir/fsmon"
+  git -C "$evil" config core.fsmonitor "$tdir/fsmon"
+  git -C "$evil" config core.bare false
+  printf 'gitdir: %s\n' "$evil" > "$tdir/wt/.git"
+  # Stand-ins for a config a pool account controls: writable by other, then by a named account.
+  chmod o+w "$evil/config"
+  deliver
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on a world-writable redirected config, got $rc: $err"
+  assert_contains "$err" "not an operator-only .git" "error must name the untrusted git directory"
+  chmod o-w "$evil/config"
+  if command -v setfacl >/dev/null 2>&1 && getent passwd nobody >/dev/null 2>&1 &&
+     setfacl -m u:nobody:rw "$evil/config" 2>/dev/null; then
+    deliver
+    [ "$rc" -eq 1 ] || fail "expected exit 1 on a config another account can write through an ACL, got $rc: $err"
+    assert_contains "$err" "not an operator-only .git" "ACL-writable config must be refused"
+  fi
+  [ ! -e "$tdir/pwned" ] || fail "the redirected config's fsmonitor command ran as the operator"
+  pass "refuses a redirected git directory another account can write, even with project= removed from the meta"
+}
+
 test_refuse_non_main_user() {
   local sha
   sha=$(setup_fixture task_user)
@@ -2395,6 +2436,7 @@ EOF
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
+  test_refuse_pool_writable_gitdir_without_project \
   test_refuse_non_main_user \
   test_refuse_missing_or_mismatched_meta \
   test_refuse_worktree_branch_mismatch \

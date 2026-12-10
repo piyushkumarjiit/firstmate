@@ -70,7 +70,7 @@ What a pool account can read but not write: this home's code and configuration (
 What a pool account cannot read: the operator's `gh` login and git credentials, and other pool accounts' sign-ins.
 
 Content a pool account wrote is untrusted input to the operator: the operator, or a worker running as the operator, that runs git, tests, or scripts inside a pool-writable worktree or reads a pool-writable record acts on that content.
-`bin/fm-deliver.sh` closes the redirected-gitdir path to operator code execution: before it uses a task worktree recorded with a `project=`, it refuses unless the worktree's git directory and common directory resolve inside that project's own `.git`, so a pool account cannot point the worktree's `.git` file or `commondir` at a config it controls; and every git call it makes on the worktree runs with `core.fsmonitor` and `core.hooksPath` disabled.
+`bin/fm-deliver.sh` closes the redirected-gitdir path to operator code execution: before it uses a task worktree, it refuses unless the worktree's git directory sits in a common `.git` whose directory entry and `config` are owned by the operator and writable by no other account (a recorded `project=` must also own that same `.git`), so neither rewriting the worktree's `.git` file or `commondir` nor editing the pool-writable task meta can point the operator's git at a config a pool account controls; and every git call it makes on the worktree runs with `core.fsmonitor` and `core.hooksPath` disabled.
 
 ## Limits
 
