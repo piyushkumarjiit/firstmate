@@ -1,0 +1,115 @@
+{
+  "schema": "fm-optimizer-digest.v1",
+  "generated_at": "2026-12-10T05:06:42Z",
+  "date": "2026-12-10",
+  "window_days": 7,
+  "thresholds": {
+    "min_occurrences": 3,
+    "min_manual_approvals": 2,
+    "min_failed_minutes": 60,
+    "max_proposals": 5
+  },
+  "sources_status": {
+    "drive_logs": "ok",
+    "pipeline_spend": "disabled",
+    "no_mistakes_db": "unavailable: missing",
+    "fleet_ledger": "disabled"
+  },
+  "summary": {
+    "actionable_count": 4,
+    "tracked_count": 0,
+    "total_clusters": 4,
+    "top_score": 16.0
+  },
+  "actionable_clusters": [
+    {
+      "cluster_id": "c-f6b6bd37a089",
+      "repo": "mool",
+      "source_kind": "drive_log",
+      "step": "lint",
+      "signature": "diff size of <n> lines exceeds cap of <n> lines.",
+      "occurrences": 4,
+      "manual_approvals": 4,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "mool1",
+        "mool2",
+        "mool3",
+        "mool4"
+      ],
+      "sample_excerpts": [
+        "SC002-cap,warning,\"\",ask-user,\"Diff size of 669 lines exceeds cap of 600 lines. Top files by changed lines: src/f1.py (569), tests/t1.py (100).\"",
+        "SC002-cap,warning,\"\",ask-user,\"Diff size of 1204 lines exceeds cap of 600 lines. Top files by changed lines: src/f2.py (1104), tests/t2.py (100).\""
+      ],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "score": 16.0
+    },
+    {
+      "cluster_id": "c-2130580c233b",
+      "repo": "mool",
+      "source_kind": "drive_log",
+      "step": "lint",
+      "signature": "gate 'doc-coverage' not configured at base (section absent)",
+      "occurrences": 4,
+      "manual_approvals": 0,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "mool1",
+        "mool2",
+        "mool3",
+        "mool4"
+      ],
+      "sample_excerpts": [
+        "FG008-doc-coverage,info,\"\",no-op,Gate 'doc-coverage' not configured at base (section absent)"
+      ],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "score": 4.0
+    },
+    {
+      "cluster_id": "c-382bcc559523",
+      "repo": "arch-indexer",
+      "source_kind": "drive_log",
+      "step": "unknown",
+      "signature": "daemon exited with exit code <n>",
+      "occurrences": 3,
+      "manual_approvals": 0,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "arch1",
+        "arch2",
+        "arch3"
+      ],
+      "sample_excerpts": [
+        "error: daemon exited with exit code 1",
+        "error: daemon exited with exit code 2"
+      ],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "score": 3.0
+    },
+    {
+      "cluster_id": "c-ffa52360d329",
+      "repo": "arch-indexer",
+      "source_kind": "drive_log",
+      "step": "unknown",
+      "signature": "wait failed: connection refused",
+      "occurrences": 3,
+      "manual_approvals": 0,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "arch1",
+        "arch2",
+        "arch3"
+      ],
+      "sample_excerpts": [
+        "error: wait failed: connection refused"
+      ],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "score": 3.0
+    }
+  ],
+  "tracked_clusters": []
+}

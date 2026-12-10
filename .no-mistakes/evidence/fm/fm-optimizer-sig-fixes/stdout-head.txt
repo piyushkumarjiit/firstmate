@@ -1,0 +1,1 @@
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fmopt.iFuxUc/head/data/optimizer-digests/2026-12-10.md digest_json=/tmp/fmopt.iFuxUc/head/data/optimizer-digests/2026-12-10.json actionable=4 total_clusters=4 top_score=16.0
