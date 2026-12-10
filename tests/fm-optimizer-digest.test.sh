@@ -559,6 +559,31 @@ PY
   pass "quoted SC002 rows in real column order form one cluster"
 }
 
+test_real_toon_empty_action_credits_approval() {
+  local h out
+  h=$(make_home real_toon_empty_action)
+  mkdir -p "$h/data/e1"
+  fm_write_meta "$h/state/e1.meta" "project=upsilon"
+  cat > "$h/data/e1/drive.log" <<'LOG'
+  findings[1]{id,severity,file,action,description}:
+    lint-1,warning,"","",linter found issues (exit code 1)
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/e1.status
+[fm-deliver] Running respond in /tmp/we1: no-mistakes axi respond --action approve
+[fm-deliver] Resolved gate 'gate-lint': firstmate responded approve
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected actionable clusters: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = [c for c in d["actionable_clusters"] if c["repo"] == "upsilon"]
+by = {c["signature"]: c for c in cs}
+assert by["linter found issues (exit code <n>)"]["manual_approvals"] == 1, cs
+assert not any(c["signature"].startswith("manual approval at") for c in cs), cs
+PY
+  pass "a real row with an empty quoted action keeps the approval credit"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
@@ -577,3 +602,4 @@ test_wait_elapsed_not_counted_as_error
 test_wait_elapsed_seconds_and_hours_not_counted_as_error
 test_real_toon_order_credits_only_ask_user
 test_real_toon_order_clusters_quoted_sc002
+test_real_toon_empty_action_credits_approval

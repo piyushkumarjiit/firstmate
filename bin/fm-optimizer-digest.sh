@@ -337,6 +337,7 @@ if src_drive and data_dir.is_dir():
                         action = tail[action_idx - desc_idx].strip()
                     else:
                         action = None
+                    action = (action or "").strip('"') or None
                     pending.append((desc, ln.strip(), action))
                 findings_left -= 1
                 continue
