@@ -278,4 +278,126 @@ test_missing_git_identity_refuses() {
   pass "missing operator git identity refuses clearly without writing placeholders"
 }
 
-fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses
+# Builds a fake firstmate home in $1 shaped like a host the older provisioner
+# granted: code, config, state, data, a git dir, and one project clone.
+make_fake_home() {
+  local h="$1"
+  mkdir -p "$h/bin" "$h/config" "$h/.agents/skills" "$h/state/inbox" "$h/data/t1" "$h/projects"
+  printf '#!/bin/sh\n' > "$h/bin/fm-x.sh"
+  printf 'x\n' > "$h/AGENTS.md"
+  printf 'k=v\n' > "$h/config/crew-dispatch.json"
+  git -C "$h" init -q
+  git -C "$h/projects" init -q p1
+  printf 'x\n' > "$h/projects/p1/Makefile"
+  git -C "$h/projects/p1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+}
+
+test_acl_plan_excludes_code_paths_and_gh() {
+  local h="$TMP_ROOT/plan-home" wt="$TMP_ROOT/plan-wt" plan writable
+  make_fake_home "$h"
+  mkdir -p "$h/.config/gh" "$wt/pool/1"
+  git -C "$wt" init -q repo
+  plan=$(bash -c '. "$1"; shift; fm_agy_pool_acl_plan "$@"' _ "$PROVISION" "$h" "$wt") || { fail "plan failed"; return; }
+  writable=$(sed -n 's/^writable //p' <<<"$plan" | sort)
+  local want
+  want=$(printf '%s\n' "$h/state" "$h/data" "$wt" \
+    "$h/.git/"{objects,refs,info,branches} "$h/projects/p1/.git/"{objects,refs,info,branches,logs} \
+    "$wt/repo/.git/"{objects,refs,info,branches} | while read -r p; do [[ -d "$p" ]] && echo "$p"; done | sort)
+  [[ "$writable" == "$want" ]] || { fail "writable set differs: got [$writable] want [$want]"; return; }
+  local p
+  for p in "$h" "$h/bin" "$h/config" "$h/.agents" "$h/AGENTS.md" "$h/.config" "$h/projects" "$h/projects/p1" \
+    "$h/projects/p1/Makefile" "$h/.git" "$h/.git/hooks" "$h/.git/config" "$h/.git/HEAD" \
+    "$h/projects/p1/.git" "$h/projects/p1/.git/hooks" "$h/projects/p1/.git/config" \
+    "$wt/repo/.git" "$wt/repo/.git/hooks" "$wt/repo/.git/config"; do
+    grep -Eq "^(protect|top) $p\$" <<<"$plan" || { fail "not protected: $p in [$plan]"; return; }
+  done
+  grep -q '/gh' <<<"$writable" && { fail "plan makes a gh path writable: $writable"; return; }
+  pass "the permission plan makes only task paths and git object stores writable, never code, config, hooks, or gh"
+}
+
+test_integrity_refuses_group_writable_or_foreign_files() {
+  local d="$TMP_ROOT/integ" out rc me
+  me=$(id -u)
+  mkdir -p "$d/bin"
+  cp "$PROVISION" "$d/bin/fm-agy-pool-provision.sh"
+  chmod 0755 "$d/bin" "$d/bin/fm-agy-pool-provision.sh"
+  out=$(bash -c '. "$1"; shift; fm_agy_pool_check_integrity "$@"' _ "$PROVISION" "$me" "$d/bin/fm-agy-pool-provision.sh" "$d/bin" 2>&1) ||
+    { fail "clean copy refused: $out"; return; }
+  chmod g+w "$d/bin/fm-agy-pool-provision.sh"
+  out=$(PRIMARY_USER=$(id -un) FM_HOME="$TMP_ROOT/integ" REPO_PATHS="$TMP_ROOT/none" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
+  [[ $rc -eq 1 ]] || { fail "group-writable provisioner ran (rc=$rc): $out"; return; }
+  grep -q 'writable by group or other' <<<"$out" || { fail "refusal message missing: $out"; return; }
+  chmod 0755 "$d/bin/fm-agy-pool-provision.sh"; chmod 0777 "$d/bin"
+  out=$(PRIMARY_USER=$(id -un) FM_HOME="$TMP_ROOT/integ" REPO_PATHS="$TMP_ROOT/none" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
+  chmod 0755 "$d/bin"
+  [[ $rc -eq 1 ]] || { fail "provisioner in a world-writable directory ran (rc=$rc): $out"; return; }
+  if [[ $me -ne 0 ]]; then
+    out=$(bash -c '. "$1"; shift; fm_agy_pool_check_integrity "$@"' _ "$PROVISION" 99999 "$d/bin/fm-agy-pool-provision.sh" 2>&1) &&
+      { fail "file owned by neither root nor the operator accepted"; return; }
+    grep -q 'not root or the operator' <<<"$out" || { fail "ownership message missing: $out"; return; }
+  fi
+  pass "the provisioner refuses when it or its directory is group-writable or foreign-owned"
+}
+
+test_dry_run_refuses_repo_paths_overlapping_home() {
+  local d="$TMP_ROOT/overlap" out rc
+  mkdir -p "$d/bin"
+  cp "$PROVISION" "$d/bin/fm-agy-pool-provision.sh"
+  chmod 0755 "$d" "$d/bin" "$d/bin/fm-agy-pool-provision.sh"
+  out=$(PRIMARY_USER=$(id -un) REPO_PATHS="$d" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
+  [[ $rc -eq 1 ]] || { fail "REPO_PATHS holding the home accepted (rc=$rc): $out"; return; }
+  grep -q 'overlaps the firstmate home' <<<"$out" || { fail "overlap message missing: $out"; return; }
+  out=$(PRIMARY_USER=$(id -un) REPO_PATHS="$TMP_ROOT/absent" bash "$d/bin/fm-agy-pool-provision.sh" --dry-run 2>&1); rc=$?
+  [[ $rc -eq 0 ]] || { fail "dry run failed (rc=$rc): $out"; return; }
+  grep -q '^would change top '"$d"'$\|^ok           top '"$d"'$' <<<"$out" || { fail "dry run printed no plan: $out"; return; }
+  grep -q 'permission plan: [0-9]* change(s) pending' <<<"$out" || { fail "dry run summary missing: $out"; return; }
+  pass "--dry-run needs no root, prints the plan, and refuses REPO_PATHS overlapping the home"
+}
+
+test_migration_is_idempotent() {
+  local h="$TMP_ROOT/mig-home" op pool out g
+  op=$(id -gn)
+  pool=""
+  for g in $(id -Gn); do [[ "$g" != "$op" ]] && { pool=$g; break; }; done
+  if [[ -z "$pool" ]] || ! command -v setfacl >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and a second group"
+    return
+  fi
+  make_fake_home "$h"
+  mkdir -p "$h/state/t1.git-hooks"
+  printf 'secret\n' > "$h/data/private.md"; chmod 0600 "$h/data/private.md"
+  mkdir -p "$h/state/lock.owner"; chmod 0700 "$h/state/lock.owner"
+  # What the older provisioner left: everything group-owned and group-writable.
+  if ! { chgrp -R "$pool" "$h" && chmod -R g+rwX "$h"; }; then
+    fail "fixture setup"; return
+  fi
+  if ! { setfacl -R -m "g:${pool}:rwx" "$h" 2>/dev/null && setfacl -R -d -m "g:${pool}:rwx" "$h" 2>/dev/null; }; then
+    pass "skipped: ACLs unsupported here"; return
+  fi
+  chmod 0600 "$h/data/private.md"; chmod 0700 "$h/state/lock.owner"; chmod 0550 "$h/state/t1.git-hooks"
+  run_plan() { bash -c '. "$1"; fm_agy_pool_acl_plan "$2" | fm_agy_pool_apply_plan "$3" "$4" "$5"' _ "$PROVISION" "$h" "$1" "$pool" "$op"; }
+  out=$(run_plan dry-run)
+  grep -q '^would change protect '"$h"'/bin$' <<<"$out" || { fail "dry run did not flag bin/: $out"; return; }
+  [[ $(stat -c %A "$h/bin/fm-x.sh") == ?????w* ]] || { fail "dry run changed bin/fm-x.sh"; return; }
+  out=$(run_plan apply) || { fail "apply failed: $out"; return; }
+  grep -q 'change(s) applied' <<<"$out" || { fail "apply summary missing: $out"; return; }
+  out=$(run_plan apply)
+  grep -q '^permission plan: 0 change(s) applied$' <<<"$out" || { fail "second apply changed things: $out"; return; }
+  out=$(run_plan dry-run)
+  grep -q '^permission plan: 0 change(s) pending$' <<<"$out" || { fail "dry run after apply not clean: $out"; return; }
+  local p
+  for p in "$h" "$h/bin" "$h/bin/fm-x.sh" "$h/config/crew-dispatch.json" "$h/AGENTS.md" "$h/.git" "$h/.git/hooks" "$h/.git/config" \
+    "$h/projects/p1/Makefile" "$h/projects/p1/.git/hooks" "$h/projects/p1/.git/config"; do
+    [[ -n $(find "$p" -maxdepth 0 \( -perm /022 -o ! -group "$op" \)) ]] && { fail "still pool-writable: $p"; return; }
+  done
+  getfacl -p "$h/bin" | grep -Eq '^default:(mask|group)::.w' && { fail "bin/ default ACL still grants write"; return; }
+  for p in "$h/state" "$h/data" "$h/.git/objects" "$h/projects/p1/.git/refs"; do
+    [[ -n $(find "$p" -maxdepth 0 -group "$pool" -perm -g=rwx) ]] || { fail "not pool-writable: $p"; return; }
+  done
+  [[ $(stat -c %a "$h/data/private.md") == 600 ]] || { fail "private data file widened"; return; }
+  [[ $(stat -c %a "$h/state/lock.owner") == 2700 || $(stat -c %a "$h/state/lock.owner") == 700 ]] || { fail "private state dir widened: $(stat -c %a "$h/state/lock.owner")"; return; }
+  [[ -z $(find "$h/state/t1.git-hooks" -maxdepth 0 -perm /022) ]] || { fail "read-only hooks dir reopened"; return; }
+  pass "the migration tightens an over-granted home once and is a no-op on re-run"
+}
+
+fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses test_acl_plan_excludes_code_paths_and_gh test_integrity_refuses_group_writable_or_foreign_files test_dry_run_refuses_repo_paths_overlapping_home test_migration_is_idempotent

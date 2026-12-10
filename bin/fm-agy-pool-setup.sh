@@ -16,14 +16,19 @@
 #                directories, so any task shape can append status, read its
 #                steering inbox, and write data/<task>/ (the launcher adds the
 #                per-task data ACL when the worker starts).
-#   1c. projects pool accounts can write each project clone under projects/
-#                (access + default ACL), so a direct-PR or local-only pool
-#                worker can commit there. Re-run `apply` after adding a project.
-#   2. git-auth  each pool account gets a git HTTPS credential helper backed by
-#                the operator's gh login (read-only ACL on the gh config dir),
-#                so a pool account's own clone or fetch never hits a login
-#                prompt; the push is bin/fm-deliver.sh's, and it uses the
-#                operator's own git credential and gh login instead.
+#   1c. projects pool accounts can write each project clone's .git subdirectories
+#                (objects, refs, logs, worktrees; access + default ACL), so a
+#                pool worker can commit from its worktree. The clone's working
+#                tree, the .git top level, hooks/, and config get no pool-account
+#                entry: apply removes one left by an older setup.
+#                Re-run `apply` after adding a project.
+#   2. git-auth  pool accounts hold no GitHub credential: apply removes a pool
+#                account's ACL on the operator's gh config dir and the git
+#                credential helper an older setup pointed at the operator's gh
+#                login; check reports either one, or a gh hosts.yml a pool
+#                account can read. A pool worker's push or pull request
+#                therefore fails at GitHub's login; delivery pushes through
+#                bin/fm-deliver.sh, which runs as the operator.
 #                The operator account itself must also hold a github.com gh login
 #                and a git credential helper that serves github.com (check only).
 #   3. models    model availability and Neon reservation come from per-account
@@ -191,11 +196,30 @@ step_task_paths() {
 }
 
 # --- 1c. project clones ------------------------------------
-# A direct-PR or local-only pool worker commits through its task worktree into
-# the project clone's shared git directory, so each clone under projects/ needs
-# an rwX ACL (access + default) for the pool account.
+# A pool worker commits through its task worktree into the project clone's
+# shared git directory, so each subdirectory of the clone's .git except hooks/
+# gets an rwX ACL (access + default) for the pool account. The working tree,
+# the .git top level and its files, hooks/, and config stay operator-only,
+# because the operator runs git there.
+clone_git_dirs() { # <clone>: the writable .git subdirectories, one per line
+  local e
+  for e in "$1"/.git/*/ "$1"/.git/.[!.]*/; do
+    [[ -d "$e" && ! -L "${e%/}" ]] || continue
+    e=${e%/}
+    [[ "${e##*/}" != hooks ]] && printf '%s\n' "$e"
+  done
+}
+
+clone_extra_acl() { # <user> <clone>: paths that still carry an entry for <user>
+  local u=$1 clone=$2 p
+  for p in "$clone" "$clone/.git" "$clone/.git/config"; do
+    [[ -e "$p" ]] && has_acl "$p" "^(default:)?user:${u}:" && printf '%s\n' "$p"
+  done
+  [[ -d "$clone/.git/hooks" ]] && getfacl -R -P -p "$clone/.git/hooks" 2>/dev/null | grep -Eq "^(default:)?user:${u}:" && printf '%s\n' "$clone/.git/hooks"
+}
+
 step_projects() {
-  local u pdir clone
+  local u pdir clone d granted extra
   pdir="${FM_PROJECTS_OVERRIDE:-$FM_HOME_DIR/projects}"
   for u in "${POOL_USERS[@]}"; do
     id "$u" >/dev/null 2>&1 || continue
@@ -203,17 +227,41 @@ step_projects() {
       ensure_traverse "$u" "$pdir" "projects directory $pdir"
       for clone in "$pdir"/*/; do
         clone=${clone%/}
-        [[ -e "$clone/.git" ]] || continue
-        if has_acl "$clone" "^user:${u}:rwx" && has_acl "$clone" "^default:user:${u}:rwx"; then
+        [[ -d "$clone/.git" ]] || continue
+        granted=1
+        while IFS= read -r d; do
+          has_acl "$d" "^user:${u}:rwx" && has_acl "$d" "^default:user:${u}:rwx" || granted=0
+        done < <(clone_git_dirs "$clone")
+        extra=$(clone_extra_acl "$u" "$clone")
+        if [[ $granted -eq 1 && -z "$extra" ]]; then
           ok "project clone $clone writable by $u"
         elif [[ $MODE == apply ]]; then
-          if setfacl -R -m "u:${u}:rwX" -m "d:u:${u}:rwX" "$clone" 2>/dev/null; then
-            fixed "ACL (access + default) for $u on $clone"
-          else
-            need_root "cannot set ACL for $u on project clone $clone" "sudo setfacl -R -m u:${u}:rwX -m d:u:${u}:rwX '$clone'"
+          if [[ -n "$extra" ]]; then
+            # Older setups granted the whole clone recursively; take back the
+            # working tree, the .git top level, hooks/, and config.
+            if find "$clone" \( -path "$clone/.git/*" ! -path "$clone/.git/hooks" ! -path "$clone/.git/hooks/*" ! -path "$clone/.git/config" \) -prune -o ! -type l -exec setfacl -x "u:${u}" {} + 2>/dev/null &&
+               find "$clone" \( -path "$clone/.git/*" ! -path "$clone/.git/hooks" ! -path "$clone/.git/hooks/*" \) -prune -o -type d -exec setfacl -x "d:u:${u}" {} + 2>/dev/null; then
+              fixed "removed $u entries from $clone working tree, .git top level, hooks, and config"
+            else
+              need_root "cannot remove $u entries from $clone" "sudo setfacl -R -x u:${u} '$clone' (then re-run apply)"
+              continue
+            fi
           fi
-        else
+          if [[ $granted -eq 0 ]]; then
+            local fail=0
+            while IFS= read -r d; do
+              setfacl -R -m "u:${u}:rwX" -m "d:u:${u}:rwX" "$d" 2>/dev/null || fail=1
+            done < <(clone_git_dirs "$clone")
+            if [[ $fail -eq 0 ]]; then
+              fixed "ACL (access + default) for $u on $clone"
+            else
+              need_root "cannot set ACL for $u on project clone $clone" "sudo setfacl -R -m u:${u}:rwX -m d:u:${u}:rwX <each $clone/.git subdirectory except hooks>"
+            fi
+          fi
+        elif [[ $granted -eq 0 ]]; then
           miss "project clone $clone not writable by $u"
+        else
+          miss "project clone $clone grants $u more than its .git subdirectories: $(tr '\n' ' ' <<<"$extra")"
         fi
       done
     else
@@ -222,45 +270,56 @@ step_projects() {
   done
 }
 
-# --- 2. git HTTPS credentials via the operator's gh login ----------------------
+# --- 2. no GitHub credential for pool accounts ----------------------
+# A pool account must never act as the operator on GitHub. Older setups gave
+# each pool account a read ACL on the operator's gh config dir and a global git
+# credential helper running the operator's gh login; apply removes both.
 CRED_KEY="credential.https://github.com.helper"
 cred_helper_value() { printf '!GH_CONFIG_DIR=%s %s auth git-credential' "$GH_CONFIG_DIR" "$GH_BIN"; }
 
 step_git_auth() {
-  local u want
-  want=$(cred_helper_value)
-  if [[ ! -d "$GH_CONFIG_DIR" ]]; then
-    miss "operator gh config dir $GH_CONFIG_DIR not found (run: gh auth login)"
-    return
-  fi
+  local u have rc
   for u in "${POOL_USERS[@]}"; do
     id "$u" >/dev/null 2>&1 || continue
-    if has_acl "$GH_CONFIG_DIR" "^user:${u}:r.x"; then
-      ok "gh config readable by $u"
-    elif [[ $MODE == apply ]]; then
-      if setfacl -R -m "u:${u}:rX" "$GH_CONFIG_DIR" 2>/dev/null; then
-        fixed "gh config readable by $u"
+    if [[ -d "$GH_CONFIG_DIR" ]]; then
+      if ! getfacl -R -P -p "$GH_CONFIG_DIR" 2>/dev/null | grep -Eq "^(default:)?user:${u}:"; then
+        ok "operator gh config has no ACL for $u"
+      elif [[ $MODE == apply ]]; then
+        if setfacl -R -x "u:${u}" "$GH_CONFIG_DIR" 2>/dev/null &&
+           find "$GH_CONFIG_DIR" -type d -exec setfacl -x "d:u:${u}" {} + 2>/dev/null; then
+          fixed "removed $u ACL from operator gh config $GH_CONFIG_DIR"
+        else
+          need_root "cannot remove $u ACL from $GH_CONFIG_DIR" "sudo setfacl -R -x u:${u} '$GH_CONFIG_DIR'"
+        fi
       else
-        need_root "cannot grant $u read access to $GH_CONFIG_DIR" "sudo setfacl -R -m u:${u}:rX '$GH_CONFIG_DIR'"
+        miss "operator gh config $GH_CONFIG_DIR has an ACL for pool account $u"
       fi
-    else
-      miss "gh config readable by $u"
+      if [[ -f "$GH_CONFIG_DIR/hosts.yml" ]]; then
+        run_as "$u" test -r "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null; rc=$?
+        if [[ $rc -eq 0 ]]; then
+          miss "operator gh credentials $GH_CONFIG_DIR/hosts.yml readable by pool account $u (fix: chmod go-rwx '$GH_CONFIG_DIR/hosts.yml')"
+        elif [[ $rc -ne 127 ]]; then
+          ok "operator gh credentials not readable by $u"
+        fi
+      fi
     fi
-    [[ ! -f "$GH_CONFIG_DIR/hosts.yml" ]] || check_reach "$u" "$GH_CONFIG_DIR/hosts.yml" -r "gh credentials $GH_CONFIG_DIR/hosts.yml"
-    local have rc
     have=$(run_as "$u" git config --global --get-all "$CRED_KEY" 2>/dev/null); rc=$?
-    if [[ $rc -eq 0 ]] && grep -Fxq "$want" <<<"$have"; then
-      ok "git HTTPS credential helper for $u"
-    elif [[ $MODE == apply ]]; then
-      if run_as "$u" git config --global --replace-all "$CRED_KEY" "$want" 2>/dev/null; then
-        fixed "git HTTPS credential helper for $u"
+    if [[ $rc -eq 127 ]]; then
+      if [[ $MODE == apply ]]; then
+        need_root "cannot inspect git credentials for $u" "sudo -u $u git config --global --unset-all '$CRED_KEY' 'auth git-credential'"
       else
-        need_root "cannot configure git credentials for $u" "sudo -u $u git config --global --replace-all '$CRED_KEY' '$want'"
+        miss "git HTTPS credential helper for $u not inspected (cannot inspect without sudo; apply prints the command)"
       fi
-    elif [[ $rc -eq 127 ]]; then
-      miss "git HTTPS credential helper for $u (cannot inspect without sudo; apply prints the command)"
+    elif ! grep -q 'auth git-credential' <<<"$have"; then
+      ok "no operator GitHub credential helper for $u"
+    elif [[ $MODE == apply ]]; then
+      if run_as "$u" git config --global --unset-all "$CRED_KEY" 'auth git-credential' 2>/dev/null; then
+        fixed "removed operator GitHub credential helper for $u"
+      else
+        need_root "cannot remove git credential helper for $u" "sudo -u $u git config --global --unset-all '$CRED_KEY' 'auth git-credential'"
+      fi
     else
-      miss "git HTTPS credential helper for $u"
+      miss "pool account $u has a git credential helper using the operator's gh login"
     fi
   done
 }

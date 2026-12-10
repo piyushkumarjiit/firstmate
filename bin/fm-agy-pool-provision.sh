@@ -2,9 +2,14 @@
 # Root provisioner for the Gemini (agy) account pool: creates the isolated Linux
 # pool users, the shared group, a system-wide agy copy, ACLs, and the sudoers rule.
 #
-# Usage: sudo bin/fm-agy-pool-provision.sh [--help]
+# Usage: sudo bin/fm-agy-pool-provision.sh [--dry-run|--help]
 #   Must run as root (via sudo). Idempotent: re-running changes nothing already
 #   correct, and it is the same command to run again after adding an account.
+#   --dry-run  read-only, root not required: print the step 3 permission plan,
+#              one "ok" or "would change" line per path, and exit.
+#   Refuses to run when this script or its directory is owned by anyone other
+#   than root or PRIMARY_USER, or is writable by group or other: it runs as
+#   root, so a file a pool account could edit would hand that account root.
 #
 # WHAT THE POOL IS
 #   One Linux user per Google AI Pro account, so each account's agy sign-in
@@ -35,9 +40,11 @@
 #   SOURCE_AGY_BIN  operator's own agy binary to copy
 #                   (default <PRIMARY_USER home>/.local/bin/agy)
 #   AGY_BIN         system-wide copy that pool users execute  (default /usr/local/bin/agy)
-#   REPO_PATHS      space-separated directories pool users must read and write
-#                   (default: <home>/firstmate, <home>/.treehouse, <home>/treehouse,
-#                   <home>/workspace, where <home> is PRIMARY_USER's home)
+#   REPO_PATHS      space-separated worktree roots pool users must read and write
+#                   (default: <home>/.treehouse, <home>/treehouse, <home>/workspace,
+#                   where <home> is PRIMARY_USER's home). An entry that is, holds,
+#                   or sits inside the firstmate home is refused: step 3 grants
+#                   that home's writable parts by name.
 #   FM_HOME         operational home whose config/ holds optional overrides
 #                   (default: parent directory of bin/)
 #   FM_CONFIG_OVERRIDE
@@ -59,9 +66,22 @@
 #      safe.directory '*' and the resolved operator user.name and user.email;
 #      reports whether its OAuth token exists. Also sets safe.directory '*' for
 #      PRIMARY_USER.
-#   3. For each existing REPO_PATHS directory: sets group SHARED_GROUP, group rwX
-#      with setgid on directories, access and default ACLs for the group, and
-#      core.sharedRepository=group on repositories found within three levels.
+#   3. Permission plan (also the migration for hosts provisioned by older
+#      versions, which granted SHARED_GROUP write on the whole firstmate home):
+#      - writable for SHARED_GROUP (group, rwX, setgid dirs, access and default
+#        ACLs): the firstmate home's state/ and data/, each REPO_PATHS root, and
+#        each subdirectory of a .git directory except hooks/ (objects, refs,
+#        logs, worktrees), so a pool account commits from its worktree;
+#      - protected (PRIMARY_USER's group, no group or other write, default ACLs
+#        without write): the firstmate home itself, every other entry in it
+#        (bin/, .agents/, config/, docs/, top-level files, ...), each project
+#        clone's working tree under projects/, and in every .git directory its
+#        top level, top-level files, hooks/, and config, so no pool account can
+#        edit or rename what the operator and root execute.
+#      The .git directories planned are the firstmate home's, each projects/
+#      clone's, and those found within three levels of a REPO_PATHS root; each
+#      also gets core.sharedRepository=group (set as PRIMARY_USER). A path
+#      already matching the plan is left untouched; --dry-run shows the plan.
 #   4. Writes /etc/sudoers.d/firstmate-gpro letting PRIMARY_USER run only
 #      /usr/bin/env, AGY_BIN, and the absolute paths of test, find and git
 #      (resolved with type -P; the pool launcher runs these via sudo -n) as the
@@ -83,7 +103,8 @@
 #   sudo userdel -r <poolUser>          (each pool user; deletes its home and login)
 #   sudo gpasswd -d <PRIMARY_USER> <SHARED_GROUP>; sudo groupdel <SHARED_GROUP>
 #   sudo rm <AGY_BIN>                   (only if nothing else uses it)
-#   sudo setfacl -R -b <repo path>      (each REPO_PATHS entry, to drop the ACLs)
+#   sudo setfacl -R -b <repo path>      (each REPO_PATHS entry, state/, data/,
+#                                        and .git subdirectory, to drop the ACLs)
 #   sudo rm /etc/firstmate/gpro-pool.conf
 
 set -euo pipefail
@@ -238,6 +259,171 @@ fm_agy_pool_resolve_git_identity() {
   fi
 }
 
+# Refuses (status 1, naming the path) unless every path in $2... is owned by
+# root or uid $1 and grants no write to group or other. The provisioner runs as
+# root, so a script or directory a pool account could edit would hand it root.
+fm_agy_pool_check_integrity() {
+  local allowed_uid="$1" path uid mode
+  shift
+  for path in "$@"; do
+    if ! read -r uid mode < <(stat -L -c '%u %a' -- "$path" 2>/dev/null); then
+      echo "ERROR: cannot stat $path; refusing to run" >&2
+      return 1
+    fi
+    if [[ "$uid" != 0 && "$uid" != "$allowed_uid" ]]; then
+      echo "ERROR: $path is owned by uid $uid, not root or the operator; refusing to run" >&2
+      return 1
+    fi
+    if (( 8#$mode & 8#022 )); then
+      echo "ERROR: $path is writable by group or other (mode $mode); refusing to run. Fix: chmod go-w '$path'" >&2
+      return 1
+    fi
+  done
+}
+
+# Prints the permission plan for one git directory $1: its top level, its
+# top-level files, hooks/, and config are protected, so a pool account can
+# neither edit nor rename them away; its other subdirectories (objects, refs,
+# logs, worktrees, ...) are writable so a linked worktree can commit.
+fm_agy_pool_plan_gitdir() {
+  local g="$1" e
+  echo "top $g"
+  for e in "$g"/* "$g"/.[!.]* "$g"/..?*; do
+    [[ -e "$e" || -L "$e" ]] || continue
+    case "${e##*/}" in
+      hooks|config) echo "protect $e" ;;
+      *) [[ -d "$e" && ! -L "$e" ]] && echo "writable $e" || echo "protect $e" ;;
+    esac
+  done
+}
+
+# Prints the permission plan, one "<action> <path>" line per target:
+#   writable  every group-shared directory: pool group, rwx, setgid, access + default ACL
+#             for the pool group, so files created there inherit group write;
+#             existing files keep their modes (an operator-private 0600 file
+#             stays private). Never touches a .git directory entry, its
+#             hooks/, or its config
+#   protect   recursive: operator's group, no group or other write, default
+#             ACLs without write
+#   top       the same as protect, for the directory entry itself only
+# $1 is the firstmate home; $2... are worktree roots (REPO_PATHS). Inside the
+# home only state/, data/, and the .git object stores are writable; every other
+# entry, including each project clone's working tree, is protected. Each .git
+# directory found within three levels of a worktree root is planned the same way.
+fm_agy_pool_acl_plan() {
+  local home="$1" root entry clone sub
+  shift
+  echo "top $home"
+  for entry in "$home"/* "$home"/.[!.]* "$home"/..?*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    case "${entry##*/}" in
+      state|data) [[ -d "$entry" && ! -L "$entry" ]] && echo "writable $entry" || echo "protect $entry" ;;
+      .git) [[ -d "$entry" && ! -L "$entry" ]] && fm_agy_pool_plan_gitdir "$entry" || echo "protect $entry" ;;
+      projects)
+        if [[ -d "$entry" && ! -L "$entry" ]]; then
+          echo "top $entry"
+          for clone in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+            [[ -e "$clone" || -L "$clone" ]] || continue
+            if [[ -d "$clone/.git" && ! -L "$clone" && ! -L "$clone/.git" ]]; then
+              echo "top $clone"
+              for sub in "$clone"/* "$clone"/.[!.]* "$clone"/..?*; do
+                [[ -e "$sub" || -L "$sub" ]] || continue
+                [[ "${sub##*/}" == .git ]] && fm_agy_pool_plan_gitdir "$sub" || echo "protect $sub"
+              done
+            else
+              echo "protect $clone"
+            fi
+          done
+        else
+          echo "protect $entry"
+        fi
+        ;;
+      *) echo "protect $entry" ;;
+    esac
+  done
+  for root in "$@"; do
+    [[ -d "$root" ]] || continue
+    echo "writable $root"
+    while IFS= read -r sub; do
+      fm_agy_pool_plan_gitdir "$sub"
+    done < <(find "$root" -maxdepth 3 -name .git -type d 2>/dev/null | sort)
+  done
+}
+
+# find(1) arguments selecting what a writable grant changes: directories,
+# except a .git directory entry itself. Pruned with everything beneath them:
+# any .git/hooks, any directory its owner made read-only (such as the
+# spawn-owned state/<id>.git-hooks), and any directory that gives its group no
+# access (an operator-private 0700 lock or record directory); a grant must
+# never reopen or widen those.
+FM_AGY_POOL_GIT_PRUNE=( \( -path '*/.git/hooks' -o \( -type d \( ! -perm -u=w -o ! -perm /070 \) \) \) -prune -o )
+FM_AGY_POOL_GIT_SKIP=( -type d ! -name .git )
+
+# Succeeds when <action> on <path> already matches the plan; $3 is the pool
+# group and $4 the operator's group.
+fm_agy_pool_plan_ok() {
+  local action="$1" path="$2" pool_group="$3" op_group="$4" depth=() recurse=(-R)
+  case "$action" in
+    top|protect)
+      [[ "$action" == top ]] && { depth=(-maxdepth 0); recurse=(); }
+      [[ -z $(find "$path" "${depth[@]}" \( ! -group "$op_group" -o \( ! -type l -perm /022 \) \) -print -quit 2>/dev/null) ]] || return 1
+      ! getfacl "${recurse[@]}" -P -p -d "$path" 2>/dev/null | grep -Eq '^default:(mask|group|other)::.w'
+      ;;
+    writable)
+      [[ -z $(find "$path" "${FM_AGY_POOL_GIT_PRUNE[@]}" "${FM_AGY_POOL_GIT_SKIP[@]}" \
+        \( ! -group "$pool_group" -o ! -perm -g=rwx -o ! -perm -g+s \) -print -quit 2>/dev/null) ]] || return 1
+      [[ ! -d "$path" ]] && return 0
+      getfacl -p "$path" 2>/dev/null | grep -Eq "^group:${pool_group}:rw" || return 1
+      getfacl -p "$path" 2>/dev/null | grep -Eq "^default:group:${pool_group}:rwx"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# Brings <action> on <path> to the plan; $3 pool group, $4 operator's group.
+fm_agy_pool_plan_fix() {
+  local action="$1" path="$2" pool_group="$3" op_group="$4"
+  case "$action" in
+    top)
+      chgrp -h "$op_group" "$path"
+      [[ -L "$path" ]] && return 0
+      chmod go-w "$path"
+      [[ ! -d "$path" ]] || setfacl -d -m g::rx,m::rx,o::rx "$path"
+      ;;
+    protect)
+      chgrp -R -h "$op_group" "$path"
+      [[ -L "$path" ]] && return 0
+      chmod -R go-w "$path"
+      find "$path" -type d -exec setfacl -d -m g::rx,m::rx,o::rx {} +
+      ;;
+    writable)
+      find "$path" "${FM_AGY_POOL_GIT_PRUNE[@]}" "${FM_AGY_POOL_GIT_SKIP[@]}" -exec chgrp "$pool_group" {} + &&
+      find "$path" "${FM_AGY_POOL_GIT_PRUNE[@]}" "${FM_AGY_POOL_GIT_SKIP[@]}" -exec chmod g+rwxs {} + &&
+      find "$path" "${FM_AGY_POOL_GIT_PRUNE[@]}" "${FM_AGY_POOL_GIT_SKIP[@]}" -exec setfacl -m "g:${pool_group}:rwx" -m "d:g:${pool_group}:rwx" {} +
+      ;;
+  esac
+}
+
+# Runs the plan read from stdin: mode "dry-run" reports, "apply" fixes. Prints
+# "ok <action> <path>" or "change"/"would change" per line, plus a summary.
+fm_agy_pool_apply_plan() {
+  local mode="$1" pool_group="$2" op_group="$3" action path changes=0
+  while read -r action path; do
+    [[ -n "$action" ]] || continue
+    if fm_agy_pool_plan_ok "$action" "$path" "$pool_group" "$op_group"; then
+      echo "ok           $action $path"
+    elif [[ "$mode" == dry-run ]]; then
+      changes=$((changes + 1))
+      echo "would change $action $path"
+    else
+      changes=$((changes + 1))
+      fm_agy_pool_plan_fix "$action" "$path" "$pool_group" "$op_group" || { echo "ERROR: could not apply $action to $path" >&2; return 1; }
+      echo "changed      $action $path"
+    fi
+  done
+  echo "permission plan: $changes change(s) $([[ "$mode" == dry-run ]] && echo pending || echo applied)"
+}
+
 # Sets pool user $1's global git user.name ($2) and user.email ($3) idempotently.
 fm_agy_pool_set_user_git_identity() {
   local user="$1" git_name="$2" git_email="$3" cur_name cur_email
@@ -256,19 +442,24 @@ fm_agy_pool_provision_usage() {
 }
 
 fm_agy_pool_provision_main() {
+  local dry_run=0
   case "${1:-}" in
     -h|--help) fm_agy_pool_provision_usage; return 0 ;;
+    --dry-run) dry_run=1 ;;
     '') ;;
     *) echo "ERROR: unknown argument: $1 (see --help)" >&2; return 2 ;;
   esac
 
-  if [[ $EUID -ne 0 ]]; then
+  if [[ $EUID -ne 0 && $dry_run -eq 0 ]]; then
     echo "ERROR: must run as root: sudo $0" >&2
     return 1
   fi
 
   POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
   PRIMARY_USER="${PRIMARY_USER:-${SUDO_USER:-}}"
+  if [[ $dry_run -eq 1 && -z "$PRIMARY_USER" ]]; then
+    PRIMARY_USER=$(id -un)
+  fi
   if [[ -z "$PRIMARY_USER" || "$PRIMARY_USER" == root ]]; then
     echo "ERROR: set PRIMARY_USER to the operator account (run via sudo from that account)" >&2
     return 1
@@ -286,11 +477,33 @@ fm_agy_pool_provision_main() {
     echo "ERROR: AGY_BIN must be an absolute path without whitespace: $AGY_BIN" >&2
     return 1
   fi
-  REPO_PATHS="${REPO_PATHS:-$primary_home/firstmate $primary_home/.treehouse $primary_home/treehouse $primary_home/workspace}"
-  local script_dir fm_home_dir config_dir
+  REPO_PATHS="${REPO_PATHS:-$primary_home/.treehouse $primary_home/treehouse $primary_home/workspace}"
+  local script_dir fm_home_dir config_dir self primary_uid primary_group repo
   script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  self="$script_dir/$(basename "${BASH_SOURCE[0]}")"
   fm_home_dir="${FM_HOME:-$(cd "$script_dir/.." && pwd)}"
+  fm_home_dir=$(cd "$fm_home_dir" && pwd -P) || { echo "ERROR: firstmate home not found" >&2; return 1; }
   config_dir="${FM_CONFIG_OVERRIDE:-$fm_home_dir/config}"
+  primary_uid=$(id -u "$PRIMARY_USER")
+  primary_group=$(id -gn "$PRIMARY_USER")
+
+  # The provisioner runs as root: refuse if a pool account could have edited it.
+  fm_agy_pool_check_integrity "$primary_uid" "$self" "$script_dir" || return 1
+
+  for repo in $REPO_PATHS; do
+    repo=$(cd "$repo" 2>/dev/null && pwd -P) || continue
+    if [[ "$fm_home_dir" == "$repo" || "$fm_home_dir" == "$repo"/* || "$repo" == "$fm_home_dir"/* ]]; then
+      echo "ERROR: REPO_PATHS entry $repo overlaps the firstmate home $fm_home_dir; only its state/, data/, and .git directories are made writable, by name" >&2
+      return 1
+    fi
+  done
+
+  if [[ $dry_run -eq 1 ]]; then
+    echo "=== Permission plan (dry run; nothing changed) ==="
+    # shellcheck disable=SC2086
+    fm_agy_pool_acl_plan "$fm_home_dir" $REPO_PATHS | fm_agy_pool_apply_plan dry-run "$SHARED_GROUP" "$primary_group"
+    return 0
+  fi
 
   # 0. Initialize POOL_CONF if missing
   mkdir -p "$(dirname "$POOL_CONF")"
@@ -386,21 +599,17 @@ EOF
     sudo -H -u "$PRIMARY_USER" git config --global --add safe.directory '*'
   fi
 
-  # 3. Apply setgid + default ACLs across shared repos & Treehouse worktrees
-  local repo gitdir
-  for repo in $REPO_PATHS; do
-    if [[ -d "$repo" ]]; then
-      chgrp -R "$SHARED_GROUP" "$repo"
-      chmod -R g+rwX "$repo"
-      find "$repo" -type d -exec chmod g+s {} +
-      setfacl -R -m "g:${SHARED_GROUP}:rwx" "$repo"
-      setfacl -R -d -m "g:${SHARED_GROUP}:rwx" "$repo"
-
-      find "$repo" -maxdepth 3 -name ".git" | while read -r gitdir; do
-        git -C "$(dirname "$gitdir")" config core.sharedRepository group || true
-      done
+  # 3. Writable task paths and worktrees for the pool group; protected code paths
+  local gitdir plan
+  # shellcheck disable=SC2086
+  plan=$(fm_agy_pool_acl_plan "$fm_home_dir" $REPO_PATHS)
+  while read -r _ gitdir; do
+    gitdir=${gitdir%/config}
+    if [[ "$(sudo -H -u "$PRIMARY_USER" git --git-dir="$gitdir" config --get core.sharedRepository 2>/dev/null)" != group ]]; then
+      sudo -H -u "$PRIMARY_USER" git --git-dir="$gitdir" config core.sharedRepository group || true
     fi
-  done
+  done < <(grep -E '^protect .*/\.git/config$' <<<"$plan")
+  fm_agy_pool_apply_plan apply "$SHARED_GROUP" "$primary_group" <<<"$plan" || return 1
 
   # 4. Regenerate passwordless sudoers rule dynamically for all active POOL_CONF users
   local SUDOERS_FILE="/etc/sudoers.d/firstmate-gpro" USER_LIST_CSV
