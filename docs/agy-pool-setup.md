@@ -6,6 +6,7 @@ Gemini work runs from separate Linux accounts through the pool launcher, so the 
 
 Run `sudo bin/fm-agy-pool-provision.sh` first.
 It creates the isolated Linux pool users listed in `/etc/firstmate/gpro-pool.conf` ([example](examples/gpro-pool.conf.example)), the shared group, the system `agy` copy, the ACLs, and the sudoers rule.
+Running `sudo bin/fm-agy-pool-provision.sh` also migrates hosts provisioned by older versions: it takes back the whole-home write grant they gave the pool group and prints an `ok` or `changed` line for each path it checks. Until it has run, `bin/fm-deliver.sh` refuses to deliver from any project whose `.git` or `.git/config` a pool account can still write.
 Its header owns the full setup order, the environment variables, adding or removing an account, and how to undo.
 
 ## Commands
@@ -17,8 +18,8 @@ Its header owns the full setup order, the environment variables, adding or remov
 ## What it covers
 
 - Access and default ACLs for each pool account on the no-mistakes worktrees directory, plus traverse access on its parent, so pool agents can work in run worktrees.
-- Traverse access from each pool account into this home's `state/` and `data/`, and access plus default ACLs on every clone under `projects/`, so any task shape can record status, read its steering inbox, and commit.
-- A git HTTPS credential helper in each pool account, backed by the operator's `gh` login, so a pool account's own clone or fetch of a private origin never stops at a login prompt.
+- Traverse access from each pool account into this home's `state/` and `data/`, and access plus default ACLs on the `.git` subdirectories (objects, refs, logs, worktrees) of every clone under `projects/`, so any task shape can record status, read its steering inbox, and commit; the clone's working tree, `.git` top level, hooks, and config get no pool-account entry, and `apply` removes one an older setup left.
+- No GitHub credential in any pool account: `apply` removes a pool account's ACL on the operator's `gh` config directory and the git credential helper an older setup pointed at the operator's `gh` login, and `check` reports either one, or an operator `hosts.yml` a pool account can read.
 - The operator account's own push credentials (check only): a working `gh` login and a git credential helper, because `fm-deliver` runs no-mistakes, and so the push, as the operator. A failed push reports a blocker naming these `operator push credentials` check lines.
 - Model discovery via per-account cached `agy models` catalogs under `FM_AGY_STATE_DIR` (accounts whose catalog lists any Neon model are reserved for Neon preference, while legacy `/etc/firstmate/gpro-models.conf` is ignored).
 - Operator read access to the pool usage log and per-run logs.
@@ -40,8 +41,9 @@ When a `no-mistakes` pool builder's latest lifecycle line is its `done: committe
 `bin/fm-pool-exit.sh`, armed by `bin/fm-spawn.sh`, independently stops a finished pool worker of every shape, direct-PR and local-only included, once its latest status is `done` (a scout counts only once `data/<task>/report.md` exists), which frees its slot too; unlike other harnesses, an agy direct-PR worker therefore cannot be steered after `done` until `bin/fm-control.sh <task> relaunch` brings it back (on its recorded account, with the pool capacity checked before the old agent stops when the old agent was not an agy one or the relaunch moves to a different account). A secondmate is not routed through the pool.
 Cleanup ends a finished task's Gemini processes: `bin/fm-teardown.sh` calls `bin/agy-pool/agy --release <task>`, which stops only the pool-account `agy` processes launched for that task - the no-mistakes review and fix calls included - and reports how many it ended, so a repeated or unmatched release reports `0 agy process(es)` and changes nothing.
 `bin/agy-pool/nm-agy` attributes its review and fix calls to the task id, so they are matched even on a task with no `state/<task>.nm-roles` roles entry.
-Run `bin/fm-agy-pool-setup.sh apply` after adding a project: step `projects` gives each pool account write access to every clone under `projects/` so a pool worker can commit there; `check` reports what is missing.
-Direct-PR and local-only workers push through the pool account's git credential helper and open pull requests through the operator's `gh` login, whose config directory the launcher forwards read-only to those interactive ship workers only (never to scouts, builders, or no-mistakes review and fix calls).
+Run `bin/fm-agy-pool-setup.sh apply` after adding a project: step `projects` gives each pool account write access to that clone's `.git` subdirectories so a pool worker can commit from its worktree; `check` reports what is missing.
+A pool account holds no GitHub credential, so a pool-routed direct-PR worker's `git push` or `gh pr create` fails at GitHub's login rather than acting as the operator, and the launcher prints a note saying so when it starts an interactive direct-PR or local-only ship worker.
+A local-only worker never needs GitHub; route work that must reach GitHub from a pool account through a `no-mistakes` ship, whose delivery pushes as the operator.
 
 - Scaffold a `no-mistakes` ship with `bin/fm-brief.sh --pool-build`, and `bin/fm-spawn.sh` refuses a spawn whose brief and launcher disagree.
   The worker builds, commits on its task branch, and reports `done: committed <sha>` without running no-mistakes, pushing, or opening a PR.
@@ -49,6 +51,26 @@ Direct-PR and local-only workers push through the pool account's git credential 
 - Review and fix models come from the `roles` lists in `config/crew-dispatch.json` ([schema](configuration.md#crew-dispatch-profiles-configcrew-dispatchjson)).
 - Pool limits live in `gpro-limits.conf` beside `POOL_CONF`: `hydrogen_accounts=2` and `neon_accounts=2` cap the accounts in use per model family, and `agents_per_account=3` caps live `agy` processes on one account. Those defaults apply while the file is absent, and creating or editing it takes effect on the next call with no restart; the [`bin/fm-agy-pool.sh`](../bin/fm-agy-pool.sh) header owns the overrides and exact rules. A call over those limits exits 75, which `bin/fm-deliver.sh` reports as a blocker instead of restarting the run, and `bin/agy-pool/agy --status` prints the limits and per-account agent counts.
 - On Herdr, each review and fix call opens a read-only `review: <task> (<model>)` or `fix: <task> (<model>)` tab, and delivery opens a `deliver: <task>` tab, so the agent runs under the pool accounts are visible in the task's workspace.
+
+## Threat model
+
+Pool accounts are a login-separation boundary, not a sandbox: they keep each Google account's sign-in and quota apart from the others and from the operator, and they keep pool agents from editing what the operator and root execute or from acting as the operator on GitHub.
+The operator-to-pool `sudo` rule is full trust by design: the operator can run `agy`, `git`, `find`, `test`, and `env` as any pool account, so anything a pool account owns is the operator's to read and change.
+
+What a pool account can write:
+
+- this home's `state/` and `data/` (status, steering inboxes, scratch, and `data/<task>/`), except operator-private entries such as read-only `state/<task>.git-hooks` directories and `0700` lock directories;
+- the worktree roots in the provisioner's `REPO_PATHS` (by default `~/.treehouse`, `~/treehouse`, and `~/workspace` of the operator), which hold the task worktrees;
+- the `.git` subdirectories (objects, refs, logs, worktrees) of this home and of each clone under `projects/` and each repository near a worktree root, so a linked worktree can commit;
+- the no-mistakes worktrees directory, and for one run only the pipeline-store paths the launcher grants;
+- its own home directory.
+
+What a pool account can read but not write: this home's code and configuration (`bin/`, `.agents/`, `config/`, `docs/`, top-level files), each project clone's working tree, and in every planned `.git` directory its top level, top-level files, `hooks/`, and `config`, which the operator runs git against; the provisioner refuses to run when it or its directory is writable by group or other.
+
+What a pool account cannot read: the operator's `gh` login and git credentials, and other pool accounts' sign-ins.
+
+Content a pool account wrote is untrusted input to the operator: the operator, or a worker running as the operator, that runs git, tests, or scripts inside a pool-writable worktree or reads a pool-writable record acts on that content.
+`bin/fm-deliver.sh` guards the redirected-gitdir path to operator code execution: before it uses a task worktree, it refuses unless the task meta names a `project=` repository whose common `.git` and `.git/config` are owned by the operator and writable by no other account, and the worktree's git directory and common directory resolve inside that `.git`; so neither rewriting the worktree's `.git` file or `commondir` nor editing the pool-writable task meta (dropping `project=` or pointing it at a repository a pool account controls) can make the operator's git read a config a pool account wrote. Every git call it makes on the worktree itself also runs with `core.fsmonitor` and `core.hooksPath` disabled. The `no-mistakes` calls it makes in the worktree (status, run, reattach, respond, sync, abort) run git with no-mistakes' own settings, not those overrides; fm-deliver re-runs the same git-directory and project `.git` check immediately before each of them and refuses, recording the task as blocked, if the worktree's `.git` file or `commondir` now resolves anywhere else. This does not cover a change made in the instant between that check and the `no-mistakes` call, nor one made while a `no-mistakes` call is already running. On a host provisioned by an older version, where project `.git` directories are still pool-writable, it refuses every delivery until `sudo bin/fm-agy-pool-provision.sh` has migrated them.
 
 ## Limits
 

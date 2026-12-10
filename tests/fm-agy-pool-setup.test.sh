@@ -62,7 +62,7 @@ test_check_is_read_only_and_reports_missing() {
   out=$(run_setup check); rc=$?
   [[ $rc -eq 1 ]] || { fail "check should exit 1 when items are missing (rc=$rc): $out"; }
   grep -q 'MISSING ACL (access + default)' <<<"$out" || { fail "missing ACL not reported: $out"; }
-  grep -q 'MISSING git HTTPS credential helper' <<<"$out" || { fail "missing helper not reported: $out"; }
+  grep -q 'MISSING git HTTPS credential helper' <<<"$out" && { fail "check asks for the operator-backed helper: $out"; }
   [[ ! -e "$TMP_ROOT/poolhome/.gitconfig" ]] || { fail "check wrote a gitconfig"; }
   getfacl -p "$TMP_ROOT/nm/worktrees" | grep -q "^user:$ME:" && { fail "check changed ACLs"; }
   pass "check mode is read-only and reports missing items"
@@ -73,12 +73,12 @@ test_apply_is_idempotent_and_check_then_passes() {
   out=$(run_setup apply); rc=$?
   [[ $rc -eq 0 ]] || { fail "apply rc=$rc: $out"; }
   grep -q 'fixed   ACL (access + default)' <<<"$out" || { fail "apply did not set ACL: $out"; }
-  grep -q 'auth git-credential' "$TMP_ROOT/poolhome/.gitconfig" || { fail "helper not written"; }
+  grep -qs 'auth git-credential' "$TMP_ROOT/poolhome/.gitconfig" && { fail "operator-backed helper written"; }
   out=$(run_setup apply)
   grep -q '^fixed' <<<"$out" && { fail "second apply changed things: $out"; }
   out=$(run_setup check); rc=$?
   [[ $rc -eq 0 ]] || { fail "check after apply rc=$rc: $out"; }
-  [[ $(grep -c 'auth git-credential' "$TMP_ROOT/poolhome/.gitconfig") -eq 1 ]] || { fail "helper duplicated"; }
+  [[ $(grep -cs 'auth git-credential' "$TMP_ROOT/poolhome/.gitconfig") -eq 0 ]] || { fail "operator-backed helper present after re-apply"; }
   pass "apply is idempotent and check passes afterwards"
 }
 
@@ -179,4 +179,71 @@ test_projects_step_checks_and_applies_clone_access() {
   pass "the projects step reports an ungranted clone, applies the ACL, "
 }
 
-fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access
+test_projects_step_prepares_worktrees_and_strips_top_level_entries() {
+  local home="$TMP_ROOT/projhome3" out
+  mkdir -p "$home/projects/p1" "$home/data"
+  git -C "$home/projects/p1" init -q
+  rm -rf "$home/projects/p1/.git/worktrees"
+  setfacl -m "u:$ME:rw" "$home/projects/p1/.git/HEAD" || { fail "fixture ACL"; return; }
+  out=$(FM_HOME="$home" run_setup check)
+  grep -q "MISSING project clone $home/projects/p1" <<<"$out" || { fail "clone without worktrees/ or with a HEAD entry not reported: $out"; return; }
+  out=$(FM_HOME="$home" run_setup apply)
+  [[ -d "$home/projects/p1/.git/worktrees" ]] || { fail "apply did not create .git/worktrees: $out"; return; }
+  getfacl -p "$home/projects/p1/.git/worktrees" | grep -q "^default:user:$ME:rwx" || { fail "worktrees/ lacks the default ACL: $out"; return; }
+  getfacl -p "$home/projects/p1/.git/HEAD" | grep -q "^user:$ME:" && { fail "HEAD entry left: $out"; return; }
+  out=$(FM_HOME="$home" run_setup check)
+  grep -q "ok      project clone $home/projects/p1 writable by $ME" <<<"$out" || { fail "clone not confirmed after apply: $out"; return; }
+  pass "the projects step creates .git/worktrees with the ACL and strips pool entries from top-level .git files"
+}
+
+test_apply_removes_operator_github_credential_from_pool_accounts() {
+  local out rc helper
+  helper="!GH_CONFIG_DIR=$TMP_ROOT/gh $TMP_ROOT/bin/gh auth git-credential"
+  # What an older setup left: a gh config ACL and a helper using the operator's login.
+  setfacl -R -m "u:$ME:rX" "$TMP_ROOT/gh" || { fail "fixture ACL"; return; }
+  "$TMP_ROOT/bin/stubsudo" -u "$ME" git config --global --replace-all credential.https://github.com.helper "$helper"
+  "$TMP_ROOT/bin/stubsudo" -u "$ME" git config --global --add credential.https://github.com.helper "store --file /pool/own"
+  out=$(run_setup check); rc=$?
+  [[ $rc -eq 1 ]] || { fail "check passed with an operator credential grant (rc=$rc): $out"; return; }
+  grep -q "MISSING operator gh config $TMP_ROOT/gh has an ACL for pool account $ME" <<<"$out" || { fail "gh ACL not reported: $out"; return; }
+  grep -q "MISSING pool account $ME has a git credential helper using the operator's gh login" <<<"$out" || { fail "helper not reported: $out"; return; }
+  out=$(run_setup apply)
+  grep -q "fixed   removed $ME ACL from operator gh config" <<<"$out" || { fail "gh ACL not removed: $out"; return; }
+  grep -q "fixed   removed operator GitHub credential helper for $ME" <<<"$out" || { fail "helper not removed: $out"; return; }
+  getfacl -R -p "$TMP_ROOT/gh" | grep -q "^user:$ME:" && { fail "gh ACL still present"; return; }
+  grep -q 'auth git-credential' "$TMP_ROOT/poolhome/.gitconfig" && { fail "operator helper still configured"; return; }
+  grep -q 'store --file /pool/own' "$TMP_ROOT/poolhome/.gitconfig" || { fail "unrelated helper was removed"; return; }
+  out=$(run_setup apply)
+  grep -Eq '^fixed.*(gh config|credential helper)' <<<"$out" && { fail "second apply changed credentials again: $out"; return; }
+  out=$(run_setup check)
+  grep -q "ok      no operator GitHub credential helper for $ME" <<<"$out" || { fail "clean state not confirmed: $out"; return; }
+  grep -q "ok      operator gh config has no ACL for $ME" <<<"$out" || { fail "clean gh config not confirmed: $out"; return; }
+  pass "apply removes the operator gh ACL and credential helper from pool accounts, once"
+}
+
+test_projects_step_keeps_hooks_config_and_working_tree_operator_only() {
+  local home="$TMP_ROOT/projhome2" c out
+  c="$home/projects/p2"
+  mkdir -p "$c" "$home/data"
+  git -C "$c" init -q
+  printf 'x\n' > "$c/Makefile"
+  # An older setup granted the whole clone recursively.
+  setfacl -R -m "u:$ME:rwX" -m "d:u:$ME:rwX" "$c" || { fail "fixture ACL"; return; }
+  out=$(FM_HOME="$home" run_setup check)
+  grep -q "MISSING project clone $c grants $ME more than its .git subdirectories" <<<"$out" || { fail "over-broad grant not reported: $out"; return; }
+  out=$(FM_HOME="$home" run_setup apply)
+  grep -q "fixed   removed $ME entries from $c" <<<"$out" || { fail "over-broad grant not removed: $out"; return; }
+  local p
+  for p in "$c" "$c/Makefile" "$c/.git" "$c/.git/config" "$c/.git/hooks"; do
+    getfacl -p "$p" | grep -Eq "^(default:)?user:$ME:" && { fail "pool entry left on $p"; return; }
+  done
+  getfacl -p "$c/.git/objects" | grep -q "^user:$ME:rwx" || { fail "object store grant lost"; return; }
+  getfacl -p "$c/.git/refs" | grep -q "^default:user:$ME:rwx" || { fail "refs default grant lost"; return; }
+  out=$(FM_HOME="$home" run_setup apply)
+  grep -q "^fixed .*$c" <<<"$out" && { fail "second apply changed the clone again: $out"; return; }
+  out=$(FM_HOME="$home" run_setup check)
+  grep -q "ok      project clone $c writable by $ME" <<<"$out" || { fail "narrowed clone not confirmed: $out"; return; }
+  pass "the projects step grants only .git subdirectories and takes back hooks, config, and the working tree"
+}
+
+fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access test_apply_removes_operator_github_credential_from_pool_accounts test_projects_step_keeps_hooks_config_and_working_tree_operator_only test_projects_step_prepares_worktrees_and_strips_top_level_entries
