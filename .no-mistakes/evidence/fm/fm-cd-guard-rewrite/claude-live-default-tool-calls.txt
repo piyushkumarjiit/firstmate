@@ -1,0 +1,4 @@
+{"use":"cd projects/foo && pwd && ls"}
+{"result":"/tmp/fm-cdfx.lCwsTp/home/projects/foo\nmarker.txt","err":false}
+{"use":"pwd"}
+{"result":"/tmp/fm-cdfx.lCwsTp/home","err":false}

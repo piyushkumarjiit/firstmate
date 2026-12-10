@@ -1,0 +1,30 @@
+=== claude stdin: cd\ projects/foo\ \&\&\ ls
+exit=0 stdout={"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"( cd projects/foo && ls
+)","timeout":600000,"run_in_background":true,"description":"d"}}} stderr=
+has permissionDecision: false
+bash -n: ok
+run (from home): marker.txt PWD_AFTER=/tmp/fm-cdfx.lCwsTp/home 
+=== claude stdin: cd\ projects/foo\ \&\&\ ls\ \#\ list
+exit=0 stdout={"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"( cd projects/foo && ls # list
+)","timeout":600000,"run_in_background":true,"description":"d"}}} stderr=
+has permissionDecision: false
+bash -n: ok
+run (from home): marker.txt PWD_AFTER=/tmp/fm-cdfx.lCwsTp/home 
+=== claude stdin: cd\ projects/foo\ \&\&\ cat\ \<\<EOF$'
+'hi$'
+'EOF
+exit=0 stdout={"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"( cd projects/foo && cat <<EOF
+hi
+EOF
+)","timeout":600000,"run_in_background":true,"description":"d"}}} stderr=
+has permissionDecision: false
+bash -n: ok
+run (from home): hi PWD_AFTER=/tmp/fm-cdfx.lCwsTp/home 
+=== claude stdin: cd\ projects/foo
+exit=2 stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[persistent-cd] a persistent top-level directory change in the primary firstmate checkout is blocked; it would move the shell out of the home so a later firstmate-owned command runs inside a project clone. Reach the target without moving the shell - use git -C <dir> or an absolute path on the command itself - or scope the cd to a subshell like (cd <dir> && ...)."}
+=== claude stdin: ls\ \&\&\ cd\ projects/foo
+exit=2 stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[persistent-cd] a persistent top-level directory change in the primary firstmate checkout is blocked; it would move the shell out of the home so a later firstmate-owned command runs inside a project clone. Reach the target without moving the shell - use git -C <dir> or an absolute path on the command itself - or scope the cd to a subshell like (cd <dir> && ...)."}
+=== default stdin (codex/grok): exit=2 stdout={"decision":"deny","reason":"[persistent-cd] a persistent top-level directory change in the primary firstmate checkout is blocked; it would move the shell out of the home so a later firstmate-owned command runs inside a project clone. Reach the target without moving the shell - use git -C <dir> or an absolute path on the command itself - or scope the cd to a subshell like (cd <dir> && ...)."} stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[persistent-cd] a persistent top-level directory change in the primary firstmate checkout is blocked; it would move the shell out of the home so a later firstmate-owned command runs inside a project clone. Reach the target without moving the shell - use git -C <dir> or an absolute path on the command itself - or scope the cd to a subshell like (cd <dir> && ...)."}
+=== grok stdin (codex/grok): exit=2 stdout={"decision":"deny","reason":"[persistent-cd] a persistent top-level directory change in the primary firstmate checkout is blocked; it would move the shell out of the home so a later firstmate-owned command runs inside a project clone. Reach the target without moving the shell - use git -C <dir> or an absolute path on the command itself - or scope the cd to a subshell like (cd <dir> && ...)."} stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[persistent-cd] a persistent top-level directory change in the primary firstmate checkout is blocked; it would move the shell out of the home so a later firstmate-owned command runs inside a project clone. Reach the target without moving the shell - use git -C <dir> or an absolute path on the command itself - or scope the cd to a subshell like (cd <dir> && ...)."}
+=== CLI (opencode/pi): exit=2 stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[persistent-cd] a persistent top-level directory change in the primary firstmate checkout is blocked; it would move the shell out of the home so a later firstmate-owned command runs inside a project clone. Reach the target without moving the shell - use git -C <dir> or an absolute path on the command itself - or scope the cd to a subshell like (cd <dir> && ...)."}
+=== linked gate worktree (inert): exit=0 out=[]

@@ -1,0 +1,6 @@
+{"use":"cd projects/foo && pwd && ls"}
+{"result":"The server-side auto mode classifier gave no verdict for Bash: a hook changed this call's input after auto mode reviewed it, so the review does not cover what would run. This is not a judgment that th","err":true}
+{"use":"( cd projects/foo && pwd && ls\n)"}
+{"result":"/tmp/fm-cdfx.lCwsTp/home/projects/foo\nmarker.txt","err":false}
+{"use":"pwd"}
+{"result":"/tmp/fm-cdfx.lCwsTp/home","err":false}
