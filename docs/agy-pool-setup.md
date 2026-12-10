@@ -6,7 +6,7 @@ Gemini work runs from separate Linux accounts through the pool launcher, so the 
 
 Run `sudo bin/fm-agy-pool-provision.sh` first.
 It creates the isolated Linux pool users listed in `/etc/firstmate/gpro-pool.conf` ([example](examples/gpro-pool.conf.example)), the shared group, the system `agy` copy, the ACLs, and the sudoers rule.
-Running `sudo bin/fm-agy-pool-provision.sh` also migrates hosts provisioned by older versions: it takes back the whole-home write grant they gave the pool group and prints an `ok` or `changed` line for each path it checks.
+Running `sudo bin/fm-agy-pool-provision.sh` also migrates hosts provisioned by older versions: it takes back the whole-home write grant they gave the pool group and prints an `ok` or `changed` line for each path it checks. Until it has run, `bin/fm-deliver.sh` refuses to deliver from any project whose `.git` or `.git/config` a pool account can still write.
 Its header owns the full setup order, the environment variables, adding or removing an account, and how to undo.
 
 ## Commands
@@ -70,7 +70,7 @@ What a pool account can read but not write: this home's code and configuration (
 What a pool account cannot read: the operator's `gh` login and git credentials, and other pool accounts' sign-ins.
 
 Content a pool account wrote is untrusted input to the operator: the operator, or a worker running as the operator, that runs git, tests, or scripts inside a pool-writable worktree or reads a pool-writable record acts on that content.
-`bin/fm-deliver.sh` closes the redirected-gitdir path to operator code execution: before it uses a task worktree, it refuses unless the worktree's git directory sits in a common `.git` whose directory entry and `config` are owned by the operator and writable by no other account (a recorded `project=` must also own that same `.git`), so neither rewriting the worktree's `.git` file or `commondir` nor editing the pool-writable task meta can point the operator's git at a config a pool account controls; and every git call it makes on the worktree runs with `core.fsmonitor` and `core.hooksPath` disabled.
+`bin/fm-deliver.sh` closes the redirected-gitdir path to operator code execution: before it uses a task worktree, it refuses unless the task meta names a `project=` repository whose common `.git` and `.git/config` are owned by the operator and writable by no other account, and the worktree's git directory and common directory resolve inside that `.git`; so neither rewriting the worktree's `.git` file or `commondir` nor editing the pool-writable task meta (dropping `project=` or pointing it at a repository a pool account controls) can make the operator's git read a config a pool account wrote. Every git call it makes on the worktree also runs with `core.fsmonitor` and `core.hooksPath` disabled. On a host provisioned by an older version, where project `.git` directories are still pool-writable, it refuses every delivery until `sudo bin/fm-agy-pool-provision.sh` has migrated them.
 
 ## Limits
 

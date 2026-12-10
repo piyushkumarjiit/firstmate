@@ -27,6 +27,7 @@ setup_fixture() {
   cat > "$tdir/state/$1.meta" << EOF
 endpoint_task_id=$1
 worktree=$tdir/wt
+project=$tdir/wt
 branch=fm/$1
 mode=local-only
 EOF
@@ -77,23 +78,32 @@ test_refuse_redirected_worktree_gitdir() {
   pass "refuses a worktree whose git directory is redirected outside the project, without running its fsmonitor"
 }
 
-test_refuse_pool_writable_gitdir_without_project() {
-  local tdir="$TMP_ROOT/task_metaforge" sha err rc evil
+test_refuse_forged_project_in_meta() {
+  local tdir="$TMP_ROOT/task_metaforge" sha err rc evil meta
   mkdir -p "$tdir/state" "$tdir/data/task_metaforge"
   fm_git_init_commit "$tdir/proj" >/dev/null
   git -C "$tdir/proj" worktree add -q -b fm/task_metaforge "$tdir/wt" 2>/dev/null
   sha=$(git -C "$tdir/wt" rev-parse HEAD)
-  # The task meta is pool-writable, so a pool account can drop project=.
-  printf 'endpoint_task_id=task_metaforge\nworktree=%s\nbranch=fm/task_metaforge\nmode=no-mistakes\n' \
-    "$tdir/wt" > "$tdir/state/task_metaforge.meta"
+  meta="$tdir/state/task_metaforge.meta"
+  write_meta() {  # [project]
+    printf 'endpoint_task_id=task_metaforge\nworktree=%s\nbranch=fm/task_metaforge\nmode=no-mistakes\n' "$tdir/wt" > "$meta"
+    [ -z "${1:-}" ] || printf 'project=%s\n' "$1" >> "$meta"
+  }
   echo "done [at=1000]: committed $sha" > "$tdir/state/task_metaforge.status"
   deliver() {
     rc=0
     err=$(env FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
       FM_MAIN_USER="$(id -un)" "$DELIVER" task_metaforge ready 2>&1) || rc=$?
   }
+  write_meta "$tdir/proj"
   deliver
-  assert_not_contains "$err" "operator-only" "an operator-owned project .git must pass without project="
+  assert_not_contains "$err" "refusing" "an operator-only project .git must pass the check"
+  # The task meta is pool-writable: dropping project= must not skip the check.
+  write_meta
+  deliver
+  [ "$rc" -eq 1 ] || fail "expected exit 1 with project= removed, got $rc: $err"
+  assert_contains "$err" "names no project=" "a missing project= must be refused"
+  # Rewriting project= to a repository the pool controls, with the worktree pointed at it.
   evil="$tdir/evil"
   git clone -q --bare "$tdir/proj" "$evil"
   git -C "$evil" update-ref refs/heads/fm/task_metaforge "$sha"
@@ -102,20 +112,22 @@ test_refuse_pool_writable_gitdir_without_project() {
   git -C "$evil" config core.fsmonitor "$tdir/fsmon"
   git -C "$evil" config core.bare false
   printf 'gitdir: %s\n' "$evil" > "$tdir/wt/.git"
-  # Stand-ins for a config a pool account controls: writable by other, then by a named account.
+  write_meta "$evil"
   chmod o+w "$evil/config"
   deliver
-  [ "$rc" -eq 1 ] || fail "expected exit 1 on a world-writable redirected config, got $rc: $err"
-  assert_contains "$err" "not an operator-only .git" "error must name the untrusted git directory"
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on a project whose config other accounts can write, got $rc: $err"
+  assert_contains "$err" "writable by another account" "an untrusted project .git must be refused"
+  assert_contains "$err" "sudo bin/fm-agy-pool-provision.sh" "the refusal must name the remedy"
   chmod o-w "$evil/config"
+  chmod g+w "$evil"
   if command -v setfacl >/dev/null 2>&1 && getent passwd nobody >/dev/null 2>&1 &&
-     setfacl -m u:nobody:rw "$evil/config" 2>/dev/null; then
+     setfacl -m u:nobody:rwx "$evil" 2>/dev/null; then
     deliver
-    [ "$rc" -eq 1 ] || fail "expected exit 1 on a config another account can write through an ACL, got $rc: $err"
-    assert_contains "$err" "not an operator-only .git" "ACL-writable config must be refused"
+    [ "$rc" -eq 1 ] || fail "expected exit 1 on a project .git another account can write through an ACL, got $rc: $err"
+    assert_contains "$err" "writable by another account" "an ACL-writable project .git must be refused"
   fi
-  [ ! -e "$tdir/pwned" ] || fail "the redirected config's fsmonitor command ran as the operator"
-  pass "refuses a redirected git directory another account can write, even with project= removed from the meta"
+  [ ! -e "$tdir/pwned" ] || fail "the forged project's fsmonitor command ran as the operator"
+  pass "refuses a task meta whose project= is removed or rewritten to a repository another account can write"
 }
 
 test_refuse_non_main_user() {
@@ -2436,7 +2448,7 @@ EOF
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
-  test_refuse_pool_writable_gitdir_without_project \
+  test_refuse_forged_project_in_meta \
   test_refuse_non_main_user \
   test_refuse_missing_or_mismatched_meta \
   test_refuse_worktree_branch_mismatch \

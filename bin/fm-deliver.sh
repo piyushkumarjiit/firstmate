@@ -140,35 +140,43 @@ if [[ -z "$WORKTREE" || ! -d "$WORKTREE" ]]; then
 fi
 
 # A pool account can write the worktree and this task's meta, so every git call
-# made here on the worktree ignores fsmonitor and hooks, its git directory must
-# sit in a common .git whose directory entry and config only the operator can
-# write, and a recorded project= must own that same common .git.
+# made here on the worktree ignores fsmonitor and hooks, the meta must name the
+# project, and the worktree's git directories must resolve inside that
+# project's common .git, whose directory entry and config only the operator can
+# write (sudo bin/fm-agy-pool-provision.sh migrates a host where they are still
+# pool-writable).
 wt_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$@"; }
 operator_only() {  # <path>: owned by this user, writable by no other user
-  local uid gid mode
+  local uid gid mode acl
   read -r uid gid mode < <(stat -c '%u %g %a' -- "$1" 2>/dev/null) || return 1
   [[ "$uid" == "$EUID" ]] || return 1
   (( (8#$mode & 8#002) == 0 )) || return 1
   (( (8#$mode & 8#020) == 0 )) && return 0
-  [[ "$gid" == "$(id -g)" && -z "$(getfacl -s -p -- "$1" 2>/dev/null)" ]]
+  [[ "$gid" == "$(id -g)" ]] || return 1
+  acl=$(getfacl -s -p -- "$1" 2>/dev/null) || return 1
+  [[ -z "$acl" ]]
 }
+PROJECT_DIR=$(sed -n 's/^project=//p' "$META_FILE" | head -n 1)
+PROJECT_COMMON=
+[[ -n "$PROJECT_DIR" ]] &&
+  PROJECT_COMMON=$(wt_git "$PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+  PROJECT_COMMON=$(cd "$PROJECT_COMMON" 2>/dev/null && pwd -P) || PROJECT_COMMON=
+if [[ -z "$PROJECT_COMMON" ]]; then
+  echo "error: state/$TASK.meta names no project= git repository ('$PROJECT_DIR'); refusing" >&2
+  exit 1
+fi
+if ! operator_only "$PROJECT_COMMON" || ! operator_only "$PROJECT_COMMON/config"; then
+  echo "error: project .git '$PROJECT_COMMON' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)" >&2
+  exit 1
+fi
 WT_COMMON=$(wt_git "$WORKTREE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
   WT_COMMON=$(cd "$WT_COMMON" 2>/dev/null && pwd -P) || WT_COMMON=
 WT_GITDIR=$(wt_git "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null) &&
   WT_GITDIR=$(cd "$WT_GITDIR" 2>/dev/null && pwd -P) || WT_GITDIR=
-if [[ -z "$WT_COMMON" || ( "$WT_GITDIR" != "$WT_COMMON" && "$WT_GITDIR" != "$WT_COMMON"/worktrees/* ) ]] ||
-   ! operator_only "$WT_COMMON" || ! operator_only "$WT_COMMON/config"; then
-  echo "error: worktree '$WORKTREE' git directory '${WT_COMMON:-unresolved}' is not an operator-only .git; refusing" >&2
+if [[ "$WT_COMMON" != "$PROJECT_COMMON" ||
+      ( "$WT_GITDIR" != "$PROJECT_COMMON" && "$WT_GITDIR" != "$PROJECT_COMMON"/worktrees/* ) ]]; then
+  echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_DIR' .git; refusing" >&2
   exit 1
-fi
-PROJECT_DIR=$(sed -n 's/^project=//p' "$META_FILE" | head -n 1)
-if [[ -n "$PROJECT_DIR" ]]; then
-  PROJECT_COMMON=$(wt_git "$PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    PROJECT_COMMON=$(cd "$PROJECT_COMMON" 2>/dev/null && pwd -P) || PROJECT_COMMON=
-  if [[ -z "$PROJECT_COMMON" || "$WT_COMMON" != "$PROJECT_COMMON" ]]; then
-    echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_DIR' .git; refusing" >&2
-    exit 1
-  fi
 fi
 
 # 4. Branch check: worktree branch matches meta
