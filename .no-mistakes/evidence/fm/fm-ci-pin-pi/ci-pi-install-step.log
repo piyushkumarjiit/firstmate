@@ -1,0 +1,9 @@
+PI_VERSION from parsed ci.yml env: 1.8.0
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+/tmp/tmp.zIh4W4cBGt/prefix/lib
+└── @earendil-works/pi-coding-agent@1.8.0
+
+--- installed pi --version:
+1.8.0

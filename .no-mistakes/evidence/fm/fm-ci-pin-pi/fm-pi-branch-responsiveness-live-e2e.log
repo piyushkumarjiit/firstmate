@@ -1,0 +1,2 @@
+pi 1.8.0 keystroke echo, worst observed: floor 110.4 ms, extension idle 83.4 ms, extension delivering 162.0 ms
+ok - supervision outcome delivery keeps the real Pi 1.8.0 TUI echoing keystrokes at its unloaded floor
