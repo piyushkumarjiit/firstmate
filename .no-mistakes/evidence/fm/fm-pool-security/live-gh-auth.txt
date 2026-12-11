@@ -1,0 +1,15 @@
+### setup check with real sudo -n per-account probes (read-only), world-readable fixture hosts.yml
+ok      operator gh config has no ACL for deepak
+MISSING operator gh credentials /tmp/fm-lab.iAcVhm/gh/hosts.yml readable by pool account deepak (fix: chmod go-rwx '/tmp/fm-lab.iAcVhm/gh/hosts.yml')
+ok      no operator GitHub credential helper for deepak
+MISSING operator push credentials: no working gh login for agentic in /tmp/fm-lab.iAcVhm/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+### chmod go-rwx hosts.yml as the check instructs
+ok      operator gh config has no ACL for deepak
+ok      operator gh credentials not readable by deepak
+ok      no operator GitHub credential helper for deepak
+MISSING operator push credentials: no working gh login for agentic in /tmp/fm-lab.iAcVhm/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+deepak -r hosts.yml: denied
+### real pool account deepak: global credential helpers (read-only)
+rc=1 (1 = none set)

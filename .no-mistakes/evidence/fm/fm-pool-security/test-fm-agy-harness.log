@@ -38,3 +38,4 @@ ok - fm-spawn: --account names a validated agy pool account and records it
 ok - fm-spawn: --account refuses an unknown, disallowed, unsigned, exhausted, or poolless account and never falls back
 ok - fm-spawn: an agy spawn beyond the pool cap exits 75 before any pane, writing no pool state
 ok - fm-spawn: a secondmate on a pool home keeps the plain launcher and refuses --account
+exit=0

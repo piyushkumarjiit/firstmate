@@ -12,3 +12,4 @@ ok - apply removes the operator gh ACL and credential helper from pool accounts,
 ok - the projects step grants only .git subdirectories and takes back hooks, config, and the working tree
 ok - the projects step creates .git/worktrees with the ACL and strips pool entries from top-level .git files
 FM_TEST_COMPLETE
+exit=0

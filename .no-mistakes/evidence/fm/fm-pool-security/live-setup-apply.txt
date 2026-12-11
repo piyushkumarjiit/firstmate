@@ -1,0 +1,77 @@
+### BEFORE (planted old-setup ACLs)
+deepak -w projects/demo/.git/hooks: WRITABLE
+deepak -w projects/demo/.git/config: WRITABLE
+deepak -w projects/demo/.git/objects: denied
+deepak -w projects/demo/.git/refs: denied
+deepak -w projects/demo/.git/worktrees/task1: denied
+deepak -r gh/hosts.yml: READABLE
+
+### setup check (before)
+fm-agy-pool-setup: mode=check operator=agentic pool=deepak
+MISSING ACL (access + default) for deepak on /tmp/fm-lab.iAcVhm/nmwt
+MISSING traverse ACL for deepak on /tmp/fm-lab.iAcVhm
+MISSING task directory /tmp/fm-lab.iAcVhm/state not traversable by deepak
+MISSING task directory /tmp/fm-lab.iAcVhm/data not traversable by deepak
+MISSING projects directory /tmp/fm-lab.iAcVhm/projects not traversable by deepak
+MISSING project clone /tmp/fm-lab.iAcVhm/projects/demo grants deepak more than its .git subdirectories: /tmp/fm-lab.iAcVhm/projects/demo/.git/config /tmp/fm-lab.iAcVhm/projects/demo/.git/hooks 
+MISSING operator gh config /tmp/fm-lab.iAcVhm/gh has an ACL for pool account deepak
+MISSING git HTTPS credential helper for deepak not inspected (cannot inspect without sudo; apply prints the command)
+MISSING operator push credentials: no working gh login for agentic in /tmp/fm-lab.iAcVhm/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fm-lab.iAcVhm/agystate (Neon accounts reserved automatically)
+info    legacy /etc/firstmate/gpro-models.conf is present and ignored; model availability comes from per-account catalogs
+ok      usage log readable: /tmp/fm-lab.iAcVhm/usage.jsonl
+ok      pool state readable: /tmp/fm-lab.iAcVhm/agystate
+ok      pool run logs readable
+MISSING no-mistakes config /tmp/fm-lab.iAcVhm/nm.yaml not found
+result: 10 item(s) need attention
+exit=1
+
+### setup apply
+fm-agy-pool-setup: mode=apply operator=agentic pool=deepak
+fixed   ACL (access + default) for deepak on /tmp/fm-lab.iAcVhm/nmwt
+fixed   traverse ACL for deepak on /tmp/fm-lab.iAcVhm
+fixed   traverse ACL for deepak on /tmp/fm-lab.iAcVhm/state
+fixed   traverse ACL for deepak on /tmp/fm-lab.iAcVhm/data
+fixed   traverse ACL for deepak on /tmp/fm-lab.iAcVhm/projects
+fixed   removed deepak entries from /tmp/fm-lab.iAcVhm/projects/demo working tree, .git top level, hooks, and config
+fixed   ACL (access + default) for deepak on /tmp/fm-lab.iAcVhm/projects/demo
+fixed   removed deepak ACL from operator gh config /tmp/fm-lab.iAcVhm/gh
+ROOT    cannot inspect git credentials for deepak
+        run: sudo -u deepak git config --global --unset-all 'credential.https://github.com.helper' 'auth git-credential'
+MISSING operator push credentials: no working gh login for agentic in /tmp/fm-lab.iAcVhm/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fm-lab.iAcVhm/agystate (Neon accounts reserved automatically)
+info    legacy /etc/firstmate/gpro-models.conf is present and ignored; model availability comes from per-account catalogs
+ok      usage log readable: /tmp/fm-lab.iAcVhm/usage.jsonl
+ok      pool state readable: /tmp/fm-lab.iAcVhm/agystate
+ok      pool run logs readable
+MISSING no-mistakes config /tmp/fm-lab.iAcVhm/nm.yaml not found
+result: 3 item(s) need attention
+exit=1
+
+### AFTER apply
+deepak -w projects/demo/.git/hooks: denied
+deepak -w projects/demo/.git/config: denied
+deepak -w projects/demo/.git/objects: WRITABLE
+deepak -w projects/demo/.git/refs: WRITABLE
+deepak -w projects/demo/.git/worktrees/task1: WRITABLE
+deepak -r gh/hosts.yml: READABLE
+
+### setup check (after)
+fm-agy-pool-setup: mode=check operator=agentic pool=deepak
+ok      ACL (access + default) for deepak on /tmp/fm-lab.iAcVhm/nmwt
+ok      traverse ACL for deepak on /tmp/fm-lab.iAcVhm
+ok      project clone /tmp/fm-lab.iAcVhm/projects/demo writable by deepak
+ok      operator gh config has no ACL for deepak
+MISSING git HTTPS credential helper for deepak not inspected (cannot inspect without sudo; apply prints the command)
+MISSING operator push credentials: no working gh login for agentic in /tmp/fm-lab.iAcVhm/gh (run: gh auth login)
+ok      operator push credentials: git credential helper for agentic
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fm-lab.iAcVhm/agystate (Neon accounts reserved automatically)
+info    legacy /etc/firstmate/gpro-models.conf is present and ignored; model availability comes from per-account catalogs
+ok      usage log readable: /tmp/fm-lab.iAcVhm/usage.jsonl
+ok      pool state readable: /tmp/fm-lab.iAcVhm/agystate
+ok      pool run logs readable
+MISSING no-mistakes config /tmp/fm-lab.iAcVhm/nm.yaml not found
+result: 3 item(s) need attention
+exit=1

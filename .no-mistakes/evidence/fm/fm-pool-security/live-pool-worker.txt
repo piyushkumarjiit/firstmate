@@ -1,0 +1,16 @@
+### pool account deepak builds and commits in its task worktree
+write worktree file: ok
+warning: unable to access '/tmp/.config/git/ignore': Permission denied
+warning: unable to access '/tmp/.config/git/attributes': Permission denied
+warning: unable to access '/tmp/.config/git/attributes': Permission denied
+warning: unable to access '/tmp/.config/git/ignore': Permission denied
+pool commit: ok
+81a52cd pool pool commit
+9b99516 t init
+### adversarial: deepak tries to plant a hook / edit .git/config (the old hole)
+sh: 1: cannot create /tmp/fm-lab.iAcVhm/projects/demo/.git/hooks/pre-push: Permission denied
+plant hook rc=2
+error: could not lock config file /tmp/fm-lab.iAcVhm/projects/demo/.git/config: Permission denied
+edit config rc=255
+hook present: no
+fsmonitor in config: no

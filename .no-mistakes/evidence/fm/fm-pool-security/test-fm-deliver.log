@@ -57,3 +57,4 @@ ok - status reports fix_rounds count and emits one-line escalation hint at 2
 ok - one fix respond closing several gate keys counts as a single fix round
 ok - same-second fix responds count separately and a replayed line adds nothing
 FM_TEST_COMPLETE
+exit=0

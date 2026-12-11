@@ -1,0 +1,21 @@
+### 0. operator applies the printed fix: chmod go-w on project .git and config
+755 /tmp/fm-lab.iAcVhm/projects/demo/.git
+644 /tmp/fm-lab.iAcVhm/projects/demo/.git/config
+
+### 1. legit pool-built worktree (pool commit 81a52cd on task1): fm-deliver status passes the gitdir guard and reaches no-mistakes
+error: no 'done: committed <sha>' found in /tmp/fm-lab.iAcVhm/state/task1.status
+exit=1
+
+### 2. adversarial: pool account deepak redirects the worktree .git to a repo it controls
+original: gitdir: /tmp/fm-lab.iAcVhm/projects/demo/.git/worktrees/task1
+deepak rewrote task1/.git -> gitdir: /tmp/fm-lab.iAcVhm/nmwt/evil/.git
+error: worktree '/tmp/fm-lab.iAcVhm/nmwt/task1' git directory resolves outside project '/tmp/fm-lab.iAcVhm/projects/demo' .git; refusing
+exit=1
+
+### 3. adversarial: project .git/config given a pool-account write ACL
+error: project .git '/tmp/fm-lab.iAcVhm/projects/demo/.git' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)
+exit=1
+
+### 4. restored: guard passes again
+error: no 'done: committed <sha>' found in /tmp/fm-lab.iAcVhm/state/task1.status
+exit=1

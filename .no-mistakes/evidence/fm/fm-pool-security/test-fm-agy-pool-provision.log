@@ -16,3 +16,4 @@ ok - REPO_PATHS entries that are, hold, or sit inside the firstmate home are ref
 ok - the migration tightens an over-granted home once and is a no-op on re-run
 ok - a named pool-group ACL entry on a protected file is flagged and removed
 FM_TEST_COMPLETE
+exit=0
