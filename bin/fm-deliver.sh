@@ -161,9 +161,21 @@ operator_only() {  # <path>: owned by this user, writable by no other user
   [[ -z "$acl" ]]
 }
 PROJECT_DIR=$(sed -n 's/^project=//p' "$META_FILE" | head -n 1)
+PROJECT_ANCHOR=$PROJECT_DIR
 PROJECT_COMMON=
-[[ -n "$PROJECT_DIR" ]] &&
-  PROJECT_COMMON=$(wt_git "$PROJECT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+if [[ -z "$PROJECT_ANCHOR" ]]; then
+  # A worktree that is its own repository (git directory == common directory)
+  # has no separate project to name, so it anchors on itself; a linked worktree
+  # must name its project. The operator-only checks below apply either way, so
+  # a git directory another account made or redirected to is still refused.
+  NOPROJ_COMMON=$(wt_git "$WORKTREE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+    NOPROJ_COMMON=$(cd "$NOPROJ_COMMON" 2>/dev/null && pwd -P) || NOPROJ_COMMON=
+  NOPROJ_GITDIR=$(wt_git "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null) &&
+    NOPROJ_GITDIR=$(cd "$NOPROJ_GITDIR" 2>/dev/null && pwd -P) || NOPROJ_GITDIR=
+  [[ -n "$NOPROJ_COMMON" && "$NOPROJ_COMMON" == "$NOPROJ_GITDIR" ]] && PROJECT_ANCHOR=$WORKTREE
+fi
+[[ -n "$PROJECT_ANCHOR" ]] &&
+  PROJECT_COMMON=$(wt_git "$PROJECT_ANCHOR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
   PROJECT_COMMON=$(cd "$PROJECT_COMMON" 2>/dev/null && pwd -P) || PROJECT_COMMON=
 if [[ -z "$PROJECT_COMMON" ]]; then
   echo "error: state/$TASK.meta names no project= git repository ('$PROJECT_DIR'); refusing" >&2
@@ -184,7 +196,7 @@ wt_gitdirs() {  # <worktree>: prints <common> and <gitdir>, one per line, physic
 { IFS= read -r WT_COMMON; IFS= read -r WT_GITDIR; } < <(wt_gitdirs "$WORKTREE")
 if [[ "${WT_COMMON:-}" != "$PROJECT_COMMON" ||
       ( "${WT_GITDIR:-}" != "$PROJECT_COMMON" && "${WT_GITDIR:-}" != "$PROJECT_COMMON"/worktrees/* ) ]]; then
-  echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_DIR' .git; refusing" >&2
+  echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_ANCHOR' .git; refusing" >&2
   exit 1
 fi
 # Before each no-mistakes call: the worktree must still resolve to the git
