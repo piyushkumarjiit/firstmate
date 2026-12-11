@@ -140,10 +140,11 @@ if [[ -z "$WORKTREE" || ! -d "$WORKTREE" ]]; then
 fi
 
 # A pool account can write the worktree and this task's meta, so every git call
-# made here on the worktree ignores fsmonitor and hooks, the meta must name the
-# project, and the worktree's git directories must resolve inside that
-# project's common .git, whose directory entry and config only the operator can
-# write (sudo bin/fm-agy-pool-provision.sh migrates a host where they are still
+# made here on the worktree ignores fsmonitor and hooks, a linked worktree's
+# meta must name its project (a standalone repository anchors on its own .git),
+# and the worktree's git directories must resolve inside that common .git,
+# whose directory entry and config only the operator can write (sudo
+# bin/fm-agy-pool-provision.sh migrates a host where they are still
 # pool-writable).
 wt_git() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$@"; }
 operator_only() {  # <path>: owned by this user, writable by no other user
@@ -160,31 +161,6 @@ operator_only() {  # <path>: owned by this user, writable by no other user
   acl=$(getfacl -s -p -- "$1" 2>/dev/null) || return 1
   [[ -z "$acl" ]]
 }
-PROJECT_DIR=$(sed -n 's/^project=//p' "$META_FILE" | head -n 1)
-PROJECT_ANCHOR=$PROJECT_DIR
-PROJECT_COMMON=
-if [[ -z "$PROJECT_ANCHOR" ]]; then
-  # A worktree that is its own repository (git directory == common directory)
-  # has no separate project to name, so it anchors on itself; a linked worktree
-  # must name its project. The operator-only checks below apply either way, so
-  # a git directory another account made or redirected to is still refused.
-  NOPROJ_COMMON=$(wt_git "$WORKTREE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    NOPROJ_COMMON=$(cd "$NOPROJ_COMMON" 2>/dev/null && pwd -P) || NOPROJ_COMMON=
-  NOPROJ_GITDIR=$(wt_git "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null) &&
-    NOPROJ_GITDIR=$(cd "$NOPROJ_GITDIR" 2>/dev/null && pwd -P) || NOPROJ_GITDIR=
-  [[ -n "$NOPROJ_COMMON" && "$NOPROJ_COMMON" == "$NOPROJ_GITDIR" ]] && PROJECT_ANCHOR=$WORKTREE
-fi
-[[ -n "$PROJECT_ANCHOR" ]] &&
-  PROJECT_COMMON=$(wt_git "$PROJECT_ANCHOR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-  PROJECT_COMMON=$(cd "$PROJECT_COMMON" 2>/dev/null && pwd -P) || PROJECT_COMMON=
-if [[ -z "$PROJECT_COMMON" ]]; then
-  echo "error: state/$TASK.meta names no project= git repository ('$PROJECT_DIR'); refusing" >&2
-  exit 1
-fi
-if ! operator_only "$PROJECT_COMMON" || ! operator_only "$PROJECT_COMMON/config"; then
-  echo "error: project .git '$PROJECT_COMMON' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)" >&2
-  exit 1
-fi
 wt_gitdirs() {  # <worktree>: prints <common> and <gitdir>, one per line, physical paths
   local common gitdir
   common=$(wt_git "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
@@ -194,6 +170,28 @@ wt_gitdirs() {  # <worktree>: prints <common> and <gitdir>, one per line, physic
   printf '%s\n%s\n' "$common" "$gitdir"
 }
 { IFS= read -r WT_COMMON; IFS= read -r WT_GITDIR; } < <(wt_gitdirs "$WORKTREE")
+PROJECT_DIR=$(sed -n 's/^project=//p' "$META_FILE" | head -n 1)
+PROJECT_ANCHOR=$PROJECT_DIR
+PROJECT_COMMON=
+if [[ -n "$PROJECT_ANCHOR" ]]; then
+  PROJECT_COMMON=$(wt_git "$PROJECT_ANCHOR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+    PROJECT_COMMON=$(cd "$PROJECT_COMMON" 2>/dev/null && pwd -P) || PROJECT_COMMON=
+elif [[ -n "$WT_COMMON" && "$WT_COMMON" == "$WT_GITDIR" ]]; then
+  # A worktree that is its own repository (git directory == common directory)
+  # has no separate project to name, so it anchors on itself; a linked worktree
+  # must name its project. The operator-only checks below apply either way, so
+  # a git directory another account made or redirected to is still refused.
+  PROJECT_ANCHOR=$WORKTREE
+  PROJECT_COMMON=$WT_COMMON
+fi
+if [[ -z "$PROJECT_COMMON" ]]; then
+  echo "error: state/$TASK.meta names no project= git repository ('$PROJECT_DIR'); refusing" >&2
+  exit 1
+fi
+if ! operator_only "$PROJECT_COMMON" || ! operator_only "$PROJECT_COMMON/config"; then
+  echo "error: project .git '$PROJECT_COMMON' or its config is writable by another account; refusing. Fix: sudo bin/fm-agy-pool-provision.sh (or chmod go-w and remove other accounts' ACL entries on both)" >&2
+  exit 1
+fi
 if [[ "${WT_COMMON:-}" != "$PROJECT_COMMON" ||
       ( "${WT_GITDIR:-}" != "$PROJECT_COMMON" && "${WT_GITDIR:-}" != "$PROJECT_COMMON"/worktrees/* ) ]]; then
   echo "error: worktree '$WORKTREE' git directory resolves outside project '$PROJECT_ANCHOR' .git; refusing" >&2
