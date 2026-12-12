@@ -24,6 +24,11 @@
 #
 # Exit/output contract (identical shape to bin/fm-arm-pretool-check.sh):
 #   ALLOW - exit 0 and no output.
+#   REWRITE, --claude stdin - when a persistent top-level cd is followed by
+#          more commands, exit 0 with Claude Code PreToolUse hookSpecificOutput
+#          on stdout carrying no permissionDecision and updatedInput set to the
+#          original tool_input with command = "( <original command>\n)", so
+#          Claude's normal permission rules and mode still decide the call.
 #   DENY - exit 2, a Claude-shaped deny object on stderr, and a Grok-shaped
 #          deny object on stdout unless --claude was supplied.
 #   DENY, --cursor - exit 0 and Cursor's own decision object on stdout. Cursor
@@ -182,8 +187,19 @@ DECISION=${POLICY_OUTPUT%%"$TAB"*}
 REST=${POLICY_OUTPUT#*"$TAB"}
 [ "$REST" != "$POLICY_OUTPUT" ] || exit 0
 CODE=${REST%%"$TAB"*}
-REASON=${REST#*"$TAB"}
-[ -n "$CODE" ] && [ -n "$REASON" ] && [ "$REASON" != "$REST" ] || exit 0
+REASON_AND_FLAG=${REST#*"$TAB"}
+[ -n "$CODE" ] && [ -n "$REASON_AND_FLAG" ] && [ "$REASON_AND_FLAG" != "$REST" ] || exit 0
+REASON=${REASON_AND_FLAG%%"$TAB"*}
+REWRITE=""
+if [ "$REASON_AND_FLAG" != "$REASON" ]; then
+  REWRITE=${REASON_AND_FLAG#*"$TAB"}
+fi
+
+if [ "$CLAUDE_MODE" -eq 1 ] && [ "$CMD_SET" -eq 0 ] && [ "$REWRITE" = "rewrite" ]; then
+  REWRITTEN="( $CMD"$'\n'")"
+  printf '%s' "$PAYLOAD" | jq -c --arg cmd "$REWRITTEN" '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(.tool_input + {command:$cmd})}}' 2>/dev/null || exit 0
+  exit 0
+fi
 
 json_escape() {
   printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '

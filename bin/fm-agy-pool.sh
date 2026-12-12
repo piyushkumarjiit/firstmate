@@ -1763,7 +1763,9 @@ for _a in "${AGY_ARGS[@]}"; do
   esac
 done
 
-# Hand read-only gh config only to interactive direct-PR and local-only ship workers.
+# Forward the operator's gh config path to interactive direct-PR and local-only
+# ship workers. Pool accounts cannot read it, so gh and git push from such a
+# worker fail at GitHub login, and the note below says so.
 forward_gh_config() {
   local meta kind mode dir
   (( IS_INTERACTIVE )) || return 0
@@ -1775,6 +1777,9 @@ forward_gh_config() {
   [[ "$kind" == ship && ( "$mode" == direct-PR || "$mode" == local-only ) ]] || return 0
   dir="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}"
   [[ -d "$dir" ]] && FORWARD_ENV+=("GH_CONFIG_DIR=$dir")
+  # Pool accounts hold no GitHub credential and cannot read the operator's gh
+  # login (bin/fm-agy-pool-setup.sh step git-auth), so say so up front.
+  echo "[fm-agy-pool] note: pool accounts hold no GitHub credential; git push and gh pull request commands from this $mode worker fail at GitHub login. Deliver through bin/fm-deliver.sh (no-mistakes), which pushes as the operator." >&2
   return 0
 }
 forward_gh_config
