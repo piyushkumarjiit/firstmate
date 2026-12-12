@@ -992,6 +992,89 @@ test_agy_direct_pr_routes_through_launcher_with_pool_config() {
   pass "fm-spawn: a direct-PR agy ship routes through the pool launcher when a pool config exists"
 }
 
+test_agy_pool_spawn_shares_operator_0600_commit_editmsg_in_reused_gitdir() {
+  local id rec out rc pc gitdir
+  if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and an agents group"
+    return
+  fi
+  id="agy-poolreused-$$"
+  rec=$(make_agy_spawn_case poolreused "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  gitdir=$(git -C "$WT_DIR" rev-parse --path-format=absolute --git-dir)
+  setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  ( umask 077 && printf 'draft\n' > "$gitdir/COMMIT_EDITMSG" )
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "pool agy ship must spawn on reused gitdir: $out"
+  getfacl -p "$gitdir/COMMIT_EDITMSG" | grep -qE '^group:agents:rw-($|[[:space:]]+#effective:rw-)' \
+    || fail "reused gitdir 0600 COMMIT_EDITMSG lacks effective group:agents:rw-: $(getfacl -p "$gitdir/COMMIT_EDITMSG")"
+  pass "fm-spawn: reused gitdir 0600 COMMIT_EDITMSG gets effective group:agents:rw- at pool spawn"
+}
+
+test_operator_file_created_after_grant_inherits_agents_access() {
+  local id rec out rc pc gitdir acl
+  if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and an agents group"
+    return
+  fi
+  id="agy-poolinherit-$$"
+  rec=$(make_agy_spawn_case poolinherit "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  gitdir=$(git -C "$WT_DIR" rev-parse --path-format=absolute --git-dir)
+  setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "pool agy ship must spawn: $out"
+  rm -f "$gitdir/COMMIT_EDITMSG"
+  ( umask 077 && git -C "$WT_DIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "x" )
+  acl=$(getfacl -p "$gitdir/COMMIT_EDITMSG")
+  printf '%s\n' "$acl" | grep -q '^group:agents:rw' || fail "new COMMIT_EDITMSG lacks group:agents:rw: $acl"
+  printf '%s\n' "$acl" | grep -q '#effective:---' && fail "new COMMIT_EDITMSG has masked-off effective access: $acl"
+  pass "fm-spawn: operator COMMIT_EDITMSG created after grant inherits effective group:agents:rw-"
+}
+
+test_mkstemp_file_after_grant_is_repaired_by_next_spawn_grant() {
+  local id rec out rc pc gitdir tmpf acl
+  if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and an agents group"
+    return
+  fi
+  id="agy-poolmkstemp-$$"
+  rec=$(make_agy_spawn_case poolmkstemp "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  gitdir=$(git -C "$WT_DIR" rev-parse --path-format=absolute --git-dir)
+  setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "initial pool agy ship must spawn: $out"
+  # mkstemp creates mode 0600, which sets mask::--- under the default ACL.
+  tmpf=$(mktemp "$gitdir/mkstemp-test.XXXXXX")
+  acl=$(getfacl -p "$tmpf")
+  printf '%s\n' "$acl" | grep -q '^mask::---$' || fail "expected mask::--- on mkstemp 0600 file: $acl"
+  local id2="${id}-b"
+  mkdir -p "$HOME_DIR/data/$id2"
+  cp "$HOME_DIR/data/$id/"*.md "$HOME_DIR/data/$id2/"
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id2" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "second pool agy ship must spawn: $out"
+  acl=$(getfacl -p "$tmpf")
+  printf '%s\n' "$acl" | grep -qE '^group:agents:rw[-x]($|[[:space:]]+#effective:rw[-x])' \
+    || fail "next spawn grant must repair mkstemp file to effective group:agents:rw: $acl"
+  rm -f "$tmpf"
+  pass "fm-spawn: mkstemp 0600 file gets mask::--- after grant and is repaired by next spawn grant"
+}
+
 test_agy_pool_spawn_grants_project_worktrees_to_pool_group() {
   local id rec out rc pc gitdir
   if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
@@ -1256,6 +1339,9 @@ test_agy_missing_binary_refuses_before_pane_creation
 test_agy_pool_route_requires_real_pool_config
 test_agy_direct_pr_routes_through_launcher_with_pool_config
 test_agy_pool_spawn_grants_project_worktrees_to_pool_group
+test_agy_pool_spawn_shares_operator_0600_commit_editmsg_in_reused_gitdir
+test_operator_file_created_after_grant_inherits_agents_access
+test_mkstemp_file_after_grant_is_repaired_by_next_spawn_grant
 test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account() {
   local id rec sm_home out rc meta
   id="agy-secondmate-p7-$$"

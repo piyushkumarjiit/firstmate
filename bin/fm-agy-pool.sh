@@ -1469,6 +1469,8 @@ mirror_trust() {
 
 # Keep shared agents-group access on task state, inbox, data, and git files
 # written through mktemp+mv by either the pool worker or the operator.
+# Operator-owned git-dir files are covered by the spawn-time grant
+# (bin/fm-spawn.sh agy_pool_grant_worktrees).
 keep_group_access() {
   local home task=${FM_TASK_ID:-}
   [[ -n "$task" ]] || return 0

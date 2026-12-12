@@ -799,7 +799,9 @@ agy_pool_configured() {
 # shared agents group's grant once the project's last worktree is pruned; give
 # worktrees/ and everything in it (this worktree's directory included) the
 # same group grant bin/fm-agy-pool.sh gives task temp roots. Only a git
-# directory directly under that operator-owned worktrees/ is granted.
+# directory directly under that operator-owned worktrees/ is granted. Files
+# created later with mode 0600 (`mkstemp` then `rename`) in the git dir get a
+# `---` ACL mask and are not shared; only the next spawn's grant repairs them.
 agy_pool_grant_worktrees() {  # <worktree>
   local common gitdir
   command -v setfacl >/dev/null 2>&1 || return 0
