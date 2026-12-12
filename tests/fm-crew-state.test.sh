@@ -7255,6 +7255,7 @@ test_failed_at_pr_step_with_contained_recorded_pr_reads_done() {
   meta_after=$(cat "$d/state/pr1.meta")
   assert_contains "$out" "state: done" "contained recorded open PR should read done: $out"
   assert_contains "$out" "PR open: https://github.com/o/r/pull/35" "should name PR open and URL: $out"
+  assert_contains "$out" "pr=https://github.com/o/r/pull/35" "done reading should publish the recorded PR as its pr field: $out"
   [ "$meta_before" = "$meta_after" ] || fail "crew-state must not modify meta"
   pass "failed at pr step with contained recorded open PR reads done"
 }
@@ -7277,6 +7278,7 @@ test_failed_at_pr_step_with_merge_receipt_reads_merged() {
   out=$(FM_CREW_STATE_NO_FORGE=1 FM_HOME="$d" run_crew_state "$d" pr2)
   assert_contains "$out" "state: done" "merge receipt should read done even with NO_FORGE: $out"
   assert_contains "$out" "PR merged: https://github.com/o/r/pull/35" "should name PR merged: $out"
+  assert_contains "$out" "pr=https://github.com/o/r/pull/35" "merged reading should publish the recorded PR as its pr field: $out"
   pass "failed at pr step with merge receipt reads PR merged"
 }
 

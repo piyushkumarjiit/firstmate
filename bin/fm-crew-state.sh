@@ -975,10 +975,12 @@ nm_reclassify_failed_run_at_pr_step() {
     case "$disposition" in
       "run passed: PR open")
         RUN_STATE="done"
+        RUN_BOUND_PR=$pr_url
         RUN_DETAIL="validated; PR opened outside the pipeline: PR open: $pr_url"
         ;;
       "run passed: PR merged")
         RUN_STATE="done"
+        RUN_BOUND_PR=$pr_url
         RUN_DETAIL="validated; PR opened outside the pipeline: PR merged: $pr_url"
         ;;
       *)
@@ -1360,6 +1362,7 @@ if [ "$HAVE_RUN" = 1 ]; then
   RUN_STATE=working
   RUN_DETAIL=""
   RUN_PR=""
+  RUN_BOUND_PR=""
   CI_STEP_STATUS=""
   CI_LOG_STATE=""
   RUN_STATUS=""
@@ -1534,7 +1537,7 @@ if [ "$HAVE_RUN" = 1 ]; then
           completed|failed|cancelled) TERMINAL_PR=$NEWEST_PR ;;
         esac
       elif [ "$NEWEST_ROW_AGREES" = 1 ] || [ -z "$NEWEST_STATUS" ]; then
-        TERMINAL_PR=$RUN_PR
+        TERMINAL_PR=${RUN_PR:-$RUN_BOUND_PR}
       fi
       ;;
   esac
