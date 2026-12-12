@@ -156,18 +156,8 @@ run_digest_and_update() {
 
   now=$(date +%s)
   date_str=$(TZ=UTC0 date -u +%Y-%m-%d 2>/dev/null || TZ=UTC0 date +%Y-%m-%d)
-  flags=(
-    --date "$date_str"
-    --days "$FM_OPTIMIZER_LOOKBACK_DAYS"
-    --max-proposals "$FM_OPTIMIZER_MAX_PROPOSALS"
-    --min-occurrences "$FM_OPTIMIZER_MIN_OCCURRENCES"
-    --min-manual-approvals "$FM_OPTIMIZER_MIN_MANUAL_APPROVALS"
-    --min-failed-minutes "$FM_OPTIMIZER_MIN_FAILED_MINUTES"
-  )
-  [ "$FM_OPTIMIZER_SRC_DRIVE_LOGS" = "true" ] && flags+=(--drive-logs) || flags+=(--no-drive-logs)
-  [ "$FM_OPTIMIZER_SRC_PIPELINE_SPEND" = "true" ] && flags+=(--pipeline-spend) || flags+=(--no-pipeline-spend)
-  [ "$FM_OPTIMIZER_SRC_NO_MISTAKES_DB" = "true" ] && flags+=(--no-mistakes-db) || flags+=(--no-no-mistakes-db)
-  [ "$FM_OPTIMIZER_SRC_FLEET_LEDGER" = "true" ] && flags+=(--fleet-ledger) || flags+=(--no-fleet-ledger)
+  fm_optimizer_config_digest_flags >/dev/null
+  flags=(--date "$date_str" "${FM_OPTIMIZER_DIGEST_FLAGS[@]}")
 
   write_state_atomic last_status=failed "last_failed_at=$now" 'last_error=digest did not complete (timed out or interrupted)'
   err_file=$(umask 077; mktemp "$STATE/.optimizer-digest-err.XXXXXX")

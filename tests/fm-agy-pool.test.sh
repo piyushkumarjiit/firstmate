@@ -2355,6 +2355,169 @@ EOF
   pass "--release ends only the named task's pool agy processes"
 }
 
+make_argv_pool_fixture() {  # <name> -> prints fixture_dir
+  local fdir="$TMP_ROOT/$1"
+  mkdir -p "$fdir/bin" "$fdir/state" "$fdir/tmp"
+  printf '%s\n%s\n' gpro1 gpro2 > "$fdir/pool.conf"
+  printf '%s\n' "$fdir"
+  cat > "$fdir/bin/id" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-u" ]]; then exec /usr/bin/id "$@"; fi
+exit 0
+EOF
+  cat > "$fdir/bin/fake-pgrep" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  cat > "$fdir/bin/setfacl" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${FM_TEST_SETFACL_FAIL:-0}" == "1" ]]; then exit 1; fi
+exit 0
+EOF
+  cat > "$fdir/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+TARGET_USER=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n|-H) shift ;;
+    -u) TARGET_USER="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
+if [[ "${1:-}" == "test" ]]; then exit 0; fi
+if [[ -n "${FM_TEST_SUDO_LOG:-}" ]]; then
+  for a in "$@"; do
+    printf '%d\t%s\n' "$(LC_ALL=C printf '%s' "$a" | wc -c | tr -d ' ')" "${a:0:120}" >> "$FM_TEST_SUDO_LOG"
+    if [[ "$a" == FM_AGY_ARGV_DIR=* ]]; then
+      printf '%s\n' "${a#FM_AGY_ARGV_DIR=}" > "${FM_TEST_SUDO_LOG}.argvdir"
+    fi
+  done
+  printf -- '---\n' >> "$FM_TEST_SUDO_LOG"
+fi
+SUDO_TARGET_USER="$TARGET_USER" exec "$@"
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+  exit 0
+fi
+if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  exit 0
+fi
+if [[ -n "${FM_TEST_AGY_CALLS:-}" ]]; then
+  n=0
+  [[ -f "$FM_TEST_AGY_CALLS" ]] && n=$(cat "$FM_TEST_AGY_CALLS")
+  n=$((n + 1))
+  printf '%s\n' "$n" > "$FM_TEST_AGY_CALLS"
+  if [[ -n "${FM_TEST_AGY_OUT_PREFIX:-}" ]]; then
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--prompt-interactive" || "$1" == "-p" ]]; then
+        printf '%s' "${2:-}" > "${FM_TEST_AGY_OUT_PREFIX}.${n}"
+        break
+      fi
+      shift
+    done
+  fi
+  if [[ "${FM_TEST_AGY_QUOTA_FIRST:-0}" == "1" && "$n" -eq 1 ]]; then
+    echo "Error: RESOURCE_EXHAUSTED. Your quota will reset in 10s." >&2
+    exit 1
+  fi
+fi
+exit 0
+EOF
+  chmod +x "$fdir/bin/id" "$fdir/bin/fake-pgrep" "$fdir/bin/setfacl" "$fdir/bin/sudo" "$fdir/bin/agy"
+}
+
+test_pool_launch_keeps_long_args_off_sudo_argv() {
+  local fdir prompt_file prompt argv_dir max_len
+  fdir=$(make_argv_pool_fixture argv_long)
+  prompt_file="$fdir/expected-prompt"
+  python3 - "$prompt_file" <<'PY'
+import sys
+body = ('alpha "quoted" $VAR \\path\nline2\n' * 650) + '\u2063tail\n\n'
+open(sys.argv[1], 'wb').write(body.encode('utf-8'))
+PY
+  prompt=$(cat "$prompt_file")
+  # Command substitution strips trailing newlines; append them back for exact bytes.
+  prompt+=$'\n\n'
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    FM_TEST_AGY_OUT_PREFIX="$fdir/got" \
+    bash "$POOL" --model gemini-3.8-flash-high --prompt-interactive "$prompt" >/dev/null 2>&1 \
+    || fail "pool launch with 20KB prompt failed"
+  max_len=$(awk -F'\t' '/^[0-9]+\t/{if($1>m)m=$1} END{print m+0}' "$fdir/sudo.log")
+  [ "$max_len" -le 512 ] || fail "sudo argv element exceeded 512 bytes: max=$max_len"
+  cmp -s "$prompt_file" "$fdir/got.1" || fail "agy did not receive byte-identical prompt"
+  [ -f "$fdir/sudo.log.argvdir" ] || fail "expected FM_AGY_ARGV_DIR to be passed"
+  argv_dir=$(cat "$fdir/sudo.log.argvdir")
+  [ ! -e "$argv_dir" ] || fail "argv dir was not cleaned up on exit: $argv_dir"
+  pass "pool launch keeps long arguments off sudo argv and delivers exact bytes"
+}
+
+test_pool_launch_retry_after_quota_reuses_argv_files() {
+  local fdir prompt_file prompt
+  fdir=$(make_argv_pool_fixture argv_retry)
+  prompt_file="$fdir/expected-prompt"
+  python3 - "$prompt_file" <<'PY'
+import sys
+body = ('retry-payload $X "q"\n' * 60) + 'end\n\n'
+open(sys.argv[1], 'wb').write(body.encode('utf-8'))
+PY
+  prompt=$(cat "$prompt_file")
+  prompt+=$'\n\n'
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    FM_TEST_AGY_OUT_PREFIX="$fdir/got" FM_TEST_AGY_QUOTA_FIRST=1 \
+    bash "$POOL" --model gemini-3.8-flash-high -p "$prompt" >/dev/null 2>&1 \
+    || fail "pool launch retry after quota failed"
+  [ "$(cat "$fdir/calls")" = "2" ] || fail "expected 2 agy calls on quota rotation, got $(cat "$fdir/calls")"
+  cmp -s "$prompt_file" "$fdir/got.1" || fail "call 1 did not receive byte-identical prompt"
+  cmp -s "$prompt_file" "$fdir/got.2" || fail "call 2 did not receive byte-identical prompt"
+  pass "pool launch retry after quota exhaustion reuses argv files with exact bytes"
+}
+
+test_pool_launch_short_args_unchanged() {
+  local fdir
+  fdir=$(make_argv_pool_fixture argv_short)
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    bash "$POOL" --model gemini-3.8-flash-high --prompt-interactive "short prompt" >/dev/null 2>&1 \
+    || fail "pool launch with short args failed"
+  grep -q 'FM_AGY_ARGV_DIR=' "$fdir/sudo.log" && fail "short args must not use argv files"
+  grep -q "short prompt" "$fdir/sudo.log" || fail "short args must pass directly on sudo argv"
+  pass "pool launch with only short args keeps direct sudo argv"
+}
+
+test_pool_launch_falls_back_when_setfacl_fails() {
+  local fdir prompt_file prompt stderr_out
+  fdir=$(make_argv_pool_fixture argv_fallback)
+  prompt_file="$fdir/expected-prompt"
+  python3 - "$prompt_file" <<'PY'
+import sys
+open(sys.argv[1], 'wb').write(('fallback-' * 80).encode('utf-8'))
+PY
+  prompt=$(cat "$prompt_file")
+  stderr_out=$(TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    FM_TEST_AGY_OUT_PREFIX="$fdir/got" FM_TEST_SETFACL_FAIL=1 \
+    bash "$POOL" --model gemini-3.8-flash-high --prompt-interactive "$prompt" 2>&1 >/dev/null) \
+    || fail "pool launch must fall back when setfacl fails: $stderr_out"
+  cmp -s "$prompt_file" "$fdir/got.1" || fail "fallback launch did not pass exact bytes"
+  printf '%s\n' "$stderr_out" | grep -q 'setfacl failed' || fail "expected stderr fallback notice: $stderr_out"
+  pass "pool launch falls back to direct argv when setfacl fails"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -2395,4 +2558,8 @@ fm_test_run \
   test_neon_and_hydrogen_limits_are_separate_and_neon_stays_neon \
   test_limits_file_and_overrides \
   test_concurrent_launches_cannot_overfill_an_account \
-  test_release_ends_only_the_named_task_agy
+  test_release_ends_only_the_named_task_agy \
+  test_pool_launch_keeps_long_args_off_sudo_argv \
+  test_pool_launch_retry_after_quota_reuses_argv_files \
+  test_pool_launch_short_args_unchanged \
+  test_pool_launch_falls_back_when_setfacl_fails

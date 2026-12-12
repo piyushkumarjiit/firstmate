@@ -15,7 +15,8 @@ set -euo pipefail
 # A classified non-code failure is recorded per head, and `run` refuses a
 # worktree HEAD whose history still contains that recorded head, from the
 # worker's committed SHA up to HEAD, until FM_DELIVER_RETRY=1 acknowledges the
-# cause was fixed.
+# cause was fixed. A run that validated through push and failed only at `pr`
+# is recorded as kind=pr-not-opened.
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -32,6 +33,24 @@ AGY_STATE_DIR="${FM_AGY_STATE_DIR:-/tmp/fm-agy-pool}"
 . "$SCRIPT_DIR/fm-brief-heading-lib.sh"
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+
+dlog_note() {  # <drive_log> <message>
+  printf '%s [fm-deliver] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" >> "$1"
+}
+
+dnote() {  # <message>
+  printf '%s [fm-deliver] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
+}
+
+register_pr() {  # <url> <dlog>
+  local n pause=${FM_DELIVER_PR_CHECK_RETRY_PAUSE:-1}
+  for n in 1 2; do
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_STATE" FM_CONFIG_OVERRIDE="$FM_CONFIG" \
+      "${FM_DELIVER_PR_CHECK:-$SCRIPT_DIR/fm-pr-check.sh}" "$TASK" "$1" >> "$2" 2>&1 && return 0
+    [ "$n" = 2 ] || sleep "$pause"
+  done
+  dlog_note "$2" "PR registration refused for $1; bin/fm-pr-check.sh scan or the supervisor must record it"
+}
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-herdr-task-lib.sh"
 
@@ -293,7 +312,7 @@ elif [[ "$SUBCMD" == "run" ]]; then
       echo "error: worktree HEAD '$ACTUAL_SHA' does not match worker committed SHA '$COMMITTED_SHA' (not a recovered pipeline head)" >&2
       exit 1
     fi
-    echo "[fm-deliver] Proceeding on recovered pipeline head $ACTUAL_SHA (descends from worker committed SHA $EXPECTED_SHA)"
+    dnote "Proceeding on recovered pipeline head $ACTUAL_SHA (descends from worker committed SHA $EXPECTED_SHA)"
   fi
 else
   # For respond, status, sync: HEAD must equal or descend from COMMITTED_SHA
@@ -367,16 +386,16 @@ release_pool_builder_slot() {
   OPEN_KEYS=''
   open=$(pool_builder_open_keys)
   if [[ -n "$open" ]]; then
-    echo "[fm-deliver] not exiting the pool builder: open decision or blocker ($open)" >> "$DRIVE_LOG"
+    dlog_note "$DRIVE_LOG" "not exiting the pool builder: open decision or blocker ($open)"
     return 0
   fi
   control="${FM_DELIVER_CONTROL:-$SCRIPT_DIR/fm-control.sh}"
   out=$(FM_HOME="$FM_HOME" "$control" "$TASK" exit 2>&1) || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     printf '%s\n' "$EXPECTED_SHA" > "$marker"
-    echo "[fm-deliver] pool builder exited to free its account slot: $out" >> "$DRIVE_LOG"
+    dlog_note "$DRIVE_LOG" "pool builder exited to free its account slot: $out"
   else
-    echo "[fm-deliver] could not exit the pool builder (exit $rc); its slot stays held: $out" >> "$DRIVE_LOG"
+    dlog_note "$DRIVE_LOG" "could not exit the pool builder (exit $rc); its slot stays held: $out"
   fi
   return 0
 }
@@ -425,7 +444,7 @@ close_exited_pool_builder_pane() {
   [[ -x "$closer" ]] || return 0
   out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_STATE" FM_DATA_OVERRIDE="$FM_DATA" \
     "$closer" "$TASK" "$EXPECTED_SHA" 2>&1 </dev/null) || true
-  [[ -z "$out" ]] || printf '[fm-deliver] %s\n' "$out" >> "$DRIVE_LOG"
+  [[ -z "$out" ]] || dlog_note "$DRIVE_LOG" "$out"
   return 0
 }
 
@@ -876,7 +895,7 @@ handle_gate_or_outcome() {
       { fm_nm_run_is_executing "$status_toon" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$status_toon"; } &&
       (( attempts < max_reattach )); do
       attempts=$((attempts + 1))
-      echo "[fm-deliver] Run still in progress; reattaching (${attempts}/${max_reattach})" >> "$dlog"
+      dlog_note "$dlog" "Run still in progress; reattaching (${attempts}/${max_reattach})"
       report_herdr_deliver_state working "validating (reattach ${attempts}/${max_reattach})" || true
       close_exited_pool_builder_pane || true
       local run_out="" started=$SECONDS
@@ -913,7 +932,8 @@ handle_gate_or_outcome() {
         [[ -n "$green_head" ]] || green_head=$(wt_git "$wt" rev-parse HEAD 2>/dev/null || true)
         now=$(date +%s)
         echo "done [at=$now]: head $green_head PR $green_pr checks green" >> "$stat_file"
-        echo "[fm-deliver] Outcome 'checks-passed' with PR $green_pr; reported PR-ready" >> "$dlog"
+        dlog_note "$dlog" "Outcome 'checks-passed' with PR $green_pr; reported PR-ready"
+        register_pr "$green_pr" "$dlog"
         report_herdr_deliver_state idle "PR ready, checks green" || true
         return 0
       fi
@@ -957,7 +977,7 @@ handle_gate_or_outcome() {
       local now
       now=$(date +%s)
       echo "needs-decision [at=$now] [key=gate-${gate_step}]: ${gate_findings}" >> "$stat_file"
-      echo "[fm-deliver] Parked at gate '${gate_step}', appended needs-decision to $stat_file" >> "$dlog"
+      dlog_note "$dlog" "Parked at gate '${gate_step}', appended needs-decision to $stat_file"
       report_herdr_deliver_state blocked "waiting on firstmate approval" || true
       return 0
     fi
@@ -1015,13 +1035,13 @@ handle_gate_or_outcome() {
             local now
             now=$(date +%s)
             echo "blocked [at=$now]: unexpected sync action $sync_cmd" >> "$stat_file"
-            echo "[fm-deliver] Unexpected sync command '$sync_cmd'; blocked" >> "$dlog"
+            dlog_note "$dlog" "Unexpected sync command '$sync_cmd'; blocked"
             report_herdr_deliver_state blocked "unexpected sync action" || true
             return 0
             ;;
         esac
 
-        echo "[fm-deliver] Outcome '$outcome'; running sync command: ${sync_argv[*]}" >> "$dlog"
+        dlog_note "$dlog" "Outcome '$outcome'; running sync command: ${sync_argv[*]}"
         nm_guard "$wt" "$stat_file" || return 0
         ( cd "$wt" && "${sync_argv[@]}" ) >> "$dlog" 2>&1 || true
 
@@ -1037,6 +1057,7 @@ handle_gate_or_outcome() {
         now=$(date +%s)
         if [[ -n "$pr_url" && "$pr_url" != "null" && "$pr_url" != '""' ]]; then
           echo "done [at=$now]: head $final_head PR $pr_url" >> "$stat_file"
+          register_pr "$pr_url" "$dlog"
           report_herdr_deliver_state idle "PR ready" || true
         else
           echo "done [at=$now]: pushed $final_head" >> "$stat_file"
@@ -1053,7 +1074,7 @@ handle_gate_or_outcome() {
         failovers=$((failovers + 1))
         local now
         now=$(date +%s)
-        echo "[fm-deliver] Quota exhausted for $adv_role model '$adv_old'; restarting on same head with fallback '$adv_new'" >> "$dlog"
+        dlog_note "$dlog" "Quota exhausted for $adv_role model '$adv_old'; restarting on same head with fallback '$adv_new'"
         echo "working [at=$now]: $adv_role model $adv_old exhausted; failing over to $adv_new" >> "$stat_file"
 
         nm_guard "$wt" "$stat_file" || return 0
@@ -1072,7 +1093,7 @@ handle_gate_or_outcome() {
         fi
         export_role_env
         log_offset=$(wc -c < "$dlog" 2>/dev/null || echo 0)
-        echo "[fm-deliver] Restarting axi run in $wt with ${adv_role}=$adv_new" >> "$dlog"
+        dlog_note "$dlog" "Restarting axi run in $wt with ${adv_role}=$adv_new"
         report_herdr_deliver_state working "failover to $adv_new" || true
         nm_guard "$wt" "$stat_file" || return 0
         ( cd "$wt" && no-mistakes axi run --intent "$INTENT" "${RUN_EXTRA_ARGS[@]}" ) >> "$dlog" 2>&1 || true
@@ -1083,10 +1104,21 @@ handle_gate_or_outcome() {
     if [[ -n "$outcome" ]] || ! fm_nm_run_is_executing "$status_toon"; then
       local now
       now=$(date +%s)
+      if [[ "$outcome" == failed ]] && fm_nm_run_failed_only_at_pr "$status_toon"; then
+        local pushed pr_err
+        pushed=$(fm_nm_strip_quotes "$(fm_nm_field "$status_toon" head_sha)")
+        pr_err=$(fm_nm_strip_quotes "$(fm_nm_field "$status_toon" error)")
+        pr_err=${pr_err:0:160}
+        printf 'head=%s\nkind=pr-not-opened\n' "$ACTUAL_SHA" > "$BLOCKER_FILE"
+        echo "blocked [at=$now]: validated through push (head ${pushed:-$ACTUAL_SHA}); PR not opened${pr_err:+: $pr_err}; open it from the pushed branch and record it with bin/fm-pr-check.sh $TASK <url>, or fix the cause and retry with FM_DELIVER_RETRY=1" >> "$stat_file"
+        dlog_note "$dlog" "Non-code failure (pr-not-opened); validated through push, PR not opened"
+        report_herdr_deliver_state blocked "PR not opened" || true
+        return 0
+      fi
       if classify_blocker "$status_toon" "$dlog" "$log_offset"; then
         printf 'head=%s\nkind=%s\n' "$ACTUAL_SHA" "$BLOCKER_KIND" > "$BLOCKER_FILE"
         echo "blocked [at=$now]: $BLOCKER_TEXT; run not restarted" >> "$stat_file"
-        echo "[fm-deliver] Non-code failure ($BLOCKER_KIND); not restarting the run" >> "$dlog"
+        dlog_note "$dlog" "Non-code failure ($BLOCKER_KIND); not restarting the run"
         report_herdr_deliver_state blocked "$BLOCKER_KIND" || true
       elif [[ -n "$outcome" ]]; then
         echo "blocked [at=$now]: outcome $outcome" >> "$stat_file"
@@ -1399,7 +1431,7 @@ resolve_open_gate_if_present() {
     printf '%s\n' ${resolved_lines[@]+"${resolved_lines[@]}"} >> "$sfile"
   fi
   for k in $open_gate_key_list; do
-    echo "[fm-deliver] Resolved gate '${k}': $note" >> "$dlog"
+    dlog_note "$dlog" "Resolved gate '${k}': $note"
   done
 }
 
@@ -1458,7 +1490,7 @@ case "$SUBCMD" in
 
     export_role_env
     LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
-    echo "[fm-deliver] Running respond in $WORKTREE: no-mistakes axi respond ${NORM_ARGS[*]}" >> "$DRIVE_LOG"
+    dlog_note "$DRIVE_LOG" "Running respond in $WORKTREE: no-mistakes axi respond ${NORM_ARGS[*]}"
     respond_rc=0
     # Responding can take a full fix round, so the tab shows working for it.
     report_herdr_deliver_state working "responding" || true
@@ -1470,9 +1502,9 @@ case "$SUBCMD" in
       # advances unattended. Only a run that has demonstrably left the answered
       # gate is closed and driven on; otherwise the gate stays open.
       if respond_run_left_gate "$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)" "$STATUS_FILE"; then
-        echo "[fm-deliver] respond exited $respond_rc but the run left the answered gate; resolving it and continuing" >> "$DRIVE_LOG"
+        dlog_note "$DRIVE_LOG" "respond exited $respond_rc but the run left the answered gate; resolving it and continuing"
       else
-        echo "[fm-deliver] respond failed (exit $respond_rc); leaving the gate open" >> "$DRIVE_LOG"
+        dlog_note "$DRIVE_LOG" "respond failed (exit $respond_rc); leaving the gate open"
         report_herdr_deliver_state blocked "respond failed (exit $respond_rc)" || true
         exit "$respond_rc"
       fi
@@ -1488,7 +1520,7 @@ case "$SUBCMD" in
         { fm_nm_run_is_executing "$post_status" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$post_status"; }; then
         # shellcheck disable=SC2094 # the background watcher reads the drive-log slice and appends its own progress to it
         ( handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET" ) </dev/null >> "$DRIVE_LOG" 2>&1 &
-        echo "[fm-deliver] Run still executing after respond; watching it in background (PID $!), logging to $DRIVE_LOG" >> "$DRIVE_LOG"
+        dlog_note "$DRIVE_LOG" "Run still executing after respond; watching it in background (PID $!), logging to $DRIVE_LOG"
       else
         handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET"
       fi
@@ -1511,7 +1543,7 @@ case "$SUBCMD" in
       RUN_EXTRA_ARGS=("$@")
       export_role_env
       LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
-      echo "[fm-deliver] Starting axi run in $WORKTREE with intent: $INTENT" >> "$DRIVE_LOG"
+      dlog_note "$DRIVE_LOG" "Starting axi run in $WORKTREE with intent: $INTENT"
       nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
       ( cd "$WORKTREE" && no-mistakes axi run --intent "$INTENT" "$@" ) >> "$DRIVE_LOG" 2>&1 || true
       handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET"
@@ -1532,14 +1564,14 @@ case "$SUBCMD" in
     if [[ "${FM_DELIVER_FOREGROUND:-0}" == "1" ]]; then
       export_role_env
       LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
-      echo "[fm-deliver] Running axi run in foreground..."
+      dnote "Running axi run in foreground..."
       nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
       ( cd "$WORKTREE" && no-mistakes axi run --intent "$INTENT" "${RUN_EXTRA_ARGS[@]}" ) >> "$DRIVE_LOG" 2>&1 || true
       handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET"
     else
       "$0" "$TASK" run --background-worker "$INTENT" "${RUN_EXTRA_ARGS[@]}" </dev/null >> "$DRIVE_LOG" 2>&1 &
       BG_PID=$!
-      echo "[fm-deliver] Started no-mistakes axi run in background (PID $BG_PID), logging to $DRIVE_LOG"
+      dnote "Started no-mistakes axi run in background (PID $BG_PID), logging to $DRIVE_LOG"
     fi
     ;;
 esac
