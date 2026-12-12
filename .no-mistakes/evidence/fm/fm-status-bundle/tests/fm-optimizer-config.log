@@ -1,0 +1,11 @@
+1..8
+ok - missing FM_HOME and FM_CONFIG_OVERRIDE reports error to caller
+ok - absent config/optimizer.json defaults to off
+ok - valid enabled=false stays off
+ok - weekly minimal config populates all defaults
+ok - monthly cadence defaults lookback_days to 30
+ok - custom thresholds, dispatch_hint, partial sources, and digest flags
+ok - rejects malformed JSON, unknown keys, invalid types/bounds, and symlinks
+ok - digest flags from config helper are accepted by fm-optimizer-digest.sh
+FM_TEST_COMPLETE
+EXIT=0 secs=6

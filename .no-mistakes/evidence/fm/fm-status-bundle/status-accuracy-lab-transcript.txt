@@ -1,0 +1,35 @@
+
+===== S1 deliver: run validated through push, failed only at pr =====
+2026-12-12T21:38:11Z [fm-deliver] Running axi run in foreground...
+fm-deliver exit=0
+--- state/demo.status (tail) ---
+done [at=1000]: committed 2f313cdf9aef8b1cc08b9d272f0a07e6242fef83
+blocked [at=1797111492]: validated through push (head 2f313cdf9aef8b1cc08b9d272f0a07e6242fef83); PR not opened: step pr failed: gh pr create: Resource not accessible by personal access token; open it from the pushed branch and record it with bin/fm-pr-check.sh demo <url>, or fix the cause and retry with FM_DELIVER_RETRY=1
+--- state/demo.nm-blocker ---
+head=2f313cdf9aef8b1cc08b9d272f0a07e6242fef83
+kind=pr-not-opened
+--- drive.log [fm-deliver] lines ---
+2026-12-12T21:38:11Z [fm-deliver] builder pane skipped: not a herdr task
+2026-12-12T21:38:12Z [fm-deliver] Non-code failure (pr-not-opened); validated through push, PR not opened
+
+===== S1b status reader after delivery (no PR recorded) =====
+state: blocked · source: run-step · validated through push; PR not opened: step pr failed: gh pr create: Resource not accessible by personal access token
+
+===== S1c blind rerun on same head is refused =====
+error: the last run stopped on a non-code failure (pr-not-opened); fix the cause and rerun with FM_DELIVER_RETRY=1 bin/fm-deliver.sh demo run rather than restarting from scratch
+fm-deliver exit=1
+
+===== S2 hand-opened PR recorded (pr= real merged PR #35, pr_head descends from validated head) =====
+state: done · source: run-step · validated; PR opened outside the pipeline: PR merged: https://github.com/piyushkumarjiit/firstmate/pull/35 · status-log superseded (run done) · pr=https://github.com/piyushkumarjiit/firstmate/pull/35
+
+===== S3 recorded PR that does NOT contain the validated head =====
+state: blocked · source: run-step · validated through push; PR not opened by this run; recorded PR https://github.com/piyushkumarjiit/firstmate/pull/35 does not contain the validated head
+
+===== S4 recorded PR closed without merging (gh stub answers CLOSED) =====
+state: blocked · source: run-step · validated through push; recorded PR https://github.com/o/r/pull/7: PR closed
+
+===== S5 adversarial: code failure (test step) with a recorded open-looking PR stays failed =====
+state: failed · source: run-step · run failed · status-log superseded (run failed)
+
+===== S6 newer completed run beats the old PR-not-opened run (ledger row) =====
+state: done · source: run-step · run completed · status-log superseded (run done) · pr=https://github.com/piyushkumarjiit/firstmate/pull/35

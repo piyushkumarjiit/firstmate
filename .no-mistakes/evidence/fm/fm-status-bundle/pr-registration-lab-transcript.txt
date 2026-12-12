@@ -1,0 +1,25 @@
+===== S7 deliver: run passed with a PR -> done line + registration through real bin/fm-pr-check.sh =====
+2026-12-12T21:39:07Z [fm-deliver] Running axi run in foreground...
+fm-deliver exit=0
+--- status tail ---
+done [at=1797111547]: head 9e7b46fd17f1cd47a108a22cbd3ec3eac317e058 PR https://github.com/piyushkumarjiit/firstmate/pull/35
+--- drive.log new lines ---
+2026-12-12T21:39:07Z [fm-deliver] builder pane skipped: not a herdr task
+pipeline: run requested
+2026-12-12T21:39:07Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/demo.check.sh
+--- meta after ---
+pr=https://github.com/piyushkumarjiit/firstmate/pull/35
+pr_head=03c3c5843aba7794fd9a055476b5d7cd92295e04
+contributions.check-trust
+contributions.check.sh
+demo.check.sh
+demo.pr-poll
+demo.pr-poll-registration
