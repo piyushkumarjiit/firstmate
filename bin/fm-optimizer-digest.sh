@@ -14,10 +14,10 @@
 #     [--fleet-ledger | --no-fleet-ledger]
 #     [--dry-run]
 #
-# Known limitation: drive.log windowing is by file mtime because fm-deliver
-# lines carry no timestamps, so a log touched in the window is counted in full
-# and a long-lived task can re-count older events, while a --date backfill
-# leaves out any log still being written after the window ended.
+# Known limitation: legacy unstamped drive.log lines written before fm-deliver
+# added UTC timestamp prefixes still fall back to whole-file mtime windowing.
+# Stamped lines (and any unstamped tool output following them) are windowed by
+# event timestamp, while files whose mtime precedes the window start are skipped.
 #
 # Exit status:
 #   0  digest built cleanly (stdout: status=..., digest_md=..., digest_json=...,
@@ -268,6 +268,7 @@ if src_spend and spend_path.is_file() and not spend_path.is_symlink():
     except OSError:
         sources_status["pipeline_spend"] = "unavailable: read error"
 
+STAMP_RE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) \[fm-deliver\]")
 PARK_RE = re.compile(r"\[fm-deliver\]\s+Parked at gate '([^']+)'")
 RESOLVED_RE = re.compile(r"\[fm-deliver\]\s+Resolved gate '([^']+)':\s*(.+)$")
 RESPOND_RE = re.compile(r"\[fm-deliver\]\s+Running respond in (.+?):\s+no-mistakes axi respond\b.*--action(?:=|\s+)(\S+)")
@@ -294,13 +295,14 @@ if src_drive and data_dir.is_dir():
         if not lp.is_file() or lp.is_symlink():
             continue
         try:
-            if not in_window(lp.stat().st_mtime):
+            mtime = lp.stat().st_mtime
+            if mtime < cutoff_epoch:
                 continue
             lines = lp.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
+        legacy_in_window = in_window(mtime)
         task_id = lp.parent.name
-        drive_task_ids.add(task_id)
         repo = task_to_repo.get(task_id) or repo_from_meta(task_id)
         if not repo:
             for ln in lines:
@@ -313,9 +315,33 @@ if src_drive and data_dir.is_dir():
         last_parked_keys: list[tuple[str, str, str, str]] = []
         approve_pending: tuple[str, str] | None = None
         approval_done = False
+        cur_epoch: float | None = None
+        cur_in_win = legacy_in_window
+        saw_in_window = False
         for ln in lines:
-            for m_rid in DRIVE_RUN_ID_RE.finditer(ln):
-                drive_run_ids.add(m_rid.group(1))
+            m_stamp = STAMP_RE.match(ln)
+            if m_stamp:
+                parsed_ep = parse_iso_epoch(m_stamp.group(1))
+                if parsed_ep is not None:
+                    new_in_win = in_window(parsed_ep)
+                    if cur_in_win and not new_in_win:
+                        if approve_pending:
+                            credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
+                        for desc, raw, _action in pending:
+                            add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+                        pending.clear()
+                        last_parked_keys.clear()
+                        approve_pending, approval_done = None, False
+                    elif not cur_in_win and new_in_win:
+                        pending.clear()
+                        last_parked_keys.clear()
+                        approve_pending, approval_done = None, False
+                    cur_epoch = parsed_ep
+                    cur_in_win = new_in_win
+            if cur_in_win:
+                saw_in_window = True
+                for m_rid in DRIVE_RUN_ID_RE.finditer(ln):
+                    drive_run_ids.add(m_rid.group(1))
             m_hdr = TOON_HDR_RE.match(ln)
             if m_hdr:
                 cols = [c.strip() for c in m_hdr.group(2).split(",")]
@@ -325,33 +351,39 @@ if src_drive and data_dir.is_dir():
                 findings_left = int(m_hdr.group(1))
                 continue
             if findings_left > 0:
-                parts = ln.strip().split(",", desc_idx) if desc_idx >= 0 else []
-                if len(parts) > desc_idx >= 0:
-                    tail = parts[desc_idx].rsplit(",", desc_tail)
-                    desc = tail[0].strip().strip('"')
-                    if action_idx < 0:
-                        action = None
-                    elif action_idx < desc_idx:
-                        action = parts[action_idx].strip()
-                    elif action_idx > desc_idx and len(tail) > action_idx - desc_idx:
-                        action = tail[action_idx - desc_idx].strip()
-                    else:
-                        action = None
-                    action = (action or "").strip('"') or None
-                    pending.append((desc, ln.strip(), action))
+                if cur_in_win:
+                    parts = ln.strip().split(",", desc_idx) if desc_idx >= 0 else []
+                    if len(parts) > desc_idx >= 0:
+                        tail = parts[desc_idx].rsplit(",", desc_tail)
+                        desc = tail[0].strip().strip('"')
+                        if action_idx < 0:
+                            action = None
+                        elif action_idx < desc_idx:
+                            action = parts[action_idx].strip()
+                        elif action_idx > desc_idx and len(tail) > action_idx - desc_idx:
+                            action = tail[action_idx - desc_idx].strip()
+                        else:
+                            action = None
+                        action = (action or "").strip('"') or None
+                        pending.append((desc, ln.strip(), action))
                 findings_left -= 1
                 continue
             m_park = PARK_RE.search(ln)
             if m_park:
-                if approve_pending:
-                    credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
-                last_step, last_parked_keys = m_park.group(1), []
-                approve_pending, approval_done = None, False
-                for desc, raw, action in (pending or [(f"parked at gate {last_step}", ln.strip(), "ask-user")]):
-                    k = add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
-                    if action is None or action.lower() == "ask-user":
-                        last_parked_keys.append(k)
-                pending.clear()
+                if cur_in_win:
+                    if approve_pending:
+                        credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
+                    last_step, last_parked_keys = m_park.group(1), []
+                    approve_pending, approval_done = None, False
+                    for desc, raw, action in (pending or [(f"parked at gate {last_step}", ln.strip(), "ask-user")]):
+                        k = add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+                        if action is None or action.lower() == "ask-user":
+                            last_parked_keys.append(k)
+                    pending.clear()
+                else:
+                    last_step = m_park.group(1)
+                continue
+            if not cur_in_win:
                 continue
             m_resp = RESPOND_RE.search(ln)
             if m_resp:
@@ -374,10 +406,13 @@ if src_drive and data_dir.is_dir():
             m_err = ERR_LINE_RE.match(ln)
             if m_err:
                 add_event(repo, "drive_log", last_step, (m_err.group(1) or ln).strip(), occ=1, task_id=task_id, excerpt=ln.strip())
-        if approve_pending:
-            credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
-        for desc, raw, _action in pending:
-            add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+        if cur_in_win:
+            if approve_pending:
+                credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
+            for desc, raw, _action in pending:
+                add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+        if saw_in_window:
+            drive_task_ids.add(task_id)
 
 def known_col(cols: set[str], name: str) -> str | None:
     return name if name in cols else None

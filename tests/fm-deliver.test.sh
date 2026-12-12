@@ -2500,6 +2500,36 @@ EOF
   pass "same-second fix responds count separately and a replayed line adds nothing"
 }
 
+test_drive_log_own_lines_are_utc_stamped() {
+  local sha tdir dlog
+  sha=$(setup_fixture task_dlog_stamp)
+  tdir="$TMP_ROOT/task_dlog_stamp"
+  dlog="$tdir/data/task_dlog_stamp/drive.log"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<'EOF2'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "axi run")
+    printf 'raw-tool-output-line\n'
+    ;;
+  "axi status")
+    printf 'run:\n  id: "01S"\n  status: awaiting_approval\ngate:\n  step: review\n  summary: "check"\n'
+    ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dlog_stamp run >/dev/null 2>&1 || true
+  grep -qx 'raw-tool-output-line' "$dlog" || fail "raw tool output line must stay unstamped: $(cat "$dlog")"
+  local bad
+  bad=$(grep '\[fm-deliver\]' "$dlog" | grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z \[fm-deliver\] ' || true)
+  [ -z "$bad" ] || fail "every [fm-deliver] line must be UTC-stamped: $bad"
+  grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z \[fm-deliver\] Parked at gate' "$dlog" \
+    || fail "expected stamped Parked at gate line: $(cat "$dlog")"
+  pass "drive.log own [fm-deliver] lines are UTC-stamped while raw tool output is unchanged"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -2557,4 +2587,5 @@ fm_test_run \
   test_run_refuses_blocker_at_intermediate_head \
   test_status_reports_fix_rounds_and_escalation_hint \
   test_status_counts_one_fix_round_per_respond_across_gate_keys \
-  test_status_counts_same_second_fix_responds_as_separate_rounds
+  test_status_counts_same_second_fix_responds_as_separate_rounds \
+  test_drive_log_own_lines_are_utc_stamped
