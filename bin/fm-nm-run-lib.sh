@@ -694,8 +694,8 @@ fm_nm_run_progress() {  # <toon-output>
 
 # 0 when the run in captured `axi status` TOON $1 validated through push and
 # failed only at the `pr` step (no code or CI failure). Requires positive proof
-# of both `push,completed` and `pr,failed`; allows `rebase,skipped` and trailing
-# `ci` in `pending|skipped|cancelled`. Shared by fm-crew-state.sh and fm-deliver.sh.
+# of both `push,completed` and `pr,failed`; allows any `skipped` step before `pr`
+# and trailing `ci` in `pending|skipped|cancelled`. Shared by fm-crew-state.sh and fm-deliver.sh.
 fm_nm_run_failed_only_at_pr() {  # <toon-output>
   local names=() statuses=() total i step st saw_push=0 saw_pr_failed=0 after_pr=0
   while IFS= read -r i; do names+=("$(fm_nm_trim "$i")"); done < <(fm_nm_table_column "$1" steps step)
@@ -718,7 +718,6 @@ fm_nm_run_failed_only_at_pr() {  # <toon-output>
         continue
         ;;
       skipped)
-        [ "$step" = rebase ] || return 1
         continue
         ;;
       failed)

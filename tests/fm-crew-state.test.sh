@@ -7315,6 +7315,21 @@ test_failed_at_pr_step_without_recorded_pr_reads_blocked_not_opened() {
   pass "failed at pr step without recorded PR reads blocked not opened"
 }
 
+test_failed_at_pr_step_with_skipped_document_reads_blocked_not_opened() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-doc-skipped)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr4s.meta" "window=fm:fm-pr4s" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha" | sed 's/^  document,completed$/  document,skipped/; s/^  rebase,completed$/  rebase,skipped/')"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr4s)
+  assert_contains "$out" "state: blocked" "skipped document step must still read blocked: $out"
+  assert_contains "$out" "validated through push; PR not opened" "detail must explain PR not opened: $out"
+  pass "failed at pr step with skipped document step reads blocked not opened"
+}
+
 test_failed_at_pr_step_uncontained_recorded_pr_reads_blocked() {
   reset_fakes
   local d out run_sha other_sha
@@ -7509,14 +7524,16 @@ test_held_green_done_still_uses_done_branch_of_rule_2b() {
 test_failed_only_at_pr_shape_matrix() {
   # shellcheck source=bin/fm-nm-run-lib.sh
   . "$ROOT/bin/fm-nm-run-lib.sh"
-  local ok_rebase_skip ok_ci_cancel bad_no_push bad_two_fail bad_ci_done bad_empty
+  local ok_rebase_skip ok_doc_skip ok_ci_cancel bad_no_push bad_two_fail bad_ci_done bad_empty
   ok_rebase_skip=$'steps[4]{step,status}:\n  intent,completed\n  rebase,skipped\n  push,completed\n  pr,failed'
+  ok_doc_skip=$'steps[9]{step,status}:\n  intent,completed\n  rebase,skipped\n  review,completed\n  test,completed\n  document,skipped\n  lint,completed\n  push,completed\n  pr,failed\n  ci,pending'
   ok_ci_cancel=$'steps[4]{step,status}:\n  intent,completed\n  push,completed\n  pr,failed\n  ci,cancelled'
   bad_no_push=$'steps[2]{step,status}:\n  intent,completed\n  pr,failed'
   bad_two_fail=$'steps[4]{step,status}:\n  intent,completed\n  test,failed\n  push,completed\n  pr,failed'
   bad_ci_done=$'steps[4]{step,status}:\n  intent,completed\n  push,completed\n  pr,failed\n  ci,completed'
   bad_empty=''
   fm_nm_run_failed_only_at_pr "$ok_rebase_skip" || fail "rebase,skipped must be accepted"
+  fm_nm_run_failed_only_at_pr "$ok_doc_skip" || fail "document,skipped before pr must be accepted"
   fm_nm_run_failed_only_at_pr "$ok_ci_cancel" || fail "ci,cancelled must be accepted"
   fm_nm_run_failed_only_at_pr "$bad_no_push" && fail "missing push,completed must be rejected"
   fm_nm_run_failed_only_at_pr "$bad_two_fail" && fail "two failed steps must be rejected"
@@ -7529,6 +7546,7 @@ test_failed_at_pr_step_with_contained_recorded_pr_reads_done
 test_failed_at_pr_step_with_merge_receipt_reads_merged
 test_failed_at_pr_step_open_pr_no_forge_reads_blocked
 test_failed_at_pr_step_without_recorded_pr_reads_blocked_not_opened
+test_failed_at_pr_step_with_skipped_document_reads_blocked_not_opened
 test_failed_at_pr_step_uncontained_recorded_pr_reads_blocked
 test_failed_at_pr_step_missing_pr_head_object_reads_blocked
 test_failed_at_pr_step_closed_pr_reads_blocked
