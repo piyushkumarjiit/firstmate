@@ -1307,6 +1307,75 @@ test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account() {
   pass "fm-spawn: a secondmate on a pool home keeps the plain launcher and refuses --account"
 }
 
+test_agy_start_wait_default_outlasts_old_30s_window() {
+  local id rec out rc count_file real_tmux
+  id="agy-wait-outlast-$$"
+  rec=$(make_agy_spawn_case waitoutlast "$id")
+  read_agy_spawn_record "$rec"
+  count_file="$CASE_DIR/capture.count"
+  printf '0\n' > "$count_file"
+  real_tmux="$CASE_DIR/tmux-real"
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ]; then
+  n=\$(cat "$count_file")
+  n=\$((n + 1))
+  printf '%s\n' "\$n" > "$count_file"
+  if [ "\$n" -le 65 ]; then
+    printf 'shell starting\n$ \n'
+  else
+    printf 'Generating...\n└ Tip: press f to see the full diff.\n\nesc to cancel                                Gemini 3.8 Flash · low\n'
+  fi
+  exit 0
+fi
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  rc=0
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_POLL_INTERVAL=0 FM_AGY_READY_TIMEOUT=15 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  expect_code 0 "$rc" "agy start wait must outlast the old 60-poll cap ($out)"
+  [ "$(cat "$count_file")" -ge 66 ] || fail "expected at least 66 polls before busy: $(cat "$count_file")"
+  pass "fm-spawn: agy start wait outlasts the old 60-poll window when FM_AGY_READY_POLLS is unset"
+}
+
+test_agy_start_wait_timeout_message_names_seconds() {
+  local id rec out rc
+  id="agy-wait-msg-$$"
+  rec=$(make_agy_spawn_case waitmsg "$id")
+  read_agy_spawn_record "$rec"
+  rc=0
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_FAKE_AGY_IGNORE_TRUST=1 FM_FAKE_AGY_ANSWER=stuck \
+    FM_AGY_POLL_INTERVAL=0.1 FM_AGY_READY_TIMEOUT=2 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "stuck agy start must fail on timeout"
+  assert_contains "$out" "did not start processing its brief after the folder-trust dialog was answered" \
+    "timeout message must preserve existing substring"
+  assert_contains "$out" "(waited 2s)" "timeout message must append waited seconds"
+  pass "fm-spawn: agy start wait timeout message appends waited seconds"
+}
+
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring
 test_agy_pool_routes_scout_and_local_only_through_the_launcher
@@ -1314,3 +1383,5 @@ test_agy_account_flag_names_validates_and_records_a_pool_account
 test_agy_account_flag_refuses_bad_accounts_without_fallback
 test_agy_spawn_beyond_pool_capacity_exits_75_before_any_pane
 test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account
+test_agy_start_wait_default_outlasts_old_30s_window
+test_agy_start_wait_timeout_message_names_seconds

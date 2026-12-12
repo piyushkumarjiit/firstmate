@@ -6257,6 +6257,7 @@ opencode2_wait_for_delivery() {
 # answered; on an unregistered path it keeps polling for the dialog instead.
 AGY_TRUST_DIALOG='Do you trust the contents of this project?'
 AGY_TRUST_ANSWERED=0
+AGY_WAIT_SECS=120
 
 agy_capture() {
   fm_backend_rendered_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
@@ -6273,9 +6274,20 @@ agy_pane_is_working() {  # <plain-pane-capture>
   return 1
 }
 
+# The default wait is 120s because pool launches are paced; FM_AGY_READY_POLLS
+# remains an optional poll-count cap when set.
 agy_wait_for_working() {
-  local pane i=0 max=${FM_AGY_READY_POLLS:-60} interval=${FM_AGY_POLL_INTERVAL:-0.5}
-  while [ "$i" -lt "$max" ]; do
+  local pane i=0 max=${FM_AGY_READY_POLLS:-} interval=${FM_AGY_POLL_INTERVAL:-0.5}
+  local timeout=${FM_AGY_READY_TIMEOUT:-120} deadline
+  case "$timeout" in
+    ''|0|*[!0-9]*) timeout=120 ;;
+  esac
+  AGY_WAIT_SECS=$timeout
+  deadline=$((SECONDS + timeout))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if [ -n "$max" ] && [ "$i" -ge "$max" ]; then
+      break
+    fi
     pane=$(agy_capture)
     if agy_pane_shows_trust_dialog "$pane"; then
       if [ "$AGY_TRUST_ANSWERED" -eq 0 ]; then
@@ -6286,7 +6298,10 @@ agy_wait_for_working() {
       agy_pane_is_working "$pane" && return 0
     fi
     i=$((i + 1))
-    [ "$i" -ge "$max" ] || sleep "$interval"
+    if [ -n "$max" ] && [ "$i" -ge "$max" ]; then
+      break
+    fi
+    [ "$SECONDS" -ge "$deadline" ] || sleep "$interval"
   done
   return 1
 }
@@ -8595,11 +8610,11 @@ fi
 if [ "$HARNESS" = agy ]; then
   if ! agy_wait_for_working; then
     if [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
-      agy_spawn_fail "agy did not start processing its brief after the folder-trust dialog was answered in window $T"
+      agy_spawn_fail "agy did not start processing its brief after the folder-trust dialog was answered in window $T (waited ${AGY_WAIT_SECS}s)"
     elif [ "$AGY_TRUST_PREREGISTERED" -eq 1 ]; then
-      agy_spawn_fail "agy did not start processing its brief in the pre-trusted worktree in window $T"
+      agy_spawn_fail "agy did not start processing its brief in the pre-trusted worktree in window $T (waited ${AGY_WAIT_SECS}s)"
     else
-      agy_spawn_fail "agy never showed its folder-trust dialog on an unregistered worktree in window $T, so the brief could not be confirmed to run there"
+      agy_spawn_fail "agy never showed its folder-trust dialog on an unregistered worktree in window $T, so the brief could not be confirmed to run there (waited ${AGY_WAIT_SECS}s)"
     fi
     exit 1
   fi
