@@ -187,6 +187,16 @@
 #      reading that row could not be bound to, so a single line never labels one
 #      run's outcome with another run's identity, and never asserts a second,
 #      earlier run the unbindable row does not prove.
+#   2c. Validated-through-push run whose only failed step is `pr`
+#      (fm_nm_run_failed_only_at_pr): a code or CI failure stays failed. When
+#      meta pr= is recorded and pr_head= contains the run's head_sha via
+#      `git merge-base --is-ancestor` (binding trusts meta pr_head like every
+#      other meta field, because state/ is pool-writable), passed_pr_detail
+#      gives current disposition: open or merged reports done, while closed,
+#      unknown, unreadable, or forge-read-skipped reports blocked. Without a
+#      bound PR, the reading is blocked (validated through push; PR not opened).
+#      Every blocked result from this rule sets RUN_TERMINAL=failed so rule 2b
+#      and the ledger cross-check still run, and rule 3 still runs first.
 #   3. Reconcile the status log through fm-classify-lib.sh's status_current_line:
 #      open decisions survive unrelated events and continuation prose cannot
 #      hide a declaration. Ship/scout terminal declarations supersede stale log
@@ -941,6 +951,50 @@ nm_reclassify_failed_run_as_held_green() {
   return 0
 }
 
+nm_failed_run_is_validated_pr_only() {
+  fm_nm_run_failed_only_at_pr "$RUN_OUT"
+}
+
+nm_reclassify_failed_run_at_pr_step() {
+  nm_failed_run_is_validated_pr_only || return 1
+  local pr_url pr_head run_head err disposition
+  pr_url=$(meta_value pr)
+  pr_head=$(meta_value pr_head)
+  run_head=$(strip_quotes "$(nm_field head_sha)")
+  err=$(strip_quotes "$(nm_field error)")
+  err=${err:0:160}
+  if [ -z "$pr_url" ]; then
+    RUN_STATE=blocked
+    RUN_TERMINAL=failed
+    RUN_DETAIL="validated through push; PR not opened${err:+: $err}"
+    return 0
+  fi
+  if [ -n "$pr_head" ] && [ -n "$run_head" ] \
+    && git -C "$WT" -c core.fsmonitor=false -c core.hooksPath=/dev/null merge-base --is-ancestor "$run_head" "$pr_head" >/dev/null 2>&1; then
+    disposition=$(passed_pr_detail)
+    case "$disposition" in
+      "run passed: PR open")
+        RUN_STATE="done"
+        RUN_DETAIL="validated; PR opened outside the pipeline: PR open: $pr_url"
+        ;;
+      "run passed: PR merged")
+        RUN_STATE="done"
+        RUN_DETAIL="validated; PR opened outside the pipeline: PR merged: $pr_url"
+        ;;
+      *)
+        RUN_STATE=blocked
+        RUN_TERMINAL=failed
+        RUN_DETAIL="validated through push; recorded PR $pr_url: ${disposition#run passed: }"
+        ;;
+    esac
+    return 0
+  fi
+  RUN_STATE=blocked
+  RUN_TERMINAL=failed
+  RUN_DETAIL="validated through push; PR not opened by this run; recorded PR $pr_url does not contain the validated head"
+  return 0
+}
+
 # 0 when an explicit probe proves the shared daemon down: `no-mistakes daemon
 # status` is the canonical down-probe (the same one fm-brief.sh hands crews
 # before a blocked append) and exits non-zero when the daemon is not running.
@@ -1362,7 +1416,9 @@ if [ "$HAVE_RUN" = 1 ]; then
         passed-with-skips) RUN_STATE="done"; RUN_DETAIL="$(passed_pr_detail) (publication/CI verification skipped)" ;;
         checks-passed) RUN_STATE="done"; RUN_DETAIL="checks green: PR ready for review" ;;
         failed)
-          if nm_reclassify_failed_run_as_held_green; then :; else
+          if nm_reclassify_failed_run_as_held_green; then :
+          elif nm_reclassify_failed_run_at_pr_step; then :
+          else
             RUN_STATE=failed; RUN_DETAIL="run failed"
           fi ;;
         cancelled)
@@ -1397,7 +1453,9 @@ if [ "$HAVE_RUN" = 1 ]; then
         running|fixing) RUN_STATE=working; RUN_DETAIL="validating ($status)" ;;
         completed)      RUN_STATE="done"; RUN_DETAIL="run completed" ;;
         failed)
-          if nm_reclassify_failed_run_as_held_green; then :; else
+          if nm_reclassify_failed_run_as_held_green; then :
+          elif nm_reclassify_failed_run_at_pr_step; then :
+          else
             RUN_STATE=failed; RUN_DETAIL="run failed"
           fi ;;
         cancelled)
@@ -1448,8 +1506,9 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
+  [ -n "${RUN_TERMINAL:-}" ] || case "$RUN_STATE" in done|failed) RUN_TERMINAL=$RUN_STATE ;; esac
   TERMINAL_PR=""
-  case "$RUN_STATE" in
+  case "${RUN_TERMINAL:-}" in
     done|failed)
       runs_list_once
       NEWEST_ROW=$(fm_nm_runs_newest_for_branch "$CREW_BRANCH" "$RUNS_LIST")
@@ -1522,7 +1581,11 @@ if [ "$HAVE_RUN" = 1 ]; then
             RUN_DETAIL="$RUN_DETAIL${SEP}status-log superseded by active run"
           fi
         else
-          RUN_DETAIL="$RUN_DETAIL${SEP}status-log superseded (run $RUN_STATE)"
+          if [ "$LOG_VERB" = blocked ] && [ "$RUN_STATE" = blocked ]; then
+            :
+          else
+            RUN_DETAIL="$RUN_DETAIL${SEP}status-log superseded (run $RUN_STATE)"
+          fi
         fi
       fi
       ;;
@@ -1534,9 +1597,9 @@ if [ "$HAVE_RUN" = 1 ]; then
   RUN_DETAIL="$RUN_DETAIL$RUN_ID_FIELD"
 
   # Apply the terminal-reading precedence contract owned by header rule 2b.
-  if { [ "$RUN_STATE" = "failed" ] || [ "$RUN_STATE" = "done" ]; } \
+  if { [ "${RUN_TERMINAL:-}" = "failed" ] || [ "${RUN_TERMINAL:-}" = "done" ]; } \
     && [ "$RUN_SOURCE" != coarse ]; then
-    if [ "$RUN_STATE" = "failed" ]; then
+    if [ "${RUN_TERMINAL:-}" = "failed" ]; then
       case "$LEDGER_STATUS" in
         completed)
           SUPERSEDED_DETAIL="run superseded by a newer completed run on this branch (earlier $READING_DETAIL)"

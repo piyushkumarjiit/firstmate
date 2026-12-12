@@ -15,7 +15,8 @@ set -euo pipefail
 # A classified non-code failure is recorded per head, and `run` refuses a
 # worktree HEAD whose history still contains that recorded head, from the
 # worker's committed SHA up to HEAD, until FM_DELIVER_RETRY=1 acknowledges the
-# cause was fixed.
+# cause was fixed. A run that validated through push and failed only at `pr`
+# is recorded as kind=pr-not-opened.
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -39,6 +40,16 @@ dlog_note() {  # <drive_log> <message>
 
 dnote() {  # <message>
   printf '%s [fm-deliver] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
+}
+
+register_pr() {  # <url> <dlog>
+  local n pause=${FM_DELIVER_PR_CHECK_RETRY_PAUSE:-1}
+  for n in 1 2; do
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_STATE" FM_CONFIG_OVERRIDE="$FM_CONFIG" \
+      "${FM_DELIVER_PR_CHECK:-$SCRIPT_DIR/fm-pr-check.sh}" "$TASK" "$1" >> "$2" 2>&1 && return 0
+    [ "$n" = 2 ] || sleep "$pause"
+  done
+  dlog_note "$2" "PR registration refused for $1; bin/fm-pr-check.sh scan or the supervisor must record it"
 }
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-herdr-task-lib.sh"
@@ -922,6 +933,7 @@ handle_gate_or_outcome() {
         now=$(date +%s)
         echo "done [at=$now]: head $green_head PR $green_pr checks green" >> "$stat_file"
         dlog_note "$dlog" "Outcome 'checks-passed' with PR $green_pr; reported PR-ready"
+        register_pr "$green_pr" "$dlog"
         report_herdr_deliver_state idle "PR ready, checks green" || true
         return 0
       fi
@@ -1045,6 +1057,7 @@ handle_gate_or_outcome() {
         now=$(date +%s)
         if [[ -n "$pr_url" && "$pr_url" != "null" && "$pr_url" != '""' ]]; then
           echo "done [at=$now]: head $final_head PR $pr_url" >> "$stat_file"
+          register_pr "$pr_url" "$dlog"
           report_herdr_deliver_state idle "PR ready" || true
         else
           echo "done [at=$now]: pushed $final_head" >> "$stat_file"
@@ -1091,6 +1104,17 @@ handle_gate_or_outcome() {
     if [[ -n "$outcome" ]] || ! fm_nm_run_is_executing "$status_toon"; then
       local now
       now=$(date +%s)
+      if [[ "$outcome" == failed ]] && fm_nm_run_failed_only_at_pr "$status_toon"; then
+        local pushed pr_err
+        pushed=$(fm_nm_strip_quotes "$(fm_nm_field "$status_toon" head_sha)")
+        pr_err=$(fm_nm_strip_quotes "$(fm_nm_field "$status_toon" error)")
+        pr_err=${pr_err:0:160}
+        printf 'head=%s\nkind=pr-not-opened\n' "$ACTUAL_SHA" > "$BLOCKER_FILE"
+        echo "blocked [at=$now]: validated through push (head ${pushed:-$ACTUAL_SHA}); PR not opened${pr_err:+: $pr_err}; open it from the pushed branch and record it with bin/fm-pr-check.sh $TASK <url>, or fix the cause and retry with FM_DELIVER_RETRY=1" >> "$stat_file"
+        dlog_note "$dlog" "Non-code failure (pr-not-opened); validated through push, PR not opened"
+        report_herdr_deliver_state blocked "PR not opened" || true
+        return 0
+      fi
       if classify_blocker "$status_toon" "$dlog" "$log_offset"; then
         printf 'head=%s\nkind=%s\n' "$ACTUAL_SHA" "$BLOCKER_KIND" > "$BLOCKER_FILE"
         echo "blocked [at=$now]: $BLOCKER_TEXT; run not restarted" >> "$stat_file"

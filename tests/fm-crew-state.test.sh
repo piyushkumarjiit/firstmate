@@ -7227,4 +7227,318 @@ test_live_ledger_row_after_selection_reports_unknown
 test_unverifiable_run_selection_reports_unknown
 test_legacy_conflicting_run_records_report_unknown
 
+pr_only_failed_toon() {  # <branch> <head_sha> [outcome_line] [extra_steps] [err]
+  local br=$1 sha=$2 oc=${3:-"outcome: failed"} extra=${4:-""} err=${5:-"step pr failed: gh pr create: Resource not accessible by personal access token"}
+  printf 'run:\n  id: "01M9F55GZ82ZCZT31TQ7E2PK73"\n  branch: %s\n  status: failed\n  head: %s\n  head_sha: %s\n  error: "%s"\n%s\nsteps[9]{step,status}:\n  intent,completed\n  rebase,completed\n  review,completed\n  test,completed\n  document,completed\n  lint,completed\n  push,completed\n  pr,failed\n  ci,pending\n%s' \
+    "$br" "${sha:0:8}" "$sha" "$err" "$oc" "$extra"
+}
+
+test_failed_at_pr_step_with_contained_recorded_pr_reads_done() {
+  reset_fakes
+  local d out run_sha pr_sha meta_before meta_after
+  d=$(new_case pr-only-bound-open)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  git -C "$d/wt" commit -q --allow-empty -m "descendant"
+  pr_sha=$(git -C "$d/wt" rev-parse HEAD)
+  git -C "$d/wt" branch pr-tip "$pr_sha"
+  git -C "$d/wt" reset -q --hard "$run_sha"
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr1.meta" "window=fm:fm-pr1" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/35" "pr_head=$pr_sha"
+  meta_before=$(cat "$d/state/pr1.meta")
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  FM_FAKE_PR_STATE=OPEN
+  FM_FAKE_PR_MERGED=false
+  FM_FAKE_PR_STATE_AXI=open
+  out=$(FM_HOME="$d" run_crew_state "$d" pr1)
+  meta_after=$(cat "$d/state/pr1.meta")
+  assert_contains "$out" "state: done" "contained recorded open PR should read done: $out"
+  assert_contains "$out" "PR open: https://github.com/o/r/pull/35" "should name PR open and URL: $out"
+  [ "$meta_before" = "$meta_after" ] || fail "crew-state must not modify meta"
+  pass "failed at pr step with contained recorded open PR reads done"
+}
+
+test_failed_at_pr_step_with_merge_receipt_reads_merged() {
+  reset_fakes
+  local d out run_sha pr_sha
+  d=$(new_case pr-only-bound-merged)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  git -C "$d/wt" commit -q --allow-empty -m "descendant"
+  pr_sha=$(git -C "$d/wt" rev-parse HEAD)
+  git -C "$d/wt" branch pr-tip "$pr_sha"
+  git -C "$d/wt" reset -q --hard "$run_sha"
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr2.meta" "window=fm:fm-pr2" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/35" "pr_head=$pr_sha"
+  seed_retired_pr_receipt "$d/state" pr2 "https://github.com/o/r/pull/35"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_CREW_STATE_NO_FORGE=1 FM_HOME="$d" run_crew_state "$d" pr2)
+  assert_contains "$out" "state: done" "merge receipt should read done even with NO_FORGE: $out"
+  assert_contains "$out" "PR merged: https://github.com/o/r/pull/35" "should name PR merged: $out"
+  pass "failed at pr step with merge receipt reads PR merged"
+}
+
+test_failed_at_pr_step_open_pr_no_forge_reads_blocked() {
+  reset_fakes
+  local d out run_sha pr_sha
+  d=$(new_case pr-only-no-forge)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  pr_sha=$run_sha
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr3.meta" "window=fm:fm-pr3" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/35" "pr_head=$pr_sha"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_CREW_STATE_NO_FORGE=1 FM_HOME="$d" run_crew_state "$d" pr3)
+  assert_contains "$out" "state: blocked" "open PR with NO_FORGE reads blocked: $out"
+  assert_contains "$out" "forge read skipped" "detail must explain forge read skipped: $out"
+  pass "failed at pr step with open PR and NO_FORGE reads blocked"
+}
+
+test_failed_at_pr_step_without_recorded_pr_reads_blocked_not_opened() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-no-pr)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr4.meta" "window=fm:fm-pr4" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr4)
+  assert_contains "$out" "state: blocked" "no PR should read blocked: $out"
+  assert_contains "$out" "validated through push; PR not opened" "detail must explain PR not opened: $out"
+  assert_contains "$out" "Resource not accessible by personal access token" "detail must include error: $out"
+  pass "failed at pr step without recorded PR reads blocked not opened"
+}
+
+test_failed_at_pr_step_uncontained_recorded_pr_reads_blocked() {
+  reset_fakes
+  local d out run_sha other_sha
+  d=$(new_case pr-only-uncontained)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  other_sha=$(git -C "$d/wt" rev-parse HEAD)
+  git -C "$d/wt" commit -q --allow-empty -m "newer validated"
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr5.meta" "window=fm:fm-pr5" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/1897" "pr_head=$other_sha"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr5)
+  assert_contains "$out" "state: blocked" "uncontained PR must read blocked: $out"
+  assert_contains "$out" "does not contain the validated head" "detail must explain containment failure: $out"
+  pass "failed at pr step with uncontained recorded PR reads blocked"
+}
+
+test_failed_at_pr_step_missing_pr_head_object_reads_blocked() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-missing-obj)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr6.meta" "window=fm:fm-pr6" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/35" "pr_head=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr6)
+  assert_contains "$out" "state: blocked" "missing pr_head object must read blocked: $out"
+  assert_contains "$out" "does not contain the validated head" "detail must explain unverified containment: $out"
+  pass "failed at pr step with missing pr_head object reads blocked"
+}
+
+test_failed_at_pr_step_closed_pr_reads_blocked() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-closed)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr7.meta" "window=fm:fm-pr7" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/35" "pr_head=$run_sha"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  FM_FAKE_PR_STATE=CLOSED
+  FM_FAKE_PR_MERGED=false
+  FM_FAKE_PR_STATE_AXI=closed
+  out=$(FM_HOME="$d" run_crew_state "$d" pr7)
+  assert_contains "$out" "state: blocked" "closed PR is not delivery: $out"
+  assert_contains "$out" "PR closed" "detail must name PR closed: $out"
+  pass "failed at pr step with closed PR reads blocked"
+}
+
+test_truncated_steps_without_push_completed_stays_failed() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-truncated)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr8.meta" "window=fm:fm-pr8" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS=$(printf 'run:\n  id: "01T"\n  branch: fm/pr-only\n  status: failed\n  head: %s\n  head_sha: %s\noutcome: failed\nsteps[2]{step,status}:\n  intent,completed\n  pr,failed\n' "${run_sha:0:8}" "$run_sha")
+  out=$(FM_HOME="$d" run_crew_state "$d" pr8)
+  assert_contains "$out" "state: failed" "truncated steps without push,completed must stay failed: $out"
+  pass "truncated steps table without push,completed stays failed"
+}
+
+test_failed_at_test_step_with_recorded_pr_stays_failed() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-test-fail)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr9.meta" "window=fm:fm-pr9" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/35" "pr_head=$run_sha"
+  FM_FAKE_AXI_STATUS=$(printf 'run:\n  id: "01TF"\n  branch: fm/pr-only\n  status: failed\n  head: %s\n  head_sha: %s\noutcome: failed\nsteps[3]{step,status}:\n  intent,completed\n  test,failed\n  pr,pending\n' "${run_sha:0:8}" "$run_sha")
+  out=$(FM_HOME="$d" run_crew_state "$d" pr9)
+  assert_contains "$out" "state: failed" "test failure must never be hidden by recorded PR: $out"
+  pass "failed at test step with recorded PR stays failed"
+}
+
+test_failed_at_ci_red_with_recorded_pr_stays_failed() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-ci-red)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr10.meta" "window=fm:fm-pr10" "worktree=$d/wt" "kind=ship" \
+    "pr=https://github.com/o/r/pull/35" "pr_head=$run_sha"
+  FM_FAKE_AXI_STATUS=$(printf 'run:\n  id: "01CR"\n  branch: fm/pr-only\n  status: failed\n  head: %s\n  head_sha: %s\noutcome: failed\nsteps[4]{step,status}:\n  intent,completed\n  push,completed\n  pr,completed\n  ci,failed\n' "${run_sha:0:8}" "$run_sha")
+  FM_FAKE_CI_LOGS="check failed"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr10)
+  assert_contains "$out" "state: failed" "red CI must stay failed: $out"
+  pass "failed at ci red with recorded PR stays failed"
+}
+
+test_pr_not_opened_superseded_by_newer_completed_ledger_row() {
+  reset_fakes
+  local d out run_sha other_sha
+  d=$(new_case pr-only-superseded)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  other_sha="${run_sha:0:8}"
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr11.meta" "window=fm:fm-pr11" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_FAKE_RUNS_LIST="completed fm/pr-only $other_sha 2026-12-10 12:00 https://github.com/o/r/pull/99" FM_HOME="$d" run_crew_state "$d" pr11)
+  assert_contains "$out" "state: done" "newer completed ledger row must supersede blocked PR-not-opened: $out"
+  assert_contains "$out" "pr=https://github.com/o/r/pull/99" "detail must include the newer completed PR: $out"
+  pass "PR-not-opened reading is superseded by a newer completed ledger row"
+}
+
+test_pr_not_opened_with_unbindable_newer_row_reads_unknown() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-unbindable)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr12.meta" "window=fm:fm-pr12" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_FAKE_RUNS_LIST="cancelled fm/pr-only 22222222 2026-12-10 12:00" FM_HOME="$d" run_crew_state "$d" pr12)
+  assert_contains "$out" "state: unknown" "unbindable newer row must yield unknown: $out"
+  pass "PR-not-opened reading with unbindable newer row reads unknown"
+}
+
+test_pr_not_opened_agreeing_blocked_log_has_no_superseded_suffix() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-agree-log)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr13.meta" "window=fm:fm-pr13" "worktree=$d/wt" "kind=ship"
+  printf 'blocked [at=1700000000]: validated through push (head %s); PR not opened\n' "$run_sha" > "$d/state/pr13.status"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr13)
+  assert_contains "$out" "state: blocked" "should read blocked: $out"
+  assert_not_contains "$out" "status-log superseded" "agreeing blocked log must not add superseded suffix: $out"
+  pass "agreeing blocked log on PR-not-opened has no superseded suffix"
+}
+
+test_failed_at_pr_step_daemon_socket_blocker_still_outranks() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-socket)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr14.meta" "window=fm:fm-pr14" "worktree=$d/wt" "kind=ship"
+  printf 'blocked [at=1700000000]: daemon socket refused connection\n' > "$d/state/pr14.status"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha")"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr14)
+  assert_contains "$out" "state: blocked" "socket blocker must stay blocked: $out"
+  assert_contains "$out" "daemon socket down despite attributed run record" "rule 3 socket blocker must outrank: $out"
+  pass "daemon socket blocker still outranks PR-not-opened reading"
+}
+
+test_cancelled_after_pr_step_is_not_reclassified() {
+  reset_fakes
+  local d out run_sha
+  d=$(new_case pr-only-cancelled)
+  make_repo_on_branch "$d/wt" fm/pr-only
+  run_sha=$(git -C "$d/wt" rev-parse HEAD)
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/pr15.meta" "window=fm:fm-pr15" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(pr_only_failed_toon fm/pr-only "$run_sha" "outcome: cancelled")"
+  out=$(FM_HOME="$d" run_crew_state "$d" pr15)
+  assert_contains "$out" "state: unknown" "cancelled run must not be reclassified as PR-not-opened: $out"
+  pass "cancelled run after pr step is not reclassified"
+}
+
+test_held_green_done_still_uses_done_branch_of_rule_2b() {
+  reset_fakes
+  local d out
+  d=$(new_case held-green-2b)
+  make_repo_on_branch "$d/wt" fm/hg
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/hg1.meta" "window=fm:fm-hg1" "worktree=$d/wt" "kind=ship"
+  FM_FAKE_AXI_STATUS="$(run_failed_ci_orphan fm/hg)"
+  FM_FAKE_PR_STATE=OPEN
+  FM_FAKE_PR_MERGED=false
+  FM_FAKE_PR_STATE_AXI=open
+  FM_FAKE_CI_LOGS="all CI checks passed - still monitoring until merged or closed"
+  out=$(FM_FAKE_RUNS_LIST="failed fm/hg 33333333 2026-12-10 12:00" FM_HOME="$d" run_crew_state "$d" hg1)
+  assert_contains "$out" "state: unknown" "held-green done with disagreeing newer failed ledger row stays unknown: $out"
+  pass "held-green done keeps done branch of rule 2b"
+}
+
+test_failed_only_at_pr_shape_matrix() {
+  # shellcheck source=bin/fm-nm-run-lib.sh
+  . "$ROOT/bin/fm-nm-run-lib.sh"
+  local ok_rebase_skip ok_ci_cancel bad_no_push bad_two_fail bad_ci_done bad_empty
+  ok_rebase_skip=$'steps[4]{step,status}:\n  intent,completed\n  rebase,skipped\n  push,completed\n  pr,failed'
+  ok_ci_cancel=$'steps[4]{step,status}:\n  intent,completed\n  push,completed\n  pr,failed\n  ci,cancelled'
+  bad_no_push=$'steps[2]{step,status}:\n  intent,completed\n  pr,failed'
+  bad_two_fail=$'steps[4]{step,status}:\n  intent,completed\n  test,failed\n  push,completed\n  pr,failed'
+  bad_ci_done=$'steps[4]{step,status}:\n  intent,completed\n  push,completed\n  pr,failed\n  ci,completed'
+  bad_empty=''
+  fm_nm_run_failed_only_at_pr "$ok_rebase_skip" || fail "rebase,skipped must be accepted"
+  fm_nm_run_failed_only_at_pr "$ok_ci_cancel" || fail "ci,cancelled must be accepted"
+  fm_nm_run_failed_only_at_pr "$bad_no_push" && fail "missing push,completed must be rejected"
+  fm_nm_run_failed_only_at_pr "$bad_two_fail" && fail "two failed steps must be rejected"
+  fm_nm_run_failed_only_at_pr "$bad_ci_done" && fail "pr,failed followed by ci,completed must be rejected"
+  fm_nm_run_failed_only_at_pr "$bad_empty" && fail "empty table must be rejected"
+  pass "fm_nm_run_failed_only_at_pr accepts and rejects the expected step shapes"
+}
+
+test_failed_at_pr_step_with_contained_recorded_pr_reads_done
+test_failed_at_pr_step_with_merge_receipt_reads_merged
+test_failed_at_pr_step_open_pr_no_forge_reads_blocked
+test_failed_at_pr_step_without_recorded_pr_reads_blocked_not_opened
+test_failed_at_pr_step_uncontained_recorded_pr_reads_blocked
+test_failed_at_pr_step_missing_pr_head_object_reads_blocked
+test_failed_at_pr_step_closed_pr_reads_blocked
+test_truncated_steps_without_push_completed_stays_failed
+test_failed_at_test_step_with_recorded_pr_stays_failed
+test_failed_at_ci_red_with_recorded_pr_stays_failed
+test_pr_not_opened_superseded_by_newer_completed_ledger_row
+test_pr_not_opened_with_unbindable_newer_row_reads_unknown
+test_pr_not_opened_agreeing_blocked_log_has_no_superseded_suffix
+test_failed_at_pr_step_daemon_socket_blocker_still_outranks
+test_cancelled_after_pr_step_is_not_reclassified
+test_held_green_done_still_uses_done_branch_of_rule_2b
+test_failed_only_at_pr_shape_matrix
+
 echo "all fm-crew-state tests passed"

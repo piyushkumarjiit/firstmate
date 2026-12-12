@@ -692,6 +692,48 @@ fm_nm_run_progress() {  # <toon-output>
   printf '%s\t%s\t%s\t%s\t%s\n' "$((done * 100 / total))" "$position" "$total" "$step" "$round"
 }
 
+# 0 when the run in captured `axi status` TOON $1 validated through push and
+# failed only at the `pr` step (no code or CI failure). Requires positive proof
+# of both `push,completed` and `pr,failed`; allows `rebase,skipped` and trailing
+# `ci` in `pending|skipped|cancelled`. Shared by fm-crew-state.sh and fm-deliver.sh.
+fm_nm_run_failed_only_at_pr() {  # <toon-output>
+  local names=() statuses=() total i step st saw_push=0 saw_pr_failed=0 after_pr=0
+  while IFS= read -r i; do names+=("$(fm_nm_trim "$i")"); done < <(fm_nm_table_column "$1" steps step)
+  while IFS= read -r i; do statuses+=("$(fm_nm_strip_quotes "$(fm_nm_trim "$i")")"); done < <(fm_nm_table_column "$1" steps status)
+  total=${#names[@]}
+  [ "$total" -gt 0 ] || return 1
+  for ((i = 0; i < total; i++)); do
+    step=${names[i]}
+    st=${statuses[i]:-}
+    if [ "$after_pr" -eq 1 ]; then
+      [ "$step" = ci ] || return 1
+      case "$st" in
+        pending|skipped|cancelled) continue ;;
+        *) return 1 ;;
+      esac
+    fi
+    case "$st" in
+      completed)
+        [ "$step" = push ] && saw_push=1
+        continue
+        ;;
+      skipped)
+        [ "$step" = rebase ] || return 1
+        continue
+        ;;
+      failed)
+        [ "$step" = pr ] || return 1
+        [ "$saw_pr_failed" -eq 0 ] || return 1
+        saw_pr_failed=1
+        after_pr=1
+        continue
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  [ "$saw_push" -eq 1 ] && [ "$saw_pr_failed" -eq 1 ]
+}
+
 # The branch's NEWEST ledger row as "<status>|<short-sha>|<pr>", or nothing when
 # the branch has no row. The ledger is newest-first and its newest row for a branch
 # IS that branch's current run, which is the same rule
