@@ -819,9 +819,9 @@ if [[ "\${1:-} \${2:-}" == "axi run" ]]; then
     "\${FM_NM_REVIEW_MODEL:-}" "\${FM_NM_REVIEW_ACCOUNT:-}" \
     "\${FM_NM_FIX_MODEL:-}" "\${FM_NM_FIX_ACCOUNT:-}" > "$tdir/env.log"
   FM_HOME="$tdir" FM_AGY_POOL_BIN="$tdir/bin/fake-pool" \
-    "$nm_agy" --account piyushk --model gemini-4-neon-medium -p "Focus findings on risks introduced by changed code"
+    "$nm_agy" --account agy-acct-1 --model gemini-4-neon-medium -p "Focus findings on risks introduced by changed code"
   FM_HOME="$tdir" FM_AGY_POOL_BIN="$tdir/bin/fake-pool" \
-    "$nm_agy" --account piyushk --model gemini-4-neon-medium -p "Fix finding f1"
+    "$nm_agy" --account agy-acct-1 --model gemini-4-neon-medium -p "Fix finding f1"
   exit 0
 elif [[ "\${1:-} \${2:-}" == "axi status" ]]; then
   printf 'run:\n  id: "01ROLES"\n  status: completed\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n'
@@ -848,11 +848,11 @@ EOF
   assert_contains "$pool_out" "--model gemini-4-neon-high" "nm-agy must use FM_NM_REVIEW_MODEL"
   assert_contains "$pool_out" "--account neon_acct" "nm-agy must pass configured review account"
   assert_contains "$pool_out" "--model gemini-4-hydrogen-high" "nm-agy must use FM_NM_FIX_MODEL"
-  # For fix (account omitted in role config), hardcoded --account piyushk must be stripped
+  # For fix (account omitted in role config), hardcoded --account agy-acct-1 must be stripped
   local fix_line
   fix_line=$(grep 'Fix finding f1' <<<"$pool_out" || true)
   [ -n "$fix_line" ] || fail "missing fix call in pool args: $pool_out"
-  assert_not_contains "$fix_line" "piyushk" "omitted role account must strip hardcoded --account so pool can rotate"
+  assert_not_contains "$fix_line" "agy-acct-1" "omitted role account must strip hardcoded --account so pool can rotate"
 
   local roles_file
   roles_file=$(cat "$tdir/state/task_roles.nm-roles" 2>/dev/null || true)
@@ -877,7 +877,7 @@ EOF
   assert_contains "$(cat "$tdir/env.log")" "REVIEW_MODEL= REVIEW_ACCT= FIX_MODEL= FIX_ACCT=" \
     "absent roles must not export FM_NM_* overrides"
   pool_out=$(cat "$tdir/pool-args.log")
-  assert_contains "$pool_out" "--account piyushk --model gemini-4-neon-medium" \
+  assert_contains "$pool_out" "--account agy-acct-1 --model gemini-4-neon-medium" \
     "absent roles must preserve nm-agy legacy model and incoming account"
 
   pass "fm-deliver run resolves roles.review/roles.fix for nm-agy and preserves defaults when absent"
@@ -1278,9 +1278,9 @@ EOF
   )
 
   ( cd "$tdir/nm-wt" && "${clean_env[@]}" \
-    "$nm_agy" --account piyushk --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
+    "$nm_agy" --account agy-acct-1 --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
   ( cd "$tdir/nm-wt" && "${clean_env[@]}" \
-    "$nm_agy" --account piyushk --model wire -p "Fix finding f1" >/dev/null 2>&1 )
+    "$nm_agy" --account agy-acct-1 --model wire -p "Fix finding f1" >/dev/null 2>&1 )
 
   local pool_out review_line fix_line hlog
   pool_out=$(cat "$tdir/pool-args.log")
@@ -1291,11 +1291,11 @@ EOF
     "nm-agy must read the review model from the task role file without env"
   assert_contains "$review_line" "--account fileacct" \
     "nm-agy must read the review account from the task role file without env"
-  assert_not_contains "$review_line" "piyushk" \
+  assert_not_contains "$review_line" "agy-acct-1" \
     "a role-file account must replace the incoming config account"
   assert_contains "$fix_line" "--model gemini-4-hydrogen-file" \
     "nm-agy must read the fix model from the task role file without env"
-  assert_not_contains "$fix_line" "piyushk" \
+  assert_not_contains "$fix_line" "agy-acct-1" \
     "an empty role-file account must strip the incoming config account so the pool can rotate"
 
   hlog=$(cat "$herdr_log")
@@ -1306,9 +1306,9 @@ EOF
   : > "$tdir/pool-args.log"
   : > "$herdr_log"
   ( cd "$tdir/decoy-wt" && "${clean_env[@]}" \
-    "$nm_agy" --account piyushk --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
+    "$nm_agy" --account agy-acct-1 --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
   pool_out=$(cat "$tdir/pool-args.log")
-  assert_contains "$pool_out" "--account piyushk --model gemini-4-neon-medium" \
+  assert_contains "$pool_out" "--account agy-acct-1 --model gemini-4-neon-medium" \
     "a run with no live task must keep the legacy model and incoming account"
   [ ! -s "$herdr_log" ] || fail "a run with no live task must not open a Herdr tab: $(cat "$herdr_log")"
 
