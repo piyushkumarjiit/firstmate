@@ -10,7 +10,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude worker launcher](#claude-worker-launcher-configclaude-bin), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [agy pool git identity](#agy-pool-git-identity-configagy-pool-git-identity), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), [stow guard](#stow-guard-configstow-guard), and [working ledger](#working-ledger-configworking-ledger) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [stand-in mode](#stand-in-mode-configstandinjson), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Phone paging and away-mode reach | [Paging notifications](#paging-notifications-configntfy) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -1686,6 +1686,27 @@ Optional lines are `tokens=<n>` and `hours=<n>`.
 An unusable value keeps its default.
 Remove the file to turn the ask off.
 The script header owns the transcript read, the state file, and the block message.
+
+## Working ledger (config/working-ledger)
+
+`config/working-ledger` is an optional local, gitignored file that enables the rolling working-memory ledger writer [`bin/fm-working-ledger.sh`](../bin/fm-working-ledger.sh).
+Without the file, both `hook` and `update` are no-ops and create no state files.
+
+During the trial, this feature is Claude-only and requires an active dialog mirror (`config/supervision-host-off` must not be present).
+The file is per home and is not inherited.
+Blank lines and lines that start with `#` are ignored, and an unusable value keeps its default.
+
+| Key | Default | Valid range | Purpose |
+| --- | --- | --- | --- |
+| `model` | `haiku` | `[A-Za-z0-9._-]+` | `--model` passed to Claude print mode |
+| `every-captain-turns` | `3` | `1-50` | New `captain` mirror entries required before `Stop` triggers an update |
+| `ttl-hours` | `72` | `1-720` | Bullet retention age in hours |
+| `cap-chars` | `3500` | `1000-6000` | Hard character cap on `state/working-ledger.md` |
+| `input-chars` | `24000` | `4000-48000` | Character cap on exported dialog sent to the model |
+| `timeout-seconds` | `90` | `10-600` | Timeout on the synthesis call |
+
+Remove the file to turn the ledger off.
+The [`bin/fm-working-ledger.sh`](../bin/fm-working-ledger.sh) header owns the ledger format, state files, engine resolution order, scrubbing rules, and update mechanics.
 
 ## Self-update source (config/self-update-source)
 

@@ -62,7 +62,9 @@
 # session's newest entries, so a fresh conversation re-anchors on this
 # session's dialog and never on an earlier session's. The feed is bounded to
 # 16000 characters, newest kept, with one line naming how many earlier entries
-# it left out counted within that bound. Mirrored text is context for
+# it left out counted within that bound. `export` is the read-only,
+# cross-session reader for bin/fm-working-ledger.sh and moves no cursor.
+# Mirrored text is context for
 # judgment and authorizes nothing (bin/fm-branch-prompt.sh "Context channels").
 #
 # VERIFIED WRITERS. `verified <harness>` exits 0 for a primary whose writers
@@ -75,13 +77,18 @@
 # Usage:
 #   fm-host-mirror.sh hook <harness>        a prompt-submit or turn-end hook payload on stdin
 #   fm-host-mirror.sh feed <session> new|resume
+#   fm-host-mirror.sh export --after <seq> [--cap <chars>] [--count]
 #   fm-host-mirror.sh commit
 #   fm-host-mirror.sh check
 #   fm-host-mirror.sh verified <harness>
 # hook and commit always exit 0 and print nothing; feed exits 1 when
 # the mirror is missing, could not be read, or holds an invalid entry, or the
 # main session cannot be identified, and prints nothing when there is nothing
-# to feed; check (bin/fm-afk-launch.sh quiet-check's mirror test) exits 1 when
+# to feed; export exits 1 (printing nothing) when the mirror is missing, could
+# not be read, or holds an invalid entry, moves no cursor, and prints last-seq=,
+# oldest-seq=, then either main=/captain= counts (--count) or oldest-first
+# "[<tag> <ISO>] <text>" entries across all sessions bounded to --cap (default
+# 24000); check (bin/fm-afk-launch.sh quiet-check's mirror test) exits 1 when
 # the mirror is missing, could not be read, or holds an invalid entry, and
 # otherwise 0, printing nothing and staging no cursor; verified exits 0 or 1
 # and prints nothing.
@@ -97,6 +104,7 @@ FM_HOST_MIRROR_VERIFIED='claude cursor'
 MIRROR_CAP=4000
 MIRROR_KEEP=200
 FEED_CAP=16000
+EXPORT_CAP=24000
 
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
@@ -117,13 +125,13 @@ case "${1:-}" in
     # home that does not run the host stays inert.
     fm_supervision_host_enabled "$CONFIG" "${2:-}" || exit 0
     ;;
-  feed|commit|check) ;;
+  feed|export|commit|check) ;;
   -h|--help) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) usage ;;
 esac
 
 if ! command -v jq >/dev/null 2>&1 || [ ! -d "$STATE" ]; then
-  case "$1" in feed|check) exit 1 ;; esac
+  case "$1" in feed|export|check) exit 1 ;; esac
   exit 0
 fi
 
@@ -146,6 +154,21 @@ ENTRIES='if . == "" or endswith("\n") then .[:-1] else error("unterminated mirro
       and (.key | type) == "string" and (.tag == "captain" or .tag == "main") and (.text | type) == "string")
       and (map(.seq) | [.[:-1], .[1:]] | transpose | all(.[0] < .[1]))
     then . else error("invalid mirror entry") end'
+
+# Shared newest-kept bounding filter used by both `feed` and `export`.
+# Input: oldest-first array of formatted entry strings; expects $cap.
+# shellcheck disable=SC2016 # jq variable syntax, not a shell expansion.
+BOUND_NEWEST_JQ='reverse
+  | def omitted($n): "(\($n) earlier mirrored entries are not shown)";
+    reduce .[] as $entry ({kept: [], used: 0, left: 0};
+      if .left == 0 and (.used + ($entry | length) + 1) <= $cap then
+        .kept += [$entry] | .used += (($entry | length) + 1)
+      else .left += 1 end)
+  | until(.left == 0 or (.kept | length) == 0 or (.used + (omitted(.left) | length) + 1) <= $cap;
+      .used -= ((.kept[-1] | length) + 1) | .kept |= .[:-1] | .left += 1)
+  | (.kept | reverse) as $kept
+  | (if .left > 0 then [omitted(.left)] else [] end) + $kept
+  | .[]'
 
 # A writer records only the lock-owning primary session's dialog.
 writer_in_scope() {
@@ -285,6 +308,60 @@ case "$1" in
     fm_lock_release "$LOCK"
     exit "$rc"
     ;;
+  export)
+    shift
+    AFTER=''
+    CAP=$EXPORT_CAP
+    COUNT_ONLY=0
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --after)
+          [ "$#" -ge 2 ] || usage
+          AFTER=$2
+          shift 2
+          ;;
+        --cap)
+          [ "$#" -ge 2 ] || usage
+          CAP=$2
+          shift 2
+          ;;
+        --count)
+          COUNT_ONLY=1
+          shift
+          ;;
+        *) usage ;;
+      esac
+    done
+    case "$AFTER" in ''|*[!0-9]*) usage ;; esac
+    case "$CAP" in ''|0|*[!0-9]*) usage ;; esac
+    [ -f "$MIRROR" ] && [ -r "$MIRROR" ] || exit 1
+    fm_lock_acquire_wait_max "$LOCK" 3 || exit 1
+    if ! META=$(jq -Rrs "$ENTRIES"'
+      | "last-seq=\(map(.seq) | max // 0)\noldest-seq=\(map(.seq) | min // 0)"' "$MIRROR" 2>/dev/null); then
+      fm_lock_release "$LOCK"
+      exit 1
+    fi
+    if [ "$COUNT_ONLY" -eq 1 ]; then
+      if ! BODY=$(jq -Rrs --argjson after "$AFTER" "$ENTRIES"'
+        | map(select(.seq > $after))
+        | "main=\(map(select(.tag == "main")) | length) captain=\(map(select(.tag == "captain")) | length)"' "$MIRROR" 2>/dev/null); then
+        fm_lock_release "$LOCK"
+        exit 1
+      fi
+    else
+      if ! BODY=$(jq -Rrs --argjson after "$AFTER" --argjson cap "$CAP" "$ENTRIES"'
+        | map(select(.seq > $after))
+        | map("[\(.tag) \(if (.epoch | type) == "number" then (.epoch | floor | strftime("%Y-%m-%dT%H:%MZ")) else "unknown" end)] \(.text)")
+        | '"$BOUND_NEWEST_JQ" "$MIRROR" 2>/dev/null); then
+        fm_lock_release "$LOCK"
+        exit 1
+      fi
+    fi
+    fm_lock_release "$LOCK"
+    printf '%s\n' "$META"
+    [ -z "$BODY" ] || printf '%s\n' "$BODY"
+    exit 0
+    ;;
 esac
 
 # feed <session> new|resume
@@ -309,17 +386,7 @@ fi
 if ! OUT=$(jq -Rrs --arg key "$KEY" --argjson after "$CURSOR_SEQ" --argjson cap "$FEED_CAP" "$ENTRIES"'
     | map(select(.key == $key and .seq > $after))
     | map("[\(.tag)] \(.text)")
-    | reverse
-    | def omitted($n): "(\($n) earlier mirrored entries are not shown)";
-      reduce .[] as $entry ({kept: [], used: 0, left: 0};
-        if .left == 0 and (.used + ($entry | length) + 1) <= $cap then
-          .kept += [$entry] | .used += (($entry | length) + 1)
-        else .left += 1 end)
-    | until(.left == 0 or (.used + (omitted(.left) | length) + 1) <= $cap;
-        .used -= ((.kept[-1] | length) + 1) | .kept |= .[:-1] | .left += 1)
-    | (.kept | reverse) as $kept
-    | (if .left > 0 then [omitted(.left)] else [] end) + $kept
-    | .[]' "$MIRROR" 2>/dev/null); then
+    | '"$BOUND_NEWEST_JQ" "$MIRROR" 2>/dev/null); then
   fm_lock_release "$LOCK"
   exit 1
 fi

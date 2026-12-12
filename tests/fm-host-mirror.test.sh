@@ -515,6 +515,60 @@ test_only_proven_writers_are_verified() {
   pass "only Claude and Cursor, the primaries with proven writers, have a verified dialog mirror"
 }
 
+test_export_reads_across_sessions_without_moving_cursor() {
+  local home out count_out cap_out epoch_out
+  home=$(make_home export-cross)
+  printf '1\teng-s1\n' > "$home/state/.host-mirror-cursor"
+  cat > "$home/state/.host-mirror.jsonl" <<'EOF'
+{"seq":1,"epoch":1700000000,"key":"s1","id":"a1","tag":"captain","text":"first session captain"}
+{"seq":2,"epoch":1700000060,"key":"s1","id":"a2","tag":"main","text":"first session main"}
+{"seq":3,"epoch":1700000120,"key":"s2","id":"b1","tag":"captain","text":"second session captain"}
+{"seq":4,"epoch":"bad","key":"s2","id":"b2","tag":"main","text":"second session main"}
+EOF
+  out=$(FM_HOME="$home" "$MIRROR" export --after 1) || fail "export failed"
+  assert_contains "$out" "last-seq=4" "export must report last-seq"
+  assert_contains "$out" "oldest-seq=1" "export must report oldest-seq"
+  assert_contains "$out" "first session main" "export must include entries from session s1"
+  assert_contains "$out" "second session captain" "export must include entries from session s2"
+  assert_contains "$out" "second session main" "export must include entries with non-numeric epoch"
+  assert_contains "$out" "[main unknown] second session main" "non-numeric epoch must render as unknown"
+  if printf '%s\n' "$out" | grep -q "first session captain"; then
+    fail "export must exclude seq <= after"
+  fi
+  assert_equals "1	eng-s1" "$(cat "$home/state/.host-mirror-cursor")" "export must not modify .host-mirror-cursor"
+  [ ! -e "$home/state/.host-mirror-cursor.next" ] || fail "export must not create .host-mirror-cursor.next"
+
+  count_out=$(FM_HOME="$home" "$MIRROR" export --after 1 --count) || fail "export --count failed"
+  assert_contains "$count_out" "main=2 captain=1" "export --count must total main and captain entries after cursor"
+
+  # Tiny cap forces (.kept | length) == 0 in BOUND_NEWEST_JQ without crashing/looping.
+  cap_out=$(FM_HOME="$home" "$MIRROR" export --after 0 --cap 10) || fail "export --cap tiny failed"
+  assert_contains "$cap_out" "last-seq=4" "tiny-cap export must still report last-seq"
+  assert_contains "$cap_out" "(4 earlier mirrored entries are not shown)" "tiny-cap export must report omitted count"
+
+  # Missing mirror -> exit 1, empty stdout.
+  local missing_home
+  missing_home=$(make_home export-missing)
+  if epoch_out=$(FM_HOME="$missing_home" "$MIRROR" export --after 0); then
+    fail "export on missing mirror must exit 1"
+  fi
+  assert_equals "" "$epoch_out" "export on missing mirror must print nothing"
+
+  # Invalid mirror -> exit 1, empty stdout.
+  printf '{not json\n' > "$missing_home/state/.host-mirror.jsonl"
+  if epoch_out=$(FM_HOME="$missing_home" "$MIRROR" export --after 0); then
+    fail "export on invalid mirror must exit 1"
+  fi
+  assert_equals "" "$epoch_out" "export on invalid mirror must print nothing"
+
+  # Usage errors -> exit 2.
+  expect_code 2 "$(FM_HOME="$home" "$MIRROR" export >/dev/null 2>&1; echo $?)" "export without --after must exit 2"
+  expect_code 2 "$(FM_HOME="$home" "$MIRROR" export --after abc >/dev/null 2>&1; echo $?)" "export with bad --after must exit 2"
+  expect_code 2 "$(FM_HOME="$home" "$MIRROR" export --after 0 --cap 0 >/dev/null 2>&1; echo $?)" "export with --cap 0 must exit 2"
+
+  pass "mirror: export reads across sessions without moving the cursor and guards epoch/cap edge cases"
+}
+
 test_every_harness_registration_writes_the_mirror
 test_writers_are_inert_on_a_home_that_opted_out
 test_only_proven_writers_are_verified
@@ -534,3 +588,4 @@ test_feed_bound_includes_its_omitted_note
 test_recycled_lock_pid_is_a_new_main_session
 test_feed_refuses_unfeedable_sequences_and_unterminated_records
 test_recreated_mirror_continues_past_both_cursors
+test_export_reads_across_sessions_without_moving_cursor
