@@ -1,0 +1,7 @@
+1..5
+ok - usage check covers above floor, below floor switch-and-skip, and unparsable fallback
+ok - --usage subcommand behavior: validates args, enforces single active account, prints Gemini usage and logs manual check
+ok - --status subcommand reads usage log without network or agy invocation
+ok - usage log records both group windows at start (usage_check) and end (quota_end) while keeping run summary
+ok - do not launch on an active account whose start reading is at or below the quota floor
+FM_TEST_COMPLETE

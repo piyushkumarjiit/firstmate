@@ -1,0 +1,4 @@
+1..1
+ok - --release ends only the named task's pool agy processes
+FM_TEST_COMPLETE
+tests/zz-tmp-head.sh: line 2372: 1843002 Killed                  FM_AGY_TASK=task-b "$fx/bin/agy" parent "$fx/pid_b"

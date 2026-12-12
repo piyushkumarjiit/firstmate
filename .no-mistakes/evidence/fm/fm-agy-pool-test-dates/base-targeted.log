@@ -1,0 +1,5 @@
+1..5
+not ok - must log skip (missing: 'exhausted until 2026-11-29T20:00:00Z; skipping to next account')
+--- output ---
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro1' (10% remaining, floor=0%)...
+agy ran for gpro1
