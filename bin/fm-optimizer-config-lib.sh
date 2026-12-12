@@ -11,7 +11,7 @@
 #   fm_optimizer_config_load [config_dir]
 #   fm_optimizer_config_is_enabled
 #   fm_optimizer_config_get <key>
-#   fm_optimizer_config_digest_flags
+#   fm_optimizer_config_digest_flags  # emits fm-optimizer-digest.sh's own CLI flags
 #
 # Populated variables after fm_optimizer_config_load:
 #   FM_OPTIMIZER_CONFIG_PATH, FM_OPTIMIZER_CONFIG_PRESENT, FM_OPTIMIZER_CONFIG_ERROR,
@@ -227,15 +227,15 @@ fm_optimizer_config_get() {
 
 fm_optimizer_config_digest_flags() {
   FM_OPTIMIZER_DIGEST_FLAGS=(
-    --lookback-days "$FM_OPTIMIZER_LOOKBACK_DAYS"
+    --days "$FM_OPTIMIZER_LOOKBACK_DAYS"
     --max-proposals "$FM_OPTIMIZER_MAX_PROPOSALS"
     --min-occurrences "$FM_OPTIMIZER_MIN_OCCURRENCES"
     --min-manual-approvals "$FM_OPTIMIZER_MIN_MANUAL_APPROVALS"
     --min-failed-minutes "$FM_OPTIMIZER_MIN_FAILED_MINUTES"
-    --drive-logs "$FM_OPTIMIZER_SRC_DRIVE_LOGS"
-    --pipeline-spend "$FM_OPTIMIZER_SRC_PIPELINE_SPEND"
-    --no-mistakes-db "$FM_OPTIMIZER_SRC_NO_MISTAKES_DB"
-    --fleet-ledger "$FM_OPTIMIZER_SRC_FLEET_LEDGER"
   )
+  [ "$FM_OPTIMIZER_SRC_DRIVE_LOGS" = "true" ] && FM_OPTIMIZER_DIGEST_FLAGS+=(--drive-logs) || FM_OPTIMIZER_DIGEST_FLAGS+=(--no-drive-logs)
+  [ "$FM_OPTIMIZER_SRC_PIPELINE_SPEND" = "true" ] && FM_OPTIMIZER_DIGEST_FLAGS+=(--pipeline-spend) || FM_OPTIMIZER_DIGEST_FLAGS+=(--no-pipeline-spend)
+  [ "$FM_OPTIMIZER_SRC_NO_MISTAKES_DB" = "true" ] && FM_OPTIMIZER_DIGEST_FLAGS+=(--no-mistakes-db) || FM_OPTIMIZER_DIGEST_FLAGS+=(--no-no-mistakes-db)
+  [ "$FM_OPTIMIZER_SRC_FLEET_LEDGER" = "true" ] && FM_OPTIMIZER_DIGEST_FLAGS+=(--fleet-ledger) || FM_OPTIMIZER_DIGEST_FLAGS+=(--no-fleet-ledger)
   printf '%s\n' "${FM_OPTIMIZER_DIGEST_FLAGS[@]}"
 }

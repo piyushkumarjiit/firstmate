@@ -121,7 +121,7 @@ JSON
   assert_eq "$FM_OPTIMIZER_SRC_FLEET_LEDGER" "false" "partial sources fleet_ledger"
   flags_out=$(fm_optimizer_config_digest_flags)
   case "$flags_out" in
-    *"--lookback-days"$'\n'"14"*"--max-proposals"$'\n'"3"*"--pipeline-spend"$'\n'"false"*) ;;
+    *"--days"$'\n'"14"*"--max-proposals"$'\n'"3"*"--no-pipeline-spend"*) ;;
     *) fail "unexpected digest flags output: $flags_out" ;;
   esac
   pass "custom thresholds, dispatch_hint, partial sources, and digest flags"
@@ -184,6 +184,36 @@ test_missing_home_reports_error() {
   pass "missing FM_HOME and FM_CONFIG_OVERRIDE reports error to caller"
 }
 
+test_digest_flags_are_accepted_by_the_digest_cli() {
+  local home="$TMP_ROOT/cli-accept" out_dir="$TMP_ROOT/cli-accept-out"
+  mkdir -p "$home/config" "$home/state" "$home/data" "$out_dir"
+  cat > "$home/config/optimizer.json" <<'JSON'
+{
+  "enabled": true,
+  "cadence": "weekly",
+  "lookback_days": 14,
+  "max_proposals": 3,
+  "thresholds": {
+    "min_occurrences": 4,
+    "min_manual_approvals": 5,
+    "min_failed_minutes": 90
+  },
+  "sources": {
+    "drive_logs": true,
+    "pipeline_spend": false,
+    "no_mistakes_db": true,
+    "fleet_ledger": false
+  }
+}
+JSON
+  FM_HOME="$home" fm_optimizer_config_load || fail "cli-accept config should load"
+  fm_optimizer_config_digest_flags >/dev/null
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    "$ROOT/bin/fm-optimizer-digest.sh" --dry-run --out-dir "$out_dir" "${FM_OPTIMIZER_DIGEST_FLAGS[@]}" >/dev/null \
+    || fail "digest CLI rejected helper flags: ${FM_OPTIMIZER_DIGEST_FLAGS[*]}"
+  pass "digest flags from config helper are accepted by fm-optimizer-digest.sh"
+}
+
 fm_test_run \
   test_missing_home_reports_error \
   test_absent_config_defaults_off \
@@ -191,4 +221,5 @@ fm_test_run \
   test_weekly_minimal_defaults \
   test_monthly_cadence_default_lookback \
   test_custom_overrides_and_digest_flags \
-  test_reject_invalid_configs
+  test_reject_invalid_configs \
+  test_digest_flags_are_accepted_by_the_digest_cli
