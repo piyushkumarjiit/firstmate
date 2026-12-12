@@ -8,6 +8,8 @@ set -euo pipefail
 # ==============================================================================
 # fm-agy-pool.sh
 # Model-aware sticky quota router + live Google quota + local fallback telemetry
+# Long launch arguments travel through an operator-owned file that only the
+# selected account can read, so sudo's log never holds the brief.
 #
 # Environment variables:
 #   POOL_CONF             Pool account list (default /etc/firstmate/gpro-pool.conf)
@@ -1389,11 +1391,13 @@ else
   chmod 0644 "$RUN_LOG" 2>/dev/null || true
 fi
 SCHEMA_COPIES=()
+ARGV_DIR=""
 # shellcheck disable=SC2329 # invoked by EXIT trap below
 cleanup_pool_tmp() {
   [[ "$RUN_LOG_EPHEMERAL" -eq 1 ]] && rm -f "$RUN_LOG"
   (( ${#SCHEMA_COPIES[@]} > 0 )) && rm -f "${SCHEMA_COPIES[@]}"
   [[ -n "${STDIN_BUF:-}" ]] && rm -f "$STDIN_BUF"
+  [[ -n "${ARGV_DIR:-}" ]] && rm -rf -- "$ARGV_DIR"
   store_grant_revoke || true
   return 0
 }
@@ -1822,6 +1826,38 @@ KEPT_ACCESS_USERS=""
 
 if [[ "${AGY_ARGS[0]:-}" != models ]]; then store_grant_sweep || true; fi
 
+ARGS_SENT=("${AGY_ARGS[@]}")
+ARGV_SLOTS=""
+ARGV_GRANTED_USER=""
+# shellcheck disable=SC2016  # constant loader script; expanded by the pool account's bash
+ARGV_LOADER='
+bin=$1; shift; args=("$@")
+for i in $FM_AGY_ARGV_SLOTS; do
+  f=$FM_AGY_ARGV_DIR/$i
+  [ -f "$f" ] && [ -r "$f" ] || { echo "fm-agy-pool: launch argument file $f unreadable" >&2; exit 126; }
+  v=; IFS= read -r -d "" v < "$f" || true
+  args[i]=$v
+done
+unset FM_AGY_ARGV_DIR FM_AGY_ARGV_SLOTS
+exec "$bin" "${args[@]}"
+'
+if [[ "${AGY_ARGS[0]:-}" != models ]]; then
+  _argv_i=0
+  for _argv_i in "${!AGY_ARGS[@]}"; do
+    _argv_len=$(LC_ALL=C printf '%s' "${AGY_ARGS[_argv_i]}" | wc -c)
+    if (( _argv_len > 512 )); then
+      if [[ -z "$ARGV_DIR" ]]; then
+        ARGV_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-agy-argv.XXXXXX")
+        chmod 0700 "$ARGV_DIR" 2>/dev/null || true
+      fi
+      printf '%s' "${AGY_ARGS[_argv_i]}" > "$ARGV_DIR/$_argv_i"
+      chmod 0600 "$ARGV_DIR/$_argv_i"
+      ARGS_SENT[_argv_i]=""
+      ARGV_SLOTS="${ARGV_SLOTS:+${ARGV_SLOTS} }${_argv_i}"
+    fi
+  done
+fi
+
 while (( ATTEMPT < MAX_ATTEMPTS )); do
   ATTEMPT=$(( ATTEMPT + 1 ))
   SELECTED_USER=""
@@ -1886,10 +1922,34 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     exec 8>&-
   fi
 
-  RUN_CMD=(sudo -H -u "$SELECTED_USER"
-    /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
-    "${FORWARD_ENV[@]}"
-    "$AGY_BIN" "${AGY_ARGS[@]}")
+  USE_ARGV_FILES=0
+  if [[ -n "$ARGV_SLOTS" && -n "$ARGV_DIR" ]]; then
+    if [[ -n "$ARGV_GRANTED_USER" && "$ARGV_GRANTED_USER" != "$SELECTED_USER" ]]; then
+      setfacl -x "u:$ARGV_GRANTED_USER" "$ARGV_DIR" "$ARGV_DIR"/* 2>/dev/null || true
+      ARGV_GRANTED_USER=""
+    fi
+    if command -v setfacl >/dev/null 2>&1 \
+      && setfacl -m "u:$SELECTED_USER:r-x" "$ARGV_DIR" 2>/dev/null \
+      && setfacl -m "u:$SELECTED_USER:r--" "$ARGV_DIR"/* 2>/dev/null; then
+      ARGV_GRANTED_USER="$SELECTED_USER"
+      USE_ARGV_FILES=1
+    else
+      echo "[fm-agy-pool] Notice: setfacl failed for launch argument files; falling back to direct argv." >&2
+    fi
+  fi
+
+  if [[ "$USE_ARGV_FILES" -eq 1 ]]; then
+    RUN_CMD=(sudo -H -u "$SELECTED_USER"
+      /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
+      "${FORWARD_ENV[@]}"
+      "FM_AGY_ARGV_DIR=$ARGV_DIR" "FM_AGY_ARGV_SLOTS=$ARGV_SLOTS"
+      /bin/bash -c "$ARGV_LOADER" fm-agy-pool "$AGY_BIN" "${ARGS_SENT[@]}")
+  else
+    RUN_CMD=(sudo -H -u "$SELECTED_USER"
+      /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
+      "${FORWARD_ENV[@]}"
+      "$AGY_BIN" "${AGY_ARGS[@]}")
+  fi
 
   set +e
   if [[ -t 0 && -t 1 ]]; then
