@@ -1,0 +1,13 @@
+1..40
+ok - Claude model through the agy symlink is refused before agy runs
+ok - Claude model named through FM_AGY_POOL_MODEL is refused
+ok - no eligible pool account exits 75 without running agy
+ok - single active account refusal works and allows concurrent on same account
+ok - Flash prefers non-reserved accounts and falls back to reserved only when none can serve
+ok - pool launcher probe validates against cached catalogs read-only with no Hydrogen/Neon skip
+ok - quota-hit false positive fix logs suspicion without setting exhausted
+not ok - must log skip (missing: 'exhausted until 2026-11-29T20:00:00Z; skipping to next account')
+--- output ---
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro1' (10% remaining, floor=0%)...
+agy ran for gpro1
+bash tests/$t.test.sh  70.89s user 229.61s system 111% cpu 4:29.49 total

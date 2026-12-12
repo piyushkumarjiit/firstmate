@@ -1,0 +1,12 @@
+1..7
+ok - no eligible pool account exits 75 without running agy
+ok - Flash prefers non-reserved accounts and falls back to reserved only when none can serve
+ok - Individual quota reached marks account until stated reset time and rotates across space/comma allowlists
+ok - --conversation pins the call to the owning account and exits 75 when that account is exhausted
+ok - conversation records naming a non-pool or model-disallowed account are not trusted
+ok - Neon-capable catalog reserves account, Hydrogen/Flash ignore stale gpro-models.conf and prefer non-reserved accounts
+not ok - release output must report 1 ended process (missing: 'released task-a: 1 agy process(es)')
+--- output ---
+/tmp/fm-sub.Fms5Je/bin/agy-pool/agy: line 1069: /proc/506364/environ: No such file or directory
+released task-a: 2 agy process(es)
+tests/lib.sh: line 328: 506301 Killed                  FM_AGY_TASK=task-b "$fx/bin/agy" parent "$fx/pid_b"

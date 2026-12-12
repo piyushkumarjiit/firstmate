@@ -1,0 +1,6 @@
+1..8
+ok - no eligible pool account exits 75 without running agy
+ok - Flash prefers non-reserved accounts and falls back to reserved only when none can serve
+not ok - gpro2 must show (skip) (missing: '10% (skip)')
+--- output ---
+gpro2       READY          10%              2026-11-23T05:00:00Z   2026-11-23T01:05:00Z       unknown            0/3

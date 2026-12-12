@@ -1,0 +1,4 @@
+ok - fixture checks verify conf, manifest, and absent-source skip behavior
+found pool account username(s) in tracked files:
+tests/fm-deliver.test.sh:2561:x=<REDACTED>
+not ok - tracked files in /tmp/fm-head.vrX3uE must not contain host pool account usernames

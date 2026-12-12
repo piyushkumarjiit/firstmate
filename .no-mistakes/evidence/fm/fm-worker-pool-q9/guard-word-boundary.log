@@ -1,0 +1,2 @@
+longer-token (word-boundary) rc=0 (expect 0)
+untracked-file leak rc=0 (expect 0: guard scans tracked files only)

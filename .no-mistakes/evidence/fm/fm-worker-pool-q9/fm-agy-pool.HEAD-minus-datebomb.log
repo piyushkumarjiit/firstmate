@@ -1,0 +1,12 @@
+1..39
+ok - Claude model through the agy symlink is refused before agy runs
+ok - Claude model named through FM_AGY_POOL_MODEL is refused
+ok - no eligible pool account exits 75 without running agy
+ok - single active account refusal works and allows concurrent on same account
+ok - Flash prefers non-reserved accounts and falls back to reserved only when none can serve
+ok - pool launcher probe validates against cached catalogs read-only with no Hydrogen/Neon skip
+ok - quota-hit false positive fix logs suspicion without setting exhausted
+ok - --usage subcommand behavior: validates args, enforces single active account, prints Gemini usage and logs manual check
+not ok - gpro2 must show (skip) (missing: '10% (skip)')
+--- output ---
+gpro2       READY          10%              2026-11-23T05:00:00Z   2026-11-23T01:05:00Z       unknown            0/3
