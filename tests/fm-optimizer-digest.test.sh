@@ -393,6 +393,197 @@ PY
   pass "an approve respond without a Resolved line is credited before the next park or respond"
 }
 
+test_approval_credited_only_to_ask_user_findings() {
+  local h out
+  h=$(make_home askuser_only)
+  mkdir -p "$h/data/a1" "$h/data/a2"
+  fm_write_meta "$h/state/a1.meta" "project=nu"
+  fm_write_meta "$h/state/a2.meta" "project=xi"
+  cat > "$h/data/a1/drive.log" <<'LOG'
+findings[2]{id,severity,file,line,description,action}:
+  FG008-doc-coverage,info,,0,doc-coverage not configured,no-op
+  SC002-cap,warning,,0,Diff size exceeds cap,ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/a1.status
+[fm-deliver] Running respond in /tmp/wa1: no-mistakes axi respond --step lint --action approve
+[fm-deliver] Resolved gate 'gate-lint': firstmate responded approve
+LOG
+  cat > "$h/data/a2/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  FG008-doc-coverage,info,,0,doc-coverage not configured,no-op
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/a2.status
+[fm-deliver] Running respond in /tmp/wa2: no-mistakes axi respond --step lint --action approve
+[fm-deliver] Resolved gate 'gate-lint': firstmate responded approve
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected actionable clusters: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+by = {(c["repo"], c["signature"]): c for c in d["actionable_clusters"]}
+assert by[("nu", "doc-coverage not configured")]["manual_approvals"] == 0, by
+assert by[("nu", "diff size exceeds cap")]["manual_approvals"] == 1, by
+assert by[("xi", "doc-coverage not configured")]["manual_approvals"] == 0, by
+PY
+  pass "manual approvals are credited only to ask-user findings, never to no-op/info rows"
+}
+
+test_normalize_sig_clusters_sc002_diff_cap() {
+  local h out
+  h=$(make_home sc002_cluster)
+  for t in s1 s2 s3; do
+    mkdir -p "$h/data/$t"
+    fm_write_meta "$h/state/$t.meta" "project=omicron"
+  done
+  cat > "$h/data/s1/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  SC002-cap,warning,,0,Diff size of 669 lines exceeds cap of 600 lines. Top files by changed lines: tests/a.py (341), src/b.py (328),ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/s1.status
+LOG
+  cat > "$h/data/s2/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  SC002-cap,warning,,0,Diff size of 1204 lines exceeds cap of 600 lines. Top files by changed lines: benchmarks/keys/k1.json (900), src/c.py (304),ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/s2.status
+LOG
+  cat > "$h/data/s3/drive.log" <<'LOG'
+findings[1]{id,severity,file,line,description,action}:
+  SC002-cap,warning,,0,Diff size of 712 lines exceeds cap of 600 lines. Top files by changed lines: viewer-app/test/app.test.ts (500), src/d.py (212),ask-user
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/s3.status
+LOG
+  out=$(run_digest "$h" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected SC002 diff-cap events to cluster: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = d["actionable_clusters"]
+assert len(cs) == 1, cs
+assert cs[0]["occurrences"] == 3, cs[0]
+assert cs[0]["signature"] == "diff size of <n> lines exceeds cap of <n> lines.", cs[0]["signature"]
+PY
+  pass "normalize_sig normalises bare numbers and cuts at Top files by changed lines:"
+}
+
+test_wait_elapsed_not_counted_as_error() {
+  local h out
+  h=$(make_home wait_elapsed)
+  for t in w1 w2 w3; do
+    mkdir -p "$h/data/$t"
+    fm_write_meta "$h/state/$t.meta" "project=pi"
+    cat > "$h/data/$t/drive.log" <<LOG
+[fm-deliver] Parked at gate 'ci', appended needs-decision to state/$t.status
+[fm-deliver] Run still in progress; reattaching (1/15)
+error: wait of 8m0s elapsed while driving the run
+LOG
+  done
+  out=$(run_digest "$h" --min-occurrences 3)
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+waits = [c for c in d["actionable_clusters"] if "wait of" in c["signature"]]
+assert not waits, waits
+PY
+  pass "wait of <N>m<N>s elapsed while driving the run is not counted as an error"
+}
+
+test_wait_elapsed_seconds_and_hours_not_counted_as_error() {
+  local h
+  h=$(make_home wait_elapsed_short)
+  local i=0
+  for dur in 20s 45s 1h0m0s; do
+    i=$((i + 1))
+    mkdir -p "$h/data/ws$i"
+    fm_write_meta "$h/state/ws$i.meta" "project=rho"
+    cat > "$h/data/ws$i/drive.log" <<LOG
+[fm-deliver] Parked at gate 'ci', appended needs-decision to state/ws$i.status
+[fm-deliver] Run still in progress; reattaching (1/15)
+error: wait of $dur elapsed while driving the run
+LOG
+  done
+  run_digest "$h" --min-occurrences 1 >/dev/null
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+waits = [c for c in d["actionable_clusters"] if "wait of" in c["signature"]]
+assert not waits, waits
+PY
+  pass "wait of 20s/45s/1h0m0s elapsed while driving the run is not counted as an error"
+}
+
+test_real_toon_order_credits_only_ask_user() {
+  local h out
+  h=$(make_home real_toon_askuser)
+  mkdir -p "$h/data/r1"
+  fm_write_meta "$h/state/r1.meta" "project=sigma"
+  cat > "$h/data/r1/drive.log" <<'LOG'
+  findings[2]{id,severity,file,action,description}:
+    SC002-cap,warning,"",ask-user,"Diff size of 669 lines exceeds cap of 600 lines. Top files by changed lines: tests/test_ai_audit_unit.py (341), src/arch_indexer/checks/ai_audit.py (328)."
+    FG008-doc-coverage,info,"",no-op,Gate 'doc-coverage' not configured at base (section absent)
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/r1.status
+[fm-deliver] Running respond in /tmp/wr1: no-mistakes axi respond --step lint --action approve
+[fm-deliver] Resolved gate 'gate-lint': firstmate responded approve
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected actionable clusters: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+by = {c["signature"]: c for c in d["actionable_clusters"] if c["repo"] == "sigma"}
+assert by["diff size of <n> lines exceeds cap of <n> lines."]["manual_approvals"] == 1, by
+assert by["gate 'doc-coverage' not configured at base (section absent)"]["manual_approvals"] == 0, by
+PY
+  pass "real {id,severity,file,action,description} rows credit the approval to ask-user only"
+}
+
+test_real_toon_order_clusters_quoted_sc002() {
+  local h out i=0
+  h=$(make_home real_toon_sc002)
+  for size in 669 1204 712; do
+    i=$((i + 1))
+    mkdir -p "$h/data/q$i"
+    fm_write_meta "$h/state/q$i.meta" "project=tau"
+    cat > "$h/data/q$i/drive.log" <<LOG
+  findings[1]{id,severity,file,action,description}:
+    SC002-cap,warning,"",ask-user,"Diff size of $size lines exceeds cap of 600 lines. Top files by changed lines: src/f$i.py (${size}), tests/t$i.py (1)."
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/q$i.status
+LOG
+  done
+  out=$(run_digest "$h" --min-occurrences 3)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected quoted SC002 events to cluster: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = d["actionable_clusters"]
+assert len(cs) == 1, cs
+assert cs[0]["occurrences"] == 3, cs[0]
+assert cs[0]["signature"] == "diff size of <n> lines exceeds cap of <n> lines.", cs[0]["signature"]
+PY
+  pass "quoted SC002 rows in real column order form one cluster"
+}
+
+test_real_toon_empty_action_credits_approval() {
+  local h out
+  h=$(make_home real_toon_empty_action)
+  mkdir -p "$h/data/e1"
+  fm_write_meta "$h/state/e1.meta" "project=upsilon"
+  cat > "$h/data/e1/drive.log" <<'LOG'
+  findings[1]{id,severity,file,action,description}:
+    lint-1,warning,"","",linter found issues (exit code 1)
+[fm-deliver] Parked at gate 'lint', appended needs-decision to state/e1.status
+[fm-deliver] Running respond in /tmp/we1: no-mistakes axi respond --action approve
+[fm-deliver] Resolved gate 'gate-lint': firstmate responded approve
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected actionable clusters: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = [c for c in d["actionable_clusters"] if c["repo"] == "upsilon"]
+by = {c["signature"]: c for c in cs}
+assert by["linter found issues (exit code <n>)"]["manual_approvals"] == 1, cs
+assert not any(c["signature"].startswith("manual approval at") for c in cs), cs
+PY
+  pass "a real row with an empty quoted action keeps the approval credit"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
@@ -405,3 +596,10 @@ test_fix_purpose_counts_invocations
 test_never_send_term_with_digits_is_scrubbed
 test_failed_then_retried_approval_counts_once
 test_unresolved_approve_is_credited_before_next_park_or_respond
+test_approval_credited_only_to_ask_user_findings
+test_normalize_sig_clusters_sc002_diff_cap
+test_wait_elapsed_not_counted_as_error
+test_wait_elapsed_seconds_and_hours_not_counted_as_error
+test_real_toon_order_credits_only_ask_user
+test_real_toon_order_clusters_quoted_sc002
+test_real_toon_empty_action_credits_approval

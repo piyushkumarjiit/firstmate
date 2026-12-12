@@ -13,7 +13,7 @@ the watcher-arm PreToolUse seatbelt (`bin/fm-arm-pretool-check.sh`, `docs/arm-pr
 The primary firstmate shell persists its working directory across tool calls.
 A stray persistent top-level `cd projects/<clone>` therefore silently relocates the shell, so the next firstmate-owned command - a backlog write, an `fm-*` lifecycle call - runs inside a project clone instead of the home.
 That has actually happened: a persistent top-level `cd` caused a firstmate-owned backlog write to execute inside a project clone rather than the home.
-The seatbelt denies exactly that command shape - a cwd change that persists to the primary shell - before it runs.
+The seatbelt denies exactly that command shape - a cwd change that persists to the primary shell - before it runs; under Claude, a top-level `cd` followed by more commands is rewritten to the safe subshell form instead (see Output contract).
 
 This guard is not a general sandbox.
 It classifies shell command positions only; it never evaluates, expands, sources, or runs any byte of the submitted command.
@@ -104,6 +104,7 @@ A broken hook must never deny every shell tool call.
 Identical in shape to `docs/arm-pretool-check.md`:
 
 - Allow (and inert-outside-primary) returns exit 0 with both streams empty.
+- Rewrite (`--claude` stdin only, when the offending top-level `cd`/`pushd`/`popd` is followed by more commands) returns exit 0 with `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":<original tool_input with "command":"( <original command>\n)">}}` on stdout and stderr empty. It carries no `permissionDecision`, so the hook only rewrites the command and never approves it: Claude Code applies an `updatedInput` without a decision and then runs its normal permission flow (permission rules, ask rules, and the configured permission mode, including the auto-mode classifier) on the rewritten command. The closing paren sits on its own line so a trailing comment or heredoc terminator in the original command stays valid shell, and every other `tool_input` field (`timeout`, `run_in_background`, `description`, ...) is preserved because Claude replaces the whole tool input with `updatedInput`. A bare `cd` or trailing `cd` with no following commands stays denied.
 - Deny returns exit 2 and writes `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[persistent-cd] reason"}` to stderr.
 - Default deny mode also writes `{"decision":"deny","reason":"[persistent-cd] reason"}` to stdout for Grok.
 - `--claude` suppresses stdout completely because Claude ignores a PreToolUse deny when stdout is nonempty.
@@ -122,7 +123,7 @@ The cd-guard never duplicates shell lexing; it adds only the cd-specific decisio
 
 | Harness | Entry | Adapter behavior on checker exit 2 |
 | --- | --- | --- |
-| Claude | `.claude/settings.json` PreToolUse Bash hook forwarding stdin with `--claude` | Blocks the tool call; stderr deny object, stdout empty. |
+| Claude | `.claude/settings.json` PreToolUse Bash hook forwarding stdin with `--claude` | Blocks the tool call; stderr deny object, stdout empty. A top-level `cd` followed by more commands is instead rewritten to the subshell form (exit 0, see Output contract). |
 | Codex | `.codex/hooks.json` PreToolUse hook that anchors from `pwd -P`, verifies the hook-loaded firstmate root, and forwards the payload | Blocks on exit 2 and displays stderr. |
 | Grok | `.grok/hooks/fm-primary-cd-check.json` PreToolUse hook anchored on `${GROK_WORKSPACE_ROOT:-}` | Consumes the stdout `decision=deny` object. |
 | OpenCode | `.opencode/plugins/fm-primary-cd-check.js` `tool.execute.before` on 1.x, `execute.before` for the `shell` tool on 2.x | Throws, which surfaces as the failed tool result. |
@@ -136,8 +137,8 @@ Every shell variable reference in the Grok hook command carries an inline defaul
 ## Automated validation
 
 `tests/fm-cd-pretool-check.test.sh` owns the acceptance matrix.
-Every block and allow case runs through Codex-shaped stdin, Claude-shaped stdin, Grok-shaped stdin, OpenCode-shaped CLI, and Pi-shaped CLI entry forms.
-The suite also proves the home exemption (a literal absolute `cd` to the primary checkout, with and without a symlink, allowed; a child, sibling, parent, `pushd`, option-bearing, unexpanded, or glob target denied), the end-to-end cwd-leak regression (a firstmate-owned backlog write leaking into a project clone, then denied at the exact command), the checkout scoping (fires in a git-cloned secondmate fixture, inert in a crewmate/scout linked worktree, inert outside a firstmate checkout, inert outside a git repo), the fail-open transport behavior, the prefilter fast path, the policy CLI output contract, and the per-harness wiring.
+Every block and allow case runs through Codex-shaped stdin, Claude-shaped stdin, Grok-shaped stdin, OpenCode-shaped CLI, and Pi-shaped CLI entry forms, with `--claude` expecting a subshell rewrite (no permission decision) when a top-level `cd` is followed by more commands and deny otherwise.
+The suite also proves the home exemption (a literal absolute `cd` to the primary checkout, with and without a symlink, allowed; a child, sibling, parent, `pushd`, option-bearing, unexpanded, or glob target denied), the end-to-end cwd-leak regression (a firstmate-owned backlog write leaking into a project clone, then denied at the exact command), the checkout scoping (fires in a git-cloned secondmate fixture, inert in a crewmate/scout linked worktree, inert outside a firstmate checkout, inert outside a git repo), the fail-open transport behavior, the prefilter fast path, the policy CLI output contract, the `--claude` rewrite vs bare-`cd` deny and unchanged non-primary/other-harness paths, and the per-harness wiring.
 
 Run:
 

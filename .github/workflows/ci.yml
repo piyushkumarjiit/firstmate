@@ -168,7 +168,8 @@ jobs:
       - name: Install the Pi package for the Pi extension tests
         run: |
           set -eu
-          npm install -g @earendil-works/pi-coding-agent
+          # Pinned: Pi 1.9.1 opens an authentication picker at startup that the live Pi e2e tests cannot pass.
+          npm install -g @earendil-works/pi-coding-agent@1.9.0
           npm ls -g --depth 0 @earendil-works/pi-coding-agent
       - name: Run portable parallel shard 1
         run: |
@@ -217,7 +218,8 @@ jobs:
       - name: Install the Pi package for the Pi extension tests
         run: |
           set -eu
-          npm install -g @earendil-works/pi-coding-agent
+          # Pinned: Pi 1.9.1 opens an authentication picker at startup that the live Pi e2e tests cannot pass.
+          npm install -g @earendil-works/pi-coding-agent@1.9.0
           npm ls -g --depth 0 @earendil-works/pi-coding-agent
       - name: Run portable parallel shard 2
         run: |
@@ -288,7 +290,8 @@ jobs:
       - name: Install the Pi package for the Pi extension tests
         run: |
           set -eu
-          npm install -g @earendil-works/pi-coding-agent
+          # Pinned: Pi 1.9.1 opens an authentication picker at startup that the live Pi e2e tests cannot pass.
+          npm install -g @earendil-works/pi-coding-agent@1.9.0
           npm ls -g --depth 0 @earendil-works/pi-coding-agent
       - name: Run portable serial shard ${{ matrix.shard }}
         env:

@@ -27,6 +27,7 @@ setup_fixture() {
   cat > "$tdir/state/$1.meta" << EOF
 endpoint_task_id=$1
 worktree=$tdir/wt
+project=$tdir/wt
 branch=fm/$1
 mode=local-only
 EOF
@@ -42,6 +43,146 @@ Specifications here
 EOF
 
   printf '%s' "$sha"
+}
+
+test_refuse_redirected_worktree_gitdir() {
+  local tdir="$TMP_ROOT/task_redirect" sha err rc evil
+  mkdir -p "$tdir/state" "$tdir/data/task_redirect"
+  fm_git_init_commit "$tdir/proj" >/dev/null
+  git -C "$tdir/proj" worktree add -q -b fm/task_redirect "$tdir/wt" 2>/dev/null
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  printf 'endpoint_task_id=task_redirect\nworktree=%s\nproject=%s\nbranch=fm/task_redirect\nmode=no-mistakes\n' \
+    "$tdir/wt" "$tdir/proj" > "$tdir/state/task_redirect.meta"
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_redirect.status"
+  deliver() {
+    rc=0
+    err=$(env FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+      FM_MAIN_USER="$(id -un)" "$DELIVER" task_redirect ready 2>&1) || rc=$?
+  }
+  deliver
+  assert_not_contains "$err" "resolves outside project" "an untouched linked worktree must pass the gitdir check"
+  # What a pool account could do: point the worktree at a git directory it
+  # controls whose config runs a command through core.fsmonitor.
+  evil="$tdir/evil"
+  git clone -q --bare "$tdir/proj" "$evil"
+  git -C "$evil" update-ref refs/heads/fm/task_redirect "$sha"
+  git -C "$evil" symbolic-ref HEAD refs/heads/fm/task_redirect
+  printf '#!/bin/sh\ntouch "%s/pwned"\n' "$tdir" > "$tdir/fsmon"; chmod +x "$tdir/fsmon"
+  git -C "$evil" config core.fsmonitor "$tdir/fsmon"
+  git -C "$evil" config core.bare false
+  printf 'gitdir: %s\n' "$evil" > "$tdir/wt/.git"
+  deliver
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on a redirected gitdir, got $rc: $err"
+  assert_contains "$err" "resolves outside project" "error must name the redirected gitdir"
+  [ ! -e "$tdir/pwned" ] || fail "the redirected config's fsmonitor command ran as the operator"
+  pass "refuses a worktree whose git directory is redirected outside the project, without running its fsmonitor"
+}
+
+test_refuse_drive_call_after_gitdir_changes() {
+  local tdir="$TMP_ROOT/task_regitdir" sha evil last_status calls
+  mkdir -p "$tdir/state" "$tdir/data/task_regitdir" "$tdir/bin"
+  fm_git_init_commit "$tdir/proj" >/dev/null
+  git -C "$tdir/proj" worktree add -q -b fm/task_regitdir "$tdir/wt" 2>/dev/null
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  printf 'endpoint_task_id=task_regitdir\nworktree=%s\nproject=%s\nbranch=fm/task_regitdir\nmode=local-only\n' \
+    "$tdir/wt" "$tdir/proj" > "$tdir/state/task_regitdir.meta"
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_regitdir.status"
+  printf "# Task\n## Captain's intent\nShip it\n## Firstmate spec\nSpec\n" > "$tdir/data/task_regitdir/brief.md"
+  evil="$tdir/evil"
+  git clone -q --bare "$tdir/proj" "$evil"
+  git -C "$evil" update-ref refs/heads/fm/task_regitdir "$sha"
+  git -C "$evil" symbolic-ref HEAD refs/heads/fm/task_regitdir
+  git -C "$evil" config core.bare false
+  # The first drive call stands in for a pool account rewriting the worktree's
+  # .git file while fm-deliver is already past its start-up check.
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'echo "$*" >> %q\n' "$tdir/calls"
+    # shellcheck disable=SC2016
+    printf 'if [[ "$2" == run ]]; then printf %q %q > %q; fi\n' 'gitdir: %s\n' "$evil" "$tdir/wt/.git"
+    printf 'printf %q\n' 'run:\n  id: "01TEST"\n  status: completed\noutcome: passed\n'
+  } > "$tdir/bin/no-mistakes"
+  chmod +x "$tdir/bin/no-mistakes"
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 \
+    "$DELIVER" task_regitdir run >/dev/null 2>&1 || true
+  calls=$(cat "$tdir/calls" 2>/dev/null || true)
+  assert_contains "$calls" "axi run --intent" "the first drive call must run against the verified worktree"
+  [ "$(grep -c . <<<"$calls")" -eq 1 ] || fail "no-mistakes ran again after the worktree .git changed: $calls"
+  last_status=$(tail -n 1 "$tdir/state/task_regitdir.status")
+  assert_contains "$last_status" "blocked" "a changed gitdir must leave the task blocked"
+  assert_contains "$last_status" "git directory changed" "the blocked line must name the changed gitdir"
+  pass "refuses the next drive call once the worktree .git file changes after the start-up check"
+}
+
+test_gitdir_check_accepts_paths_with_spaces() {
+  local tdir="$TMP_ROOT/task_space" base sha err rc=0
+  base="$tdir/my work"
+  mkdir -p "$tdir/state" "$tdir/data/task_space"
+  fm_git_init_commit "$base/proj" >/dev/null
+  git -C "$base/proj" worktree add -q -b fm/task_space "$base/wt" 2>/dev/null
+  sha=$(git -C "$base/wt" rev-parse HEAD)
+  printf 'endpoint_task_id=task_space\nworktree=%s\nproject=%s\nbranch=fm/task_space\nmode=no-mistakes\n' \
+    "$base/wt" "$base/proj" > "$tdir/state/task_space.meta"
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_space.status"
+  err=$(env FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_space ready 2>&1) || rc=$?
+  assert_not_contains "$err" "resolves outside project" "a linked worktree under a path with a space must pass the gitdir check"
+  assert_not_contains "$err" "refusing" "a linked worktree under a path with a space must not be refused"
+  pass "accepts a project and linked worktree whose paths contain a space"
+}
+
+test_refuse_forged_project_in_meta() {
+  local tdir="$TMP_ROOT/task_metaforge" sha err rc evil meta
+  mkdir -p "$tdir/state" "$tdir/data/task_metaforge"
+  fm_git_init_commit "$tdir/proj" >/dev/null
+  git -C "$tdir/proj" worktree add -q -b fm/task_metaforge "$tdir/wt" 2>/dev/null
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  meta="$tdir/state/task_metaforge.meta"
+  write_meta() {  # [project]
+    printf 'endpoint_task_id=task_metaforge\nworktree=%s\nbranch=fm/task_metaforge\nmode=no-mistakes\n' "$tdir/wt" > "$meta"
+    [ -z "${1:-}" ] || printf 'project=%s\n' "$1" >> "$meta"
+  }
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_metaforge.status"
+  deliver() {
+    rc=0
+    err=$(env FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+      FM_MAIN_USER="$(id -un)" "$DELIVER" task_metaforge ready 2>&1) || rc=$?
+  }
+  write_meta "$tdir/proj"
+  deliver
+  assert_not_contains "$err" "refusing" "an operator-only project .git must pass the check"
+  # The task meta is pool-writable: dropping project= must not skip the check.
+  write_meta
+  deliver
+  [ "$rc" -eq 1 ] || fail "expected exit 1 with project= removed, got $rc: $err"
+  assert_contains "$err" "names no project=" "a missing project= must be refused"
+  # Rewriting project= to a repository the pool controls, with the worktree pointed at it.
+  evil="$tdir/evil"
+  git clone -q --bare "$tdir/proj" "$evil"
+  git -C "$evil" update-ref refs/heads/fm/task_metaforge "$sha"
+  git -C "$evil" symbolic-ref HEAD refs/heads/fm/task_metaforge
+  printf '#!/bin/sh\ntouch "%s/pwned"\n' "$tdir" > "$tdir/fsmon"; chmod +x "$tdir/fsmon"
+  git -C "$evil" config core.fsmonitor "$tdir/fsmon"
+  git -C "$evil" config core.bare false
+  printf 'gitdir: %s\n' "$evil" > "$tdir/wt/.git"
+  write_meta "$evil"
+  chmod o+w "$evil/config"
+  deliver
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on a project whose config other accounts can write, got $rc: $err"
+  assert_contains "$err" "writable by another account" "an untrusted project .git must be refused"
+  assert_contains "$err" "sudo bin/fm-agy-pool-provision.sh" "the refusal must name the remedy"
+  chmod o-w "$evil/config"
+  chmod g+w "$evil"
+  if command -v setfacl >/dev/null 2>&1 && getent passwd nobody >/dev/null 2>&1 &&
+     setfacl -m u:nobody:rwx "$evil" 2>/dev/null; then
+    deliver
+    [ "$rc" -eq 1 ] || fail "expected exit 1 on a project .git another account can write through an ACL, got $rc: $err"
+    assert_contains "$err" "writable by another account" "an ACL-writable project .git must be refused"
+  fi
+  [ ! -e "$tdir/pwned" ] || fail "the forged project's fsmonitor command ran as the operator"
+  pass "refuses a task meta whose project= is removed or rewritten to a repository another account can write"
 }
 
 test_refuse_non_main_user() {
@@ -2361,6 +2502,10 @@ EOF
 
 fm_test_run \
   test_ready_condition \
+  test_refuse_redirected_worktree_gitdir \
+  test_refuse_forged_project_in_meta \
+  test_refuse_drive_call_after_gitdir_changes \
+  test_gitdir_check_accepts_paths_with_spaces \
   test_refuse_non_main_user \
   test_refuse_missing_or_mismatched_meta \
   test_refuse_worktree_branch_mismatch \

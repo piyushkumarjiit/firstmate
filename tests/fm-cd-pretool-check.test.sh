@@ -207,6 +207,18 @@ run_matrix_entry() {
     return
   fi
 
+  if [ "$entry" = claude ] && { [ "$id" = B09 ] || [ "$id" = B18 ]; }; then
+    [ "$rc" -eq 0 ] || fail "$id via claude must rewrite-allow, got exit $rc: $(cat "$err_file")"
+    [ ! -s "$err_file" ] || fail "$id via claude rewrite-allow must leave stderr empty: $(cat "$err_file")"
+    jq -e --arg cmd "( $cmd"$'\n'")" '
+      .hookSpecificOutput.hookEventName == "PreToolUse" and
+      (.hookSpecificOutput | has("permissionDecision") | not) and
+      .hookSpecificOutput.updatedInput.command == $cmd
+    ' "$out_file" >/dev/null 2>&1 \
+      || fail "$id via claude rewrite-allow must emit PreToolUse updatedInput.command: $(cat "$out_file")"
+    return
+  fi
+
   [ "$rc" -eq 2 ] || fail "$id via $entry must deny, got exit $rc"
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.systemMessage | test("\\[persistent-cd\\]"))' "$err_file" >/dev/null 2>&1 \
     || fail "$id via $entry deny must carry the persistent-cd reason code on stderr: $(cat "$err_file")"
@@ -216,6 +228,100 @@ run_matrix_entry() {
     jq -e '.decision == "deny"' "$out_file" >/dev/null 2>&1 \
       || fail "$id via grok deny must carry decision=deny on stdout: $(cat "$out_file")"
   fi
+}
+
+test_claude_rewrite_when_followed_by_commands() {
+  local cmd out err rc payload
+  for cmd in \
+    'cd projects/foo && tasks-axi add x' \
+    'cd projects/foo; pwd' \
+    'X=1 cd projects/foo && pwd' \
+    "cd $PRIMARY && cd projects/foo && pwd"
+  do
+    payload=$(jq -cn --arg command "$cmd" '{tool_name:"Bash",tool_input:{command:$command}}')
+    err=$(mktemp "${TMPDIR:-/tmp}/fm-cd-rewrite-err.XXXXXX")
+    out=$(printf '%s' "$payload" | "$CHECK" --claude 2>"$err")
+    rc=$?
+    expect_code 0 "$rc" "claude must rewrite-allow '$cmd'"
+    [ ! -s "$err" ] || fail "claude rewrite-allow must leave stderr empty for '$cmd': $(cat "$err")"
+    rm -f "$err"
+    printf '%s' "$out" | jq -e --arg cmd "( $cmd"$'\n'")" '
+      .hookSpecificOutput.hookEventName == "PreToolUse" and
+      (.hookSpecificOutput | has("permissionDecision") | not) and
+      .hookSpecificOutput.updatedInput.command == $cmd
+    ' >/dev/null 2>&1 \
+      || fail "claude rewrite-allow output mismatch for '$cmd': $out"
+  done
+  pass "cd-guard: claude rewrites top-level cd followed by more commands to subshell updatedInput"
+}
+
+test_claude_rewrite_is_valid_shell_and_preserves_tool_input() {
+  local cmd out rewritten payload sandbox expected actual
+  sandbox="$TMP_ROOT/rewrite-exec"
+  mkdir -p "$sandbox/projects/foo"
+  printf 'marker\n' >"$sandbox/projects/foo/file.txt"
+  for cmd in \
+    'cd projects/foo && cat file.txt # show the marker' \
+    "cd projects/foo && cat <<EOF
+heredoc-body
+EOF"
+  do
+    payload=$(jq -cn --arg command "$cmd" '{tool_name:"Bash",tool_input:{command:$command,timeout:600000,run_in_background:true,description:"d"}}')
+    out=$(printf '%s' "$payload" | "$CHECK" --claude 2>/dev/null)
+    expect_code 0 "$?" "claude must rewrite-allow '$cmd'"
+    printf '%s' "$out" | jq -e '
+      (.hookSpecificOutput | has("permissionDecision") | not) and
+      .hookSpecificOutput.updatedInput.timeout == 600000 and
+      .hookSpecificOutput.updatedInput.run_in_background == true and
+      .hookSpecificOutput.updatedInput.description == "d"
+    ' >/dev/null 2>&1 || fail "claude rewrite must preserve other tool_input fields for '$cmd': $out"
+    rewritten=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput.command')
+    bash -n -c "$rewritten" 2>/dev/null || fail "claude rewrite must be valid bash for '$cmd': $rewritten"
+    expected=$(cd "$sandbox" && bash -c "$cmd" 2>&1)
+    actual=$(cd "$sandbox" && bash -c "$rewritten; pwd" 2>&1)
+    [ "$actual" = "$expected"$'\n'"$(cd "$sandbox" && pwd)" ] \
+      || fail "claude rewrite must run like the original without moving the shell for '$cmd': $actual"
+  done
+  pass "cd-guard: claude rewrite stays valid shell with comments/heredocs and preserves tool_input fields"
+}
+
+test_claude_bare_cd_and_trailing_cd_stay_denied() {
+  local cmd out_file err_file rc payload
+  out_file=$(mktemp "${TMPDIR:-/tmp}/fm-cd-deny-out.XXXXXX")
+  err_file=$(mktemp "${TMPDIR:-/tmp}/fm-cd-deny-err.XXXXXX")
+  for cmd in \
+    'cd projects/foo' \
+    'echo before; cd projects/foo' \
+    'pushd projects/foo' \
+    "cd $PRIMARY && cd projects/foo"
+  do
+    payload=$(jq -cn --arg command "$cmd" '{tool_name:"Bash",tool_input:{command:$command}}')
+    printf '%s' "$payload" | "$CHECK" --claude >"$out_file" 2>"$err_file"
+    rc=$?
+    expect_code 2 "$rc" "claude must still deny '$cmd'"
+    [ ! -s "$out_file" ] || fail "claude deny must leave stdout empty for '$cmd': $(cat "$out_file")"
+    jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.systemMessage | test("\\[persistent-cd\\]"))' "$err_file" >/dev/null 2>&1 \
+      || fail "claude deny missing persistent-cd payload for '$cmd': $(cat "$err_file")"
+  done
+  rm -f "$out_file" "$err_file"
+  pass "cd-guard: claude keeps denying bare cd and trailing cd without following commands"
+}
+
+test_rewrite_unchanged_non_primary_and_other_harnesses() {
+  local base dir out rc payload
+  base="$TMP_ROOT/rewrite-child-base"
+  dir="$TMP_ROOT/rewrite-child-wt"
+  make_child_worktree_fixture "$base" "$dir" >/dev/null
+  payload=$(jq -cn --arg command 'cd projects/foo && pwd' '{tool_name:"Bash",tool_input:{command:$command}}')
+  out=$(printf '%s' "$payload" | "$dir/bin/fm-cd-pretool-check.sh" --claude 2>&1); rc=$?
+  expect_code 0 "$rc" "non-primary worktree must remain inert on cd && cmd"
+  [ -z "$out" ] || fail "non-primary worktree must emit no updatedInput or stderr on cd && cmd: $out"
+
+  out=$(printf '%s' "$payload" | "$CHECK" 2>&1 >/dev/null); rc=$?
+  expect_code 2 "$rc" "codex path must still deny cd && cmd"
+  out=$("$CHECK" --command 'cd projects/foo && pwd' 2>&1 >/dev/null); rc=$?
+  expect_code 2 "$rc" "CLI path (opencode/pi) must still deny cd && cmd"
+  pass "cd-guard: non-primary worktrees stay inert and other harnesses stay unchanged on cd && cmd"
 }
 
 test_full_acceptance_matrix() {
@@ -426,3 +532,7 @@ test_fail_open_missing_jq_on_stdin
 test_prefilter_skips_node_without_cd_substring
 test_policy_cli_direct
 test_scripts_are_shellcheck_clean
+test_claude_rewrite_when_followed_by_commands
+test_claude_rewrite_is_valid_shell_and_preserves_tool_input
+test_claude_bare_cd_and_trailing_cd_stay_denied
+test_rewrite_unchanged_non_primary_and_other_harnesses
