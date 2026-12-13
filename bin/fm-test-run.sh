@@ -462,7 +462,7 @@ family_for_basename() {
       printf '%s\n' hc
       ;;
     fm-argon-pack.test.sh|\
-    fm-agy-pool.test.sh|fm-agy-pool-setup.test.sh|fm-agy-pool-provision.test.sh|\
+    fm-agy-pool.test.sh|fm-agy-pool-names-lint.test.sh|fm-agy-pool-setup.test.sh|fm-agy-pool-provision.test.sh|\
     fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
     fm-busy-state.test.sh|fm-capacity.test.sh|fm-capacity-auto.test.sh|fm-lane-vitals.test.sh|\
     fm-classify-corr-token.test.sh|\

@@ -18,6 +18,7 @@ tests/fm-afk-launch.test.sh	46846
 tests/fm-afk-pi-herdr-return-e2e.test.sh	144
 tests/fm-afk-return.test.sh	42609
 tests/fm-agy-harness.test.sh	52570
+tests/fm-agy-pool-names-lint.test.sh	1000
 tests/fm-agy-pool-provision.test.sh	3000
 tests/fm-agy-pool-setup.test.sh	3000
 tests/fm-agy-pool.test.sh	4000

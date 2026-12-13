@@ -992,6 +992,89 @@ test_agy_direct_pr_routes_through_launcher_with_pool_config() {
   pass "fm-spawn: a direct-PR agy ship routes through the pool launcher when a pool config exists"
 }
 
+test_agy_pool_spawn_shares_operator_0600_commit_editmsg_in_reused_gitdir() {
+  local id rec out rc pc gitdir
+  if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and an agents group"
+    return
+  fi
+  id="agy-poolreused-$$"
+  rec=$(make_agy_spawn_case poolreused "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  gitdir=$(git -C "$WT_DIR" rev-parse --path-format=absolute --git-dir)
+  setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  ( umask 077 && printf 'draft\n' > "$gitdir/COMMIT_EDITMSG" )
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "pool agy ship must spawn on reused gitdir: $out"
+  getfacl -p "$gitdir/COMMIT_EDITMSG" | grep -qE '^group:agents:rw-($|[[:space:]]+#effective:rw-)' \
+    || fail "reused gitdir 0600 COMMIT_EDITMSG lacks effective group:agents:rw-: $(getfacl -p "$gitdir/COMMIT_EDITMSG")"
+  pass "fm-spawn: reused gitdir 0600 COMMIT_EDITMSG gets effective group:agents:rw- at pool spawn"
+}
+
+test_operator_file_created_after_grant_inherits_agents_access() {
+  local id rec out rc pc gitdir acl
+  if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and an agents group"
+    return
+  fi
+  id="agy-poolinherit-$$"
+  rec=$(make_agy_spawn_case poolinherit "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  gitdir=$(git -C "$WT_DIR" rev-parse --path-format=absolute --git-dir)
+  setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "pool agy ship must spawn: $out"
+  rm -f "$gitdir/COMMIT_EDITMSG"
+  ( umask 077 && git -C "$WT_DIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "x" )
+  acl=$(getfacl -p "$gitdir/COMMIT_EDITMSG")
+  printf '%s\n' "$acl" | grep -q '^group:agents:rw' || fail "new COMMIT_EDITMSG lacks group:agents:rw: $acl"
+  printf '%s\n' "$acl" | grep -q '#effective:---' && fail "new COMMIT_EDITMSG has masked-off effective access: $acl"
+  pass "fm-spawn: operator COMMIT_EDITMSG created after grant inherits effective group:agents:rw-"
+}
+
+test_mkstemp_file_after_grant_is_repaired_by_next_spawn_grant() {
+  local id rec out rc pc gitdir tmpf acl
+  if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
+    pass "skipped: needs setfacl and an agents group"
+    return
+  fi
+  id="agy-poolmkstemp-$$"
+  rec=$(make_agy_spawn_case poolmkstemp "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  gitdir=$(git -C "$WT_DIR" rev-parse --path-format=absolute --git-dir)
+  setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "initial pool agy ship must spawn: $out"
+  # mkstemp creates mode 0600, which sets mask::--- under the default ACL.
+  tmpf=$(mktemp "$gitdir/mkstemp-test.XXXXXX")
+  acl=$(getfacl -p "$tmpf")
+  printf '%s\n' "$acl" | grep -q '^mask::---$' || fail "expected mask::--- on mkstemp 0600 file: $acl"
+  local id2="${id}-b"
+  mkdir -p "$HOME_DIR/data/$id2"
+  cp "$HOME_DIR/data/$id/"*.md "$HOME_DIR/data/$id2/"
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id2" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "second pool agy ship must spawn: $out"
+  acl=$(getfacl -p "$tmpf")
+  printf '%s\n' "$acl" | grep -qE '^group:agents:rw[-x]($|[[:space:]]+#effective:rw[-x])' \
+    || fail "next spawn grant must repair mkstemp file to effective group:agents:rw: $acl"
+  rm -f "$tmpf"
+  pass "fm-spawn: mkstemp 0600 file gets mask::--- after grant and is repaired by next spawn grant"
+}
+
 test_agy_pool_spawn_grants_project_worktrees_to_pool_group() {
   local id rec out rc pc gitdir
   if ! command -v setfacl >/dev/null 2>&1 || ! getent group agents >/dev/null 2>&1; then
@@ -1256,6 +1339,9 @@ test_agy_missing_binary_refuses_before_pane_creation
 test_agy_pool_route_requires_real_pool_config
 test_agy_direct_pr_routes_through_launcher_with_pool_config
 test_agy_pool_spawn_grants_project_worktrees_to_pool_group
+test_agy_pool_spawn_shares_operator_0600_commit_editmsg_in_reused_gitdir
+test_operator_file_created_after_grant_inherits_agents_access
+test_mkstemp_file_after_grant_is_repaired_by_next_spawn_grant
 test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account() {
   local id rec sm_home out rc meta
   id="agy-secondmate-p7-$$"
@@ -1307,6 +1393,75 @@ test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account() {
   pass "fm-spawn: a secondmate on a pool home keeps the plain launcher and refuses --account"
 }
 
+test_agy_start_wait_default_outlasts_old_30s_window() {
+  local id rec out rc count_file real_tmux
+  id="agy-wait-outlast-$$"
+  rec=$(make_agy_spawn_case waitoutlast "$id")
+  read_agy_spawn_record "$rec"
+  count_file="$CASE_DIR/capture.count"
+  printf '0\n' > "$count_file"
+  real_tmux="$CASE_DIR/tmux-real"
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ]; then
+  n=\$(cat "$count_file")
+  n=\$((n + 1))
+  printf '%s\n' "\$n" > "$count_file"
+  if [ "\$n" -le 65 ]; then
+    printf 'shell starting\n$ \n'
+  else
+    printf 'Generating...\n└ Tip: press f to see the full diff.\n\nesc to cancel                                Gemini 3.8 Flash · low\n'
+  fi
+  exit 0
+fi
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  rc=0
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_POLL_INTERVAL=0 FM_AGY_READY_TIMEOUT=15 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  expect_code 0 "$rc" "agy start wait must outlast the old 60-poll cap ($out)"
+  [ "$(cat "$count_file")" -ge 66 ] || fail "expected at least 66 polls before busy: $(cat "$count_file")"
+  pass "fm-spawn: agy start wait outlasts the old 60-poll window when FM_AGY_READY_POLLS is unset"
+}
+
+test_agy_start_wait_timeout_message_names_seconds() {
+  local id rec out rc
+  id="agy-wait-msg-$$"
+  rec=$(make_agy_spawn_case waitmsg "$id")
+  read_agy_spawn_record "$rec"
+  rc=0
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_FAKE_AGY_IGNORE_TRUST=1 FM_FAKE_AGY_ANSWER=stuck \
+    FM_AGY_POLL_INTERVAL=0.1 FM_AGY_READY_TIMEOUT=2 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "stuck agy start must fail on timeout"
+  assert_contains "$out" "did not start processing its brief after the folder-trust dialog was answered" \
+    "timeout message must preserve existing substring"
+  assert_contains "$out" "(waited 2s)" "timeout message must append waited seconds"
+  pass "fm-spawn: agy start wait timeout message appends waited seconds"
+}
+
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring
 test_agy_pool_routes_scout_and_local_only_through_the_launcher
@@ -1314,3 +1469,5 @@ test_agy_account_flag_names_validates_and_records_a_pool_account
 test_agy_account_flag_refuses_bad_accounts_without_fallback
 test_agy_spawn_beyond_pool_capacity_exits_75_before_any_pane
 test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account
+test_agy_start_wait_default_outlasts_old_30s_window
+test_agy_start_wait_timeout_message_names_seconds

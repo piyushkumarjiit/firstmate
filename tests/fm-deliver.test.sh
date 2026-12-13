@@ -819,9 +819,9 @@ if [[ "\${1:-} \${2:-}" == "axi run" ]]; then
     "\${FM_NM_REVIEW_MODEL:-}" "\${FM_NM_REVIEW_ACCOUNT:-}" \
     "\${FM_NM_FIX_MODEL:-}" "\${FM_NM_FIX_ACCOUNT:-}" > "$tdir/env.log"
   FM_HOME="$tdir" FM_AGY_POOL_BIN="$tdir/bin/fake-pool" \
-    "$nm_agy" --account piyushk --model gemini-4-neon-medium -p "Focus findings on risks introduced by changed code"
+    "$nm_agy" --account agy-acct-1 --model gemini-4-neon-medium -p "Focus findings on risks introduced by changed code"
   FM_HOME="$tdir" FM_AGY_POOL_BIN="$tdir/bin/fake-pool" \
-    "$nm_agy" --account piyushk --model gemini-4-neon-medium -p "Fix finding f1"
+    "$nm_agy" --account agy-acct-1 --model gemini-4-neon-medium -p "Fix finding f1"
   exit 0
 elif [[ "\${1:-} \${2:-}" == "axi status" ]]; then
   printf 'run:\n  id: "01ROLES"\n  status: completed\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n'
@@ -848,11 +848,11 @@ EOF
   assert_contains "$pool_out" "--model gemini-4-neon-high" "nm-agy must use FM_NM_REVIEW_MODEL"
   assert_contains "$pool_out" "--account neon_acct" "nm-agy must pass configured review account"
   assert_contains "$pool_out" "--model gemini-4-hydrogen-high" "nm-agy must use FM_NM_FIX_MODEL"
-  # For fix (account omitted in role config), hardcoded --account piyushk must be stripped
+  # For fix (account omitted in role config), hardcoded --account agy-acct-1 must be stripped
   local fix_line
   fix_line=$(grep 'Fix finding f1' <<<"$pool_out" || true)
   [ -n "$fix_line" ] || fail "missing fix call in pool args: $pool_out"
-  assert_not_contains "$fix_line" "piyushk" "omitted role account must strip hardcoded --account so pool can rotate"
+  assert_not_contains "$fix_line" "agy-acct-1" "omitted role account must strip hardcoded --account so pool can rotate"
 
   local roles_file
   roles_file=$(cat "$tdir/state/task_roles.nm-roles" 2>/dev/null || true)
@@ -877,7 +877,7 @@ EOF
   assert_contains "$(cat "$tdir/env.log")" "REVIEW_MODEL= REVIEW_ACCT= FIX_MODEL= FIX_ACCT=" \
     "absent roles must not export FM_NM_* overrides"
   pool_out=$(cat "$tdir/pool-args.log")
-  assert_contains "$pool_out" "--account piyushk --model gemini-4-neon-medium" \
+  assert_contains "$pool_out" "--account agy-acct-1 --model gemini-4-neon-medium" \
     "absent roles must preserve nm-agy legacy model and incoming account"
 
   pass "fm-deliver run resolves roles.review/roles.fix for nm-agy and preserves defaults when absent"
@@ -1278,9 +1278,9 @@ EOF
   )
 
   ( cd "$tdir/nm-wt" && "${clean_env[@]}" \
-    "$nm_agy" --account piyushk --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
+    "$nm_agy" --account agy-acct-1 --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
   ( cd "$tdir/nm-wt" && "${clean_env[@]}" \
-    "$nm_agy" --account piyushk --model wire -p "Fix finding f1" >/dev/null 2>&1 )
+    "$nm_agy" --account agy-acct-1 --model wire -p "Fix finding f1" >/dev/null 2>&1 )
 
   local pool_out review_line fix_line hlog
   pool_out=$(cat "$tdir/pool-args.log")
@@ -1291,11 +1291,11 @@ EOF
     "nm-agy must read the review model from the task role file without env"
   assert_contains "$review_line" "--account fileacct" \
     "nm-agy must read the review account from the task role file without env"
-  assert_not_contains "$review_line" "piyushk" \
+  assert_not_contains "$review_line" "agy-acct-1" \
     "a role-file account must replace the incoming config account"
   assert_contains "$fix_line" "--model gemini-4-hydrogen-file" \
     "nm-agy must read the fix model from the task role file without env"
-  assert_not_contains "$fix_line" "piyushk" \
+  assert_not_contains "$fix_line" "agy-acct-1" \
     "an empty role-file account must strip the incoming config account so the pool can rotate"
 
   hlog=$(cat "$herdr_log")
@@ -1306,9 +1306,9 @@ EOF
   : > "$tdir/pool-args.log"
   : > "$herdr_log"
   ( cd "$tdir/decoy-wt" && "${clean_env[@]}" \
-    "$nm_agy" --account piyushk --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
+    "$nm_agy" --account agy-acct-1 --model wire -p "Focus findings on risks introduced by changed code" >/dev/null 2>&1 )
   pool_out=$(cat "$tdir/pool-args.log")
-  assert_contains "$pool_out" "--account piyushk --model gemini-4-neon-medium" \
+  assert_contains "$pool_out" "--account agy-acct-1 --model gemini-4-neon-medium" \
     "a run with no live task must keep the legacy model and incoming account"
   [ ! -s "$herdr_log" ] || fail "a run with no live task must not open a Herdr tab: $(cat "$herdr_log")"
 
@@ -2500,6 +2500,193 @@ EOF
   pass "same-second fix responds count separately and a replayed line adds nothing"
 }
 
+test_drive_log_own_lines_are_utc_stamped() {
+  local sha tdir dlog
+  sha=$(setup_fixture task_dlog_stamp)
+  tdir="$TMP_ROOT/task_dlog_stamp"
+  dlog="$tdir/data/task_dlog_stamp/drive.log"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<'EOF2'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "axi run")
+    printf 'raw-tool-output-line\n'
+    ;;
+  "axi status")
+    printf 'run:\n  id: "01S"\n  status: awaiting_approval\ngate:\n  step: review\n  summary: "check"\n'
+    ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_dlog_stamp run >/dev/null 2>&1 || true
+  grep -qx 'raw-tool-output-line' "$dlog" || fail "raw tool output line must stay unstamped: $(cat "$dlog")"
+  local bad
+  bad=$(grep '\[fm-deliver\]' "$dlog" | grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z \[fm-deliver\] ' || true)
+  [ -z "$bad" ] || fail "every [fm-deliver] line must be UTC-stamped: $bad"
+  grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z \[fm-deliver\] Parked at gate' "$dlog" \
+    || fail "expected stamped Parked at gate line: $(cat "$dlog")"
+  pass "drive.log own [fm-deliver] lines are UTC-stamped while raw tool output is unchanged"
+}
+
+test_pr_step_only_failure_writes_pr_not_opened_blocker() {
+  local sha tdir stat_line blocker
+  sha=$(setup_fixture task_pr_only_blk)
+  tdir="$TMP_ROOT/task_pr_only_blk"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run") exit 1 ;;
+  "axi status")
+    cat <<'STAT'
+run:
+  id: "01PR"
+  status: failed
+  head: ${sha:0:8}
+  head_sha: $sha
+  error: "step pr failed: gh pr create: Resource not accessible by personal access token"
+outcome: failed
+steps[9]{step,status}:
+  intent,completed
+  rebase,completed
+  review,completed
+  test,completed
+  document,completed
+  lint,completed
+  push,completed
+  pr,failed
+  ci,pending
+STAT
+    ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_pr_only_blk run >/dev/null 2>&1 || true
+  stat_line=$(tail -n 1 "$tdir/state/task_pr_only_blk.status")
+  assert_contains "$stat_line" "blocked [at=" "expected blocked status line: $stat_line"
+  assert_not_contains "$stat_line" "[key=" "pr-not-opened blocker line must be unkeyed: $stat_line"
+  assert_contains "$stat_line" "validated through push (head $sha); PR not opened" "detail must name pushed head and PR not opened: $stat_line"
+  assert_not_contains "$stat_line" "outcome failed" "must not emit generic outcome failed: $stat_line"
+  blocker=$(cat "$tdir/state/task_pr_only_blk.nm-blocker")
+  assert_contains "$blocker" "kind=pr-not-opened" "blocker file must record kind=pr-not-opened: $blocker"
+  assert_contains "$blocker" "head=$sha" "blocker file must record head: $blocker"
+  pass "PR-step-only failure writes unkeyed blocked line and pr-not-opened blocker"
+}
+
+test_pr_not_opened_blocks_blind_rerun_on_same_head() {
+  local sha tdir out rc=0
+  sha=$(setup_fixture task_pr_only_rerun)
+  tdir="$TMP_ROOT/task_pr_only_rerun"
+  mkdir -p "$tdir/data/task_pr_only_rerun"
+  printf 'head=%s\nkind=pr-not-opened\n' "$sha" > "$tdir/state/task_pr_only_rerun.nm-blocker"
+  out=$(FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_pr_only_rerun run 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "blind rerun on pr-not-opened head must be refused"
+  assert_contains "$out" "FM_DELIVER_RETRY=1" "refusal must mention FM_DELIVER_RETRY=1: $out"
+  pass "pr-not-opened blocker refuses blind rerun on the same head"
+}
+
+test_code_step_failure_still_writes_outcome_failed() {
+  local sha tdir stat_line
+  sha=$(setup_fixture task_code_fail)
+  tdir="$TMP_ROOT/task_code_fail"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run") exit 1 ;;
+  "axi status")
+    cat <<'STAT'
+run:
+  id: "01CF"
+  status: failed
+  head_sha: $sha
+outcome: failed
+steps[3]{step,status}:
+  intent,completed
+  test,failed
+  pr,pending
+STAT
+    ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_code_fail run >/dev/null 2>&1 || true
+  stat_line=$(tail -n 1 "$tdir/state/task_code_fail.status")
+  assert_contains "$stat_line" "outcome failed" "code-step failure must still write outcome failed: $stat_line"
+  pass "code-step failure still writes outcome failed"
+}
+
+test_done_with_pr_registers_through_pr_check() {
+  local sha tdir log
+  sha=$(setup_fixture task_reg_pr)
+  tdir="$TMP_ROOT/task_reg_pr"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run") exit 0 ;;
+  "axi status")
+    printf 'run:\n  id: "01OK"\n  status: completed\n  head_sha: %s\noutcome: passed\npr: https://github.com/o/r/pull/42\n' "$sha"
+    ;;
+esac
+exit 0
+EOF2
+  cat > "$tdir/bin/pr-check-stub" <<EOF2
+#!/usr/bin/env bash
+printf 'args=%s|home=%s|state=%s\n' "\$*" "\${FM_HOME:-}" "\${FM_STATE_OVERRIDE:-}" >> "$tdir/prcheck.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/bin/pr-check-stub"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_PR_CHECK="$tdir/bin/pr-check-stub" FM_DELIVER_PR_CHECK_RETRY_PAUSE=0 \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_reg_pr run >/dev/null 2>&1 || true
+  log=$(cat "$tdir/prcheck.log")
+  assert_contains "$log" "args=task_reg_pr https://github.com/o/r/pull/42|home=$tdir|state=$tdir/state" \
+    "expected pr-check call with forwarded env: $log"
+  [ "$(wc -l < "$tdir/prcheck.log" | tr -d ' ')" -eq 1 ] || fail "expected exactly one pr-check call: $log"
+  pass "done with PR registers through FM_DELIVER_PR_CHECK with forwarded env"
+}
+
+test_pr_registration_retries_once_then_logs_refusal() {
+  local sha tdir dlog stat_line
+  sha=$(setup_fixture task_reg_retry)
+  tdir="$TMP_ROOT/task_reg_retry"
+  dlog="$tdir/data/task_reg_retry/drive.log"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run") exit 0 ;;
+  "axi status")
+    printf 'run:\n  id: "01OK"\n  status: completed\n  head_sha: %s\noutcome: passed\npr: https://github.com/o/r/pull/43\n' "$sha"
+    ;;
+esac
+exit 0
+EOF2
+  cat > "$tdir/bin/pr-check-stub" <<EOF2
+#!/usr/bin/env bash
+printf 'call\n' >> "$tdir/prcheck.calls"
+exit 1
+EOF2
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/bin/pr-check-stub"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_PR_CHECK="$tdir/bin/pr-check-stub" FM_DELIVER_PR_CHECK_RETRY_PAUSE=0 \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_reg_retry run >/dev/null 2>&1 || true
+  [ "$(wc -l < "$tdir/prcheck.calls" | tr -d ' ')" -eq 2 ] || fail "expected 2 pr-check attempts (1 retry)"
+  assert_contains "$(cat "$dlog")" "PR registration refused for https://github.com/o/r/pull/43" \
+    "expected refusal note in drive.log: $(cat "$dlog")"
+  stat_line=$(tail -n 1 "$tdir/state/task_reg_retry.status")
+  assert_contains "$stat_line" "done [at=" "refusal must leave done line intact: $stat_line"
+  pass "PR registration retries once then logs refusal without losing done line"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -2557,4 +2744,10 @@ fm_test_run \
   test_run_refuses_blocker_at_intermediate_head \
   test_status_reports_fix_rounds_and_escalation_hint \
   test_status_counts_one_fix_round_per_respond_across_gate_keys \
-  test_status_counts_same_second_fix_responds_as_separate_rounds
+  test_status_counts_same_second_fix_responds_as_separate_rounds \
+  test_drive_log_own_lines_are_utc_stamped \
+  test_pr_step_only_failure_writes_pr_not_opened_blocker \
+  test_pr_not_opened_blocks_blind_rerun_on_same_head \
+  test_code_step_failure_still_writes_outcome_failed \
+  test_done_with_pr_registers_through_pr_check \
+  test_pr_registration_retries_once_then_logs_refusal
