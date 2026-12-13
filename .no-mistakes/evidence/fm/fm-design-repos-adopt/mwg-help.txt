@@ -1,0 +1,25 @@
+$ npx modern-web-guidance@1.0.4 --help
+
+Usage: modern-web-guidance <command> [args]
+
+Commands:
+  search <query>            Search use cases by English query
+  list [options]            List all available use cases
+    -c, --category <slug>   Filter by category slug (comma-separated or repeated)
+    --categories            List category slugs with guide counts
+  retrieve <ids>            Retrieve use case(s) by ID(s), comma-separated
+  legacy-scan [paths...] [options]  Analyze codebase for legacy web platform patterns
+  set-allow-origin-trials   Opt in to experimental Origin Trial guidance
+  set-allow-volatile-features Opt in to volatile feature guidance
+  install [options]         Install the modern-web-guidance skill
+  uninstall                 Uninstall the modern-web-guidance skill
+  update                    Update skills
+
+Options:
+  --skill-version <version> Internal use: version of the skill being executed
+  --choose                  Choose specific skills from the repository interactively (install only)
+  --telemetry=false         Disable telemetry for this run
+  -h, --help                Show this help
+  -v, --version             Show version
+
+exit=0

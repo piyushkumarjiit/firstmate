@@ -1,0 +1,23 @@
+=== npx modern-web-guidance@1.0.4 retrieve "dialog"
+Output (13.0 KB, 241 lines) saved to /tmp/mwg-guide-874769-1797138278566.md to prevent CLI stdout truncation.
+Read /tmp/mwg-guide-874769-1797138278566.md in full using your file-reading tool (241 lines total)—do not use cat or head.
+exit=0
+=== npx @google/design.md@0.5.0 --help
+Agent-first CLI for DESIGN.md — the hands and eyes for design system work. (design.md v0.5.0)
+
+USAGE design.md lint|diff|export|spec
+
+COMMANDS
+
+    lint    Validate a DESIGN.md file for structural correctness.                                                                                                                                                                                                          
+    diff    Compare two DESIGN.md files and report changes.                                                                                                                                                                                                                
+  export    Export DESIGN.md tokens to other formats. css-tailwind emits Tailwind v4 CSS @theme; json-tailwind emits Tailwind v3 theme.extend JSON; tailwind is an alias for json-tailwind; dtcg emits W3C Design Tokens; css-vars emits CSS custom properties.
+    spec    Output the DESIGN.md format specification.                                                                                                                                                                                                                     
+
+Use design.md <command> --help for more information about a command.
+
+=== upstream URLs referenced by skill
+https://github.com/google-labs-code/design.md 200
+https://github.com/google-gemini/demolab/tree/main/skills/gemini-frontend-design 200
+https://github.com/GoogleChrome/modern-web-guidance 200
+https://github.com/google-labs-code/stitch-skills 200

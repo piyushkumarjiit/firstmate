@@ -1,0 +1,13 @@
+=== npx modern-web-guidance@1.0.4 legacy-scan site --json
+{
+  "targets": [
+    "site"
+  ],
+  "totalFindings": 0,
+  "guides": [],
+  "activeRuleCount": 52,
+  "activeGuideCount": 38,
+  "scannedFileCount": 1,
+  "note": "No legacy patterns found across 38 guides (52 rules; ~20% of the guidance corpus). Use 'search <topic>' for feature-specific guidance."
+}
+exit=0

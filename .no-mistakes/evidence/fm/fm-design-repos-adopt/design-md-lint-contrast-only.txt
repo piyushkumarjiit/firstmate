@@ -1,0 +1,46 @@
+$ npx -y @google/design.md@0.4.0 lint contrast.md   # contrast-only failure
+{
+  "findings": [
+    {
+      "severity": "warning",
+      "path": "colors",
+      "message": "No 'primary' color defined. The agent will auto-generate key colors, reducing your control over the palette.",
+      "rule": "missing-primary"
+    },
+    {
+      "severity": "warning",
+      "path": "components.button-ghost",
+      "message": "textColor (#eeeeee) on backgroundColor (#ffffff) has contrast ratio 1.16:1, below WCAG AA minimum of 4.5:1.",
+      "rule": "contrast-ratio"
+    },
+    {
+      "severity": "info",
+      "message": "Design system defines 2 colors, 1 component.",
+      "rule": "token-summary"
+    },
+    {
+      "severity": "info",
+      "path": "spacing",
+      "message": "No 'spacing' section defined. Layout spacing will fall back to agent defaults.",
+      "rule": "missing-sections"
+    },
+    {
+      "severity": "info",
+      "path": "rounded",
+      "message": "No 'rounded' section defined. Corner rounding will fall back to agent defaults.",
+      "rule": "missing-sections"
+    },
+    {
+      "severity": "warning",
+      "path": "typography",
+      "message": "No typography tokens defined. Agents will use default font choices, reducing your control over the design system's typographic identity.",
+      "rule": "missing-typography"
+    }
+  ],
+  "summary": {
+    "errors": 0,
+    "warnings": 3,
+    "infos": 3
+  }
+}
+exit=0

@@ -1,0 +1,25 @@
+=== npm view modern-web-guidance@1.0.4 version engines
+version = '1.0.4'
+engines = { node: '>=22.0.0', vscode: '^1.90.0' }
+=== npm view @google/design.md@0.4.1 version
+npm error code E404
+npm error 404 No match found for version 0.4.1
+npm error 404
+npm error 404  '@google/design.md@0.4.1' is not in this registry.
+npm error 404
+npm error 404 Note that you can also install from a
+npm error 404 tarball, folder, http url, or git url.
+npm error A complete log of this run can be found in: ~/.npm/_logs/2026-12-13T05_04_27_154Z-debug-0.log
+(empty = unpublished)
+=== npx modern-web-guidance@1.0.4 search "accessible modal dialog"
+[{"id":"dialog","description":"Build a modal or non-modal dialog component that is accessible, manages focus appropriately, and can be dismissed the way users expect on each platform."},
+{"id":"accessibility","description":"Actionable coding guidelines for building accessible web applications, covering semantic HTML, focus management, forms, media, and testing. Use this skill when auditing or implementing accessibility features, keyboard navigation, or ARIA."},
+{"id":"light-dismiss-a-dialog","description":"Create a modal dialog that can be closed via light dismiss (i.e. clicking or tapping outside of the dialog)"},
+{"id":"platform-controls-dismiss-dialog","description":"Create a modal dialog that can be closed via standard platform-specific user actions, such as pressing the `Esc` key on desktop platforms, or a \"back\" or \"dismiss\" gesture on mobile platforms"},
+{"id":"declarative-dialog-popover-control","description":"Toggle the visibility of a dialog or popover from a button without writing JavaScript."},
+{"id":"html","description":"Action-oriented guidelines for modern HTML architecture, semantics, native interactive APIs (Dialog, Popover, Details), focus management, and resource prioritization. Use this guide when structuring web documents, implementing native overlays, or optimizing resource loading order."},
+{"id":"prevent-page-scroll-under-modal-dialog","description":"Prevent the underlying page from scrolling while a modal dialog is open."},
+{"id":"navigation-drawer","description":"Create a navigation drawer component that, when triggered from a menu button, slides in from the side overlaid on top of existing page content, and slides out when dismissed (by swiping away, tapping outside, or pressing escape)."},
+{"id":"persistent-top-layer-ui","description":"Keep a modal dialog, fullscreen element, or native popover visibly open and functionally active when its underlying DOM node is moved or reparented in the DOM."},
+{"id":"persistent-app-tours","description":"Create persistent onboarding walkthroughs using tethered native overlays that stay open during user interaction."}]
+exit=0

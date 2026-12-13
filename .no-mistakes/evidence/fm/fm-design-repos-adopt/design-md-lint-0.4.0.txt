@@ -1,0 +1,75 @@
+$ npx -y @google/design.md@0.4.0 lint bad.md
+{
+  "findings": [
+    {
+      "severity": "error",
+      "path": "components.card",
+      "message": "Reference {colors.doesnotexist} does not resolve to any defined token.",
+      "rule": "broken-ref"
+    },
+    {
+      "severity": "warning",
+      "path": "components.button-ghost",
+      "message": "textColor (#eeeeee) on backgroundColor (#ffffff) has contrast ratio 1.16:1, below WCAG AA minimum of 4.5:1.",
+      "rule": "contrast-ratio"
+    },
+    {
+      "severity": "info",
+      "message": "Design system defines 4 colors, 1 typography scale, 3 components.",
+      "rule": "token-summary"
+    },
+    {
+      "severity": "info",
+      "path": "spacing",
+      "message": "No 'spacing' section defined. Layout spacing will fall back to agent defaults.",
+      "rule": "missing-sections"
+    },
+    {
+      "severity": "info",
+      "path": "rounded",
+      "message": "No 'rounded' section defined. Corner rounding will fall back to agent defaults.",
+      "rule": "missing-sections"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 1,
+    "infos": 3
+  }
+}
+exit=1
+
+$ npx -y @google/design.md@0.4.0 lint good.md
+{
+  "findings": [
+    {
+      "severity": "warning",
+      "path": "colors.muted",
+      "message": "'muted' is defined but never referenced by any component.",
+      "rule": "orphaned-tokens"
+    },
+    {
+      "severity": "info",
+      "message": "Design system defines 4 colors, 1 typography scale, 3 components.",
+      "rule": "token-summary"
+    },
+    {
+      "severity": "info",
+      "path": "spacing",
+      "message": "No 'spacing' section defined. Layout spacing will fall back to agent defaults.",
+      "rule": "missing-sections"
+    },
+    {
+      "severity": "info",
+      "path": "rounded",
+      "message": "No 'rounded' section defined. Corner rounding will fall back to agent defaults.",
+      "rule": "missing-sections"
+    }
+  ],
+  "summary": {
+    "errors": 0,
+    "warnings": 1,
+    "infos": 3
+  }
+}
+exit=0

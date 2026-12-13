@@ -1,0 +1,7 @@
+$ npx @google/design.md@0.4.1 lint DESIGN.md   (exact command from SKILL.md)
+npm error code ETARGET
+npm error notarget No matching version found for @google/design.md@0.4.1.
+npm error notarget In most cases you or one of your dependencies are requesting
+npm error notarget a package version that doesn't exist.
+npm error A complete log of this run can be found in: /tmp/tmp.qtaEZX5QJu/c/_logs/2026-12-13T04_58_07_017Z-debug-0.log
+exit=1

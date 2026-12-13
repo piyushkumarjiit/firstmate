@@ -1,0 +1,96 @@
+=== ok: npx @google/design.md@0.5.0 lint DESIGN.md
+{
+  "findings": [
+    {
+      "severity": "info",
+      "message": "Design system defines 2 colors, 1 typography scale, 1 component.",
+      "rule": "token-summary"
+    },
+    {
+      "severity": "info",
+      "path": "spacing",
+      "message": "No 'spacing' section defined. Layout spacing will fall back to agent defaults.",
+      "rule": "missing-sections"
+    },
+    {
+      "severity": "info",
+      "path": "rounded",
+      "message": "No 'rounded' section defined. Corner rounding will fall back to agent defaults.",
+      "rule": "missing-sections"
+    }
+  ],
+  "summary": {
+    "errors": 0,
+    "warnings": 0,
+    "infos": 3
+  }
+}
+exit=0
+=== broken: npx @google/design.md@0.5.0 lint DESIGN.md
+{
+  "findings": [
+    {
+      "severity": "error",
+      "path": "components.button-primary",
+      "message": "Reference {colors.missing-token} does not resolve to any defined token.",
+      "rule": "broken-ref"
+    },
+    {
+      "severity": "info",
+      "message": "Design system defines 2 colors, 1 typography scale, 1 component.",
+      "rule": "token-summary"
+    },
+    {
+      "severity": "info",
+      "path": "spacing",
+      "message": "No 'spacing' section defined. Layout spacing will fall back to agent defaults.",
+      "rule": "missing-sections"
+    },
+    {
+      "severity": "info",
+      "path": "rounded",
+      "message": "No 'rounded' section defined. Corner rounding will fall back to agent defaults.",
+      "rule": "missing-sections"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 0,
+    "infos": 3
+  }
+}
+exit=1
+=== contrast: npx @google/design.md@0.5.0 lint DESIGN.md
+{
+  "findings": [
+    {
+      "severity": "warning",
+      "path": "components.button-primary",
+      "message": "textColor (#2a2c2e) on backgroundColor (#1a1c1e) has contrast ratio 1.22:1, below WCAG AA minimum of 4.5:1.",
+      "rule": "contrast-ratio"
+    },
+    {
+      "severity": "info",
+      "message": "Design system defines 2 colors, 1 typography scale, 1 component.",
+      "rule": "token-summary"
+    },
+    {
+      "severity": "info",
+      "path": "spacing",
+      "message": "No 'spacing' section defined. Layout spacing will fall back to agent defaults.",
+      "rule": "missing-sections"
+    },
+    {
+      "severity": "info",
+      "path": "rounded",
+      "message": "No 'rounded' section defined. Corner rounding will fall back to agent defaults.",
+      "rule": "missing-sections"
+    }
+  ],
+  "summary": {
+    "errors": 0,
+    "warnings": 1,
+    "infos": 3
+  }
+}
+exit=0
