@@ -20,12 +20,25 @@ set -u
 
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-unset FM_AGY_USER
+unset FM_AGY_USER FM_AGY_MIN_PCT
 
 POOL="$ROOT/bin/fm-agy-pool.sh"
 LINK="$ROOT/bin/agy-pool/agy"
 
 TMP_ROOT=$(fm_test_tmproot fm-agy-pool)
+
+# Relative UTC ISO-8601 timestamps so quota-reset fixtures never drift into the past.
+iso_utc_offset() {  # <seconds-from-now>
+  local epoch=$(( $(date +%s) + $1 ))
+  date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || date -u -r "$epoch" +%Y-%m-%dT%H:%M:%SZ
+}
+FUTURE_WEEKLY=$(iso_utc_offset 604800)     # +7d
+FUTURE_WEEKLY_ALT=$(iso_utc_offset 648000) # +7d12h
+FUTURE_5H=$(iso_utc_offset 18000)          # +5h
+FUTURE_5H_ALT=$(iso_utc_offset 21600)      # +6h
+PAST_CHECK_1=$(iso_utc_offset -300)        # -5m
+PAST_CHECK_2=$(iso_utc_offset -60)         # -1m
 
 STUB="$TMP_ROOT/agy-stub"
 MARK="$TMP_ROOT/agy-ran"
@@ -117,20 +130,20 @@ SUDO_TARGET_USER="$TARGET_USER" exec "$@"
 EOF
   chmod +x "$fixture_dir/bin/sudo"
 
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "Fetching available models...\n"
-  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "Fetching available models...\\n"
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  echo "usage:${SUDO_TARGET_USER:-unknown}" >> "${FM_TEST_USAGE_LOG_FILE:-/tmp/agy_test_usage.log}"
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  echo "usage:\${SUDO_TARGET_USER:-unknown}" >> "\${FM_TEST_USAGE_LOG_FILE:-/tmp/agy_test_usage.log}"
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
   exit 0
 fi
-echo "run:${SUDO_TARGET_USER:-unknown}" >> "${FM_TEST_USAGE_LOG_FILE:-/tmp/agy_test_usage.log}"
+echo "run:\${SUDO_TARGET_USER:-unknown}" >> "\${FM_TEST_USAGE_LOG_FILE:-/tmp/agy_test_usage.log}"
 exit 0
 EOF
   chmod +x "$fixture_dir/bin/agy"
@@ -214,12 +227,12 @@ test_no_reserved_spill_for_flash() {
 
   cat > "$fixture_dir/pool.conf" <<EOF
 gpro1
-piyushjiit
+agy-acct-1
 EOF
 
   cat > "$fixture_dir/models.conf" <<EOF
-*hydrogen* piyushjiit
-*neon* piyushjiit
+*hydrogen* agy-acct-1
+*neon* agy-acct-1
 EOF
 
   cat > "$fixture_dir/bin/id" <<'EOF'
@@ -244,23 +257,23 @@ SUDO_TARGET_USER="$T" exec "$@"
 EOF
   chmod +x "$fixture_dir/bin/sudo"
 
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "Fetching available models...\n"
-  if [[ "${SUDO_TARGET_USER:-}" == "piyushjiit" ]]; then
-    printf "gemini-4-neon-high\tGemini 4 Neon (High)\n"
-    printf "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
-    printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "Fetching available models...\\n"
+  if [[ "\${SUDO_TARGET_USER:-}" == "agy-acct-1" ]]; then
+    printf "gemini-4-neon-high\\tGemini 4 Neon (High)\\n"
+    printf "gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n"
+    printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   else
-    printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
-    printf "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+    printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
+    printf "gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n"
   fi
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
   exit 0
 fi
 exit 0
@@ -273,8 +286,8 @@ exit 1
 EOF
   chmod +x "$fixture_dir/bin/fake-pgrep"
 
-  # 1. With gpro1 healthy, Flash prefers non-reserved gpro1 (even if piyushjiit is earlier in pool.conf)
-  printf 'piyushjiit\ngpro1\n' > "$fixture_dir/pool.conf"
+  # 1. With gpro1 healthy, Flash prefers non-reserved gpro1 (even if agy-acct-1 is earlier in pool.conf)
+  printf 'agy-acct-1\ngpro1\n' > "$fixture_dir/pool.conf"
   local out rc=0
   out=$(env PATH="$fixture_dir/bin:$PATH" \
     POOL_CONF="$fixture_dir/pool.conf" MODELS_CONF="$fixture_dir/models.conf" \
@@ -285,7 +298,7 @@ EOF
   [ "$rc" -eq 0 ] || fail "Flash must prefer non-reserved gpro1, got $rc: $out"
   assert_contains "$out" "Routing model 'gemini-3.8-flash-high' to 'gpro1'" "Flash prefers non-reserved gpro1"
 
-  # 2. When non-reserved gpro1 is exhausted, Flash falls back to reserved piyushjiit
+  # 2. When non-reserved gpro1 is exhausted, Flash falls back to reserved agy-acct-1
   cat > "$fixture_dir/state/gpro1.state.json" <<EOF
 {"user": "gpro1", "window_start": 1000, "reset_at": 9999999999, "used_sec": 100, "budget_sec": 100, "exhausted": true}
 EOF
@@ -296,12 +309,12 @@ EOF
     FM_AGY_USAGE_LOG="$fixture_dir/usage.jsonl" \
     FM_AGY_PGREP="$fixture_dir/bin/fake-pgrep" FM_AGY_PACING_SEC=0 \
     "$POOL" --model gemini-3.8-flash-high -p hello 2>&1) || rc=$?
-  [ "$rc" -eq 0 ] || fail "Flash must fall back to reserved piyushjiit when non-reserved exhausted, got $rc: $out"
-  assert_contains "$out" "Routing model 'gemini-3.8-flash-high' to 'piyushjiit'" "Flash falls back to reserved piyushjiit"
+  [ "$rc" -eq 0 ] || fail "Flash must fall back to reserved agy-acct-1 when non-reserved exhausted, got $rc: $out"
+  assert_contains "$out" "Routing model 'gemini-3.8-flash-high' to 'agy-acct-1'" "Flash falls back to reserved agy-acct-1"
 
-  # 3. When reserved piyushjiit is also exhausted, Flash exits 75
-  cat > "$fixture_dir/state/piyushjiit.state.json" <<EOF
-{"user": "piyushjiit", "window_start": 1000, "reset_at": 9999999999, "used_sec": 100, "budget_sec": 100, "exhausted": true}
+  # 3. When reserved agy-acct-1 is also exhausted, Flash exits 75
+  cat > "$fixture_dir/state/agy-acct-1.state.json" <<EOF
+{"user": "agy-acct-1", "window_start": 1000, "reset_at": 9999999999, "used_sec": 100, "budget_sec": 100, "exhausted": true}
 EOF
   rc=0
   out=$(env PATH="$fixture_dir/bin:$PATH" \
@@ -398,20 +411,20 @@ EOF
   chmod +x "$fixture_dir/bin/fake-pgrep"
 
   # Middle of log has 429, but last 50 lines are clean and exit code is 0
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
   exit 0
 fi
 echo "HTTP 429 Too Many Requests in commit message"
 for i in {1..60}; do
-  echo "line $i: normal test output"
+  echo "line \$i: normal test output"
 done
 exit 0
 EOF
@@ -429,15 +442,15 @@ EOF
   [ "$exh" = "false" ] || fail "middle-of-log 429 must not mark account exhausted"
 
   # Exit 42 logs quota_hit as suspicion in usage log, but must not mark account exhausted in state file
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
   exit 0
 fi
 echo "rate limit error"
@@ -476,8 +489,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 printf '%s\n' "\${SUDO_TARGET_USER:-unknown}" >> "$run_log"
@@ -545,18 +558,18 @@ EOF
   chmod +x "$fixture_dir/bin/fake-pgrep"
 
   # Case A: Above floor (96% weekly, 89% 5-hour) -> selects gpro1
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t96%%\t2026-11-29T06:08:50Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t89%%\t2026-11-22T18:34:55Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t96%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t89%%\\t$FUTURE_5H\\n"
   exit 0
 fi
-echo "agy ran for $USER"
+echo "agy ran for \$USER"
 exit 0
 EOF
   chmod +x "$fixture_dir/bin/agy"
@@ -577,23 +590,23 @@ EOF
   [ "$start_count" -ge 1 ] || fail "usage log must record usage_check start event for gpro1"
 
   # Case B: Below floor on gpro1 (10% 5-hour), normal on gpro2 (89%) -> gpro1 marked exhausted, switches to gpro2
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  if [[ "$USER" == "gpro1" ]]; then
-    printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T06:08:50Z\n"
-    printf "Gemini Models\tFive Hour Limit Remaining\t10%%\t2026-11-29T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  if [[ "\$USER" == "gpro1" ]]; then
+    printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+    printf "Gemini Models\\tFive Hour Limit Remaining\\t10%%\\t$FUTURE_5H_ALT\\n"
   else
-    printf "Gemini Models\tWeekly Limit Remaining\t96%%\t2026-11-29T06:08:50Z\n"
-    printf "Gemini Models\tFive Hour Limit Remaining\t89%%\t2026-11-29T18:34:55Z\n"
+    printf "Gemini Models\\tWeekly Limit Remaining\\t96%%\\t$FUTURE_WEEKLY\\n"
+    printf "Gemini Models\\tFive Hour Limit Remaining\\t89%%\\t$FUTURE_WEEKLY\\n"
   fi
   exit 0
 fi
-echo "agy ran for $USER"
+echo "agy ran for \$USER"
 exit 0
 EOF
   chmod +x "$fixture_dir/bin/agy"
@@ -604,7 +617,7 @@ EOF
     FM_AGY_USAGE_LOG="$fixture_dir/usage.jsonl" \
     FM_AGY_PGREP="$fixture_dir/bin/fake-pgrep" FM_AGY_PACING_SEC=0 \
     "$POOL" --model gemini-3.8-flash-high -p hello 2>&1)
-  assert_contains "$out" "exhausted until 2026-11-29T20:00:00Z; skipping to next account" "must log skip"
+  assert_contains "$out" "exhausted until $FUTURE_5H_ALT; skipping to next account" "must log skip"
   assert_contains "$out" "Routing model 'gemini-3.8-flash-high' to 'gpro2'" "switches to gpro2"
 
   local exh
@@ -617,22 +630,22 @@ EOF
   [ "$skip_count" -ge 1 ] || fail "usage log must record usage_check skip event for gpro1"
 
   # Case C: Switch-and-skip: on subsequent task, gpro1 is already exhausted so it is skipped immediately
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  if [[ "$USER" == "gpro1" ]]; then
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  if [[ "\$USER" == "gpro1" ]]; then
     echo "gpro1 /usage should not be called!" >&2
     exit 1
   fi
-  printf "Gemini Models\tWeekly Limit Remaining\t96%%\t2026-11-29T06:08:50Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t89%%\t2026-11-22T18:34:55Z\n"
+  printf "Gemini Models\\tWeekly Limit Remaining\\t96%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t89%%\\t$FUTURE_5H\\n"
   exit 0
 fi
-echo "agy ran for $USER"
+echo "agy ran for \$USER"
 exit 0
 EOF
   chmod +x "$fixture_dir/bin/agy"
@@ -721,12 +734,12 @@ SUDO_TARGET_USER="$TARGET_USER" exec "$@"
 EOF
   chmod +x "$fixture_dir/bin/sudo"
 
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  echo "${SUDO_TARGET_USER:-unknown}" >> "${FM_TEST_USAGE_LOG_FILE:-/tmp/agy_usage_test.log}"
-  printf "Gemini Models\tWeekly Limit Remaining\t95%%\t2026-11-29T12:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t88%%\t2026-11-23T06:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  echo "\${SUDO_TARGET_USER:-unknown}" >> "\${FM_TEST_USAGE_LOG_FILE:-/tmp/agy_usage_test.log}"
+  printf "Gemini Models\\tWeekly Limit Remaining\\t95%%\\t$FUTURE_WEEKLY_ALT\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t88%%\\t$FUTURE_5H_ALT\\n"
   exit 0
 fi
 exit 0
@@ -773,7 +786,7 @@ EOF
     "$POOL" --usage gpro1 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "--usage gpro1 on active account must succeed, got $rc: $out"
   assert_contains "$out" "Weekly Limit Remaining	95%" "must print raw Gemini lines"
-  assert_contains "$out" "88 2026-11-23T06:00:00Z" "must print parsed min pct and reset"
+  assert_contains "$out" "88 $FUTURE_5H_ALT" "must print parsed min pct and reset"
   [ "$(cat "$usage_calls")" = "gpro1" ] || fail "agy must be queried for gpro1"
 
   # Check usage log has manual decision entry
@@ -784,7 +797,7 @@ EOF
   logged_pct=$(jq -r '.gemini_min_pct' <<<"$manual_entry")
   logged_reset=$(jq -r '.reset' <<<"$manual_entry")
   [ "$logged_pct" = "88" ] || fail "logged min pct must be 88, got $logged_pct"
-  [ "$logged_reset" = "2026-11-23T06:00:00Z" ] || fail "logged reset must match, got $logged_reset"
+  [ "$logged_reset" = "$FUTURE_5H_ALT" ] || fail "logged reset must match, got $logged_reset"
 
   # 4. Also test --usage=<account> syntax
   : > "$usage_calls"
@@ -808,11 +821,11 @@ test_status_subcommand_reads_log_without_network() {
   cat > "$fixture_dir/pool.conf" <<EOF
 gpro1
 gpro2
-piyushjiit
+agy-acct-1
 EOF
   cat > "$fixture_dir/models.conf" <<EOF
-*hydrogen* piyushjiit
-*neon* piyushjiit
+*hydrogen* agy-acct-1
+*neon* agy-acct-1
 EOF
 
   cat > "$fixture_dir/bin/id" <<'EOF'
@@ -850,10 +863,10 @@ EOF
   local now_ts
   now_ts=$(date +%s)
   printf '{"user":"gpro1","fetched_at":%s,"models":["gemini-3.8-flash-high","gemini-4-hydrogen-high"]}\n' "$now_ts" > "$fixture_dir/state/gpro1.models.json"
-  printf '{"user":"piyushjiit","fetched_at":%s,"models":["gemini-4-neon-high","gemini-4-hydrogen-high"]}\n' "$now_ts" > "$fixture_dir/state/piyushjiit.models.json"
+  printf '{"user":"agy-acct-1","fetched_at":%s,"models":["gemini-4-neon-high","gemini-4-hydrogen-high"]}\n' "$now_ts" > "$fixture_dir/state/agy-acct-1.models.json"
   cat > "$fixture_dir/usage.jsonl" <<EOF
-{"ts":"2026-11-23T01:00:00Z","event":"usage_check","user":"gpro1","decision":"manual","reset":"2026-11-29T18:34:55Z","gemini_min_pct":89}
-{"ts":"2026-11-23T01:05:00Z","event":"usage_check","user":"gpro2","decision":"skip","reset":"2026-11-23T05:00:00Z","gemini_min_pct":10}
+{"ts":"$PAST_CHECK_1","event":"usage_check","user":"gpro1","decision":"manual","reset":"$FUTURE_WEEKLY","gemini_min_pct":89}
+{"ts":"$PAST_CHECK_2","event":"usage_check","user":"gpro2","decision":"skip","reset":"$FUTURE_5H","gemini_min_pct":10}
 EOF
 
   local out rc=0
@@ -871,29 +884,29 @@ EOF
   assert_contains "$out" "RESET_AT" "header must contain RESET_AT"
   assert_contains "$out" "CHECKED_AT" "header must contain CHECKED_AT"
 
-  # gpro1: 89%, 2026-11-29T18:34:55Z, 2026-11-23T01:00:00Z, standard
+  # gpro1: 89%, $FUTURE_WEEKLY, $PAST_CHECK_1, standard
   local gpro1_line
   gpro1_line=$(grep '^gpro1 ' <<<"$out")
   [ -n "$gpro1_line" ] || fail "missing gpro1 row in --status output: $out"
   assert_contains "$gpro1_line" "89%" "gpro1 must show 89%"
-  assert_contains "$gpro1_line" "2026-11-29T18:34:55Z" "gpro1 must show reset"
-  assert_contains "$gpro1_line" "2026-11-23T01:00:00Z" "gpro1 must show checked_at"
+  assert_contains "$gpro1_line" "$FUTURE_WEEKLY" "gpro1 must show reset"
+  assert_contains "$gpro1_line" "$PAST_CHECK_1" "gpro1 must show checked_at"
   assert_contains "$gpro1_line" "standard" "non-reserved cached account must show standard"
 
-  # gpro2: 10% (skip), 2026-11-23T05:00:00Z, 2026-11-23T01:05:00Z
+  # gpro2: 10% (skip), $FUTURE_5H, $PAST_CHECK_2
   local gpro2_line
   gpro2_line=$(grep '^gpro2 ' <<<"$out")
   [ -n "$gpro2_line" ] || fail "missing gpro2 row in --status output: $out"
   assert_contains "$gpro2_line" "10% (skip)" "gpro2 must show (skip)"
-  assert_contains "$gpro2_line" "2026-11-23T05:00:00Z" "gpro2 must show reset"
-  assert_contains "$gpro2_line" "2026-11-23T01:05:00Z" "gpro2 must show checked_at"
+  assert_contains "$gpro2_line" "$FUTURE_5H" "gpro2 must show reset"
+  assert_contains "$gpro2_line" "$PAST_CHECK_2" "gpro2 must show checked_at"
 
-  # piyushjiit: unknown usage, reserved (neon) catalog
-  local piyush_line
-  piyush_line=$(grep '^piyushjiit ' <<<"$out")
-  [ -n "$piyush_line" ] || fail "missing piyushjiit row in --status output: $out"
-  assert_contains "$piyush_line" "unknown" "unprobed account must show unknown"
-  assert_contains "$piyush_line" "reserved (neon)" "piyushjiit must show reserved (neon) from catalog"
+  # agy-acct-1: unknown usage, reserved (neon) catalog
+  local acct1_line
+  acct1_line=$(grep '^agy-acct-1 ' <<<"$out")
+  [ -n "$acct1_line" ] || fail "missing agy-acct-1 row in --status output: $out"
+  assert_contains "$acct1_line" "unknown" "unprobed account must show unknown"
+  assert_contains "$acct1_line" "reserved (neon)" "agy-acct-1 must show reserved (neon) from catalog"
 
   pass "--status subcommand reads usage log without network or agy invocation"
 }
@@ -942,8 +955,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t95%%\t2026-11-29T12:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t88%%\t2026-11-23T06:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t95%%\t$FUTURE_WEEKLY_ALT\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t88%%\t$FUTURE_5H_ALT\n"
   exit 0
 fi
 printf '%s\n' "\$*" >> "$argv_log"
@@ -1044,18 +1057,18 @@ exit 1
 EOF
   chmod +x "$fixture_dir/bin/fake-pgrep"
 
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
   exit 0
 fi
-echo "agy ran for $USER"
+echo "agy ran for \$USER"
 exit 0
 EOF
   chmod +x "$fixture_dir/bin/agy"
@@ -1084,13 +1097,13 @@ test_individual_quota_exhaustion_and_model_allowlist_failover() {
 
   cat > "$fixture_dir/pool.conf" <<EOF
 gpro1
-piyushjiit
-piyushk
+agy-acct-1
+agy-acct-2
 EOF
   # Space-separated allowlist for hydrogen, comma-separated for neon
   cat > "$fixture_dir/models.conf" <<EOF
-*hydrogen* piyushjiit piyushk
-*neon* piyushjiit,piyushk
+*hydrogen* agy-acct-1 agy-acct-2
+*neon* agy-acct-1,agy-acct-2
 EOF
 
   cat > "$fixture_dir/bin/id" <<'EOF'
@@ -1121,8 +1134,8 @@ exit 1
 EOF
   chmod +x "$fixture_dir/bin/fake-pgrep"
 
-  # piyushjiit fails with Individual quota reached + stated reset duration; piyushk succeeds.
-  # gpro1 only lists Flash in this fixture so Hydrogen failover exercises piyushjiit -> piyushk.
+  # agy-acct-1 fails with Individual quota reached + stated reset duration; agy-acct-2 succeeds.
+  # gpro1 only lists Flash in this fixture so Hydrogen failover exercises agy-acct-1 -> agy-acct-2.
   local calls_log="$fixture_dir/calls.log"
   cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
@@ -1136,12 +1149,12 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 printf '%s\n' "\${SUDO_TARGET_USER:-unknown}" >> "$calls_log"
-if [[ "\${SUDO_TARGET_USER:-}" == "piyushjiit" ]]; then
+if [[ "\${SUDO_TARGET_USER:-}" == "agy-acct-1" ]]; then
   echo "antigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h48m0s." >&2
   exit 1
 fi
@@ -1159,15 +1172,15 @@ EOF
     FM_AGY_PGREP="$fixture_dir/bin/fake-pgrep" FM_AGY_PACING_SEC=0 \
     "$POOL" --model gemini-4-hydrogen-high -p hello 2>&1) || rc=$?
 
-  [ "$rc" -eq 0 ] || fail "pool must rotate from exhausted piyushjiit to piyushk and succeed, got $rc: $out"
-  assert_contains "$out" "success on piyushk" "second allowed account must run and succeed"
-  [ "$(cat "$calls_log")" = $'piyushjiit\npiyushk' ] || fail "expected piyushjiit then piyushk, got: $(cat "$calls_log")"
+  [ "$rc" -eq 0 ] || fail "pool must rotate from exhausted agy-acct-1 to agy-acct-2 and succeed, got $rc: $out"
+  assert_contains "$out" "success on agy-acct-2" "second allowed account must run and succeed"
+  [ "$(cat "$calls_log")" = $'agy-acct-1\nagy-acct-2' ] || fail "expected agy-acct-1 then agy-acct-2, got: $(cat "$calls_log")"
 
-  # Check piyushjiit state: exhausted=true and reset_at ~ before_ts + 10080 (2h48m0s)
+  # Check agy-acct-1 state: exhausted=true and reset_at ~ before_ts + 10080 (2h48m0s)
   local exh reset_at expected_min
-  exh=$(jq -r '.exhausted' "$fixture_dir/state/piyushjiit.state.json")
-  reset_at=$(jq -r '.reset_at' "$fixture_dir/state/piyushjiit.state.json")
-  [ "$exh" = "true" ] || fail "piyushjiit must be marked exhausted=true"
+  exh=$(jq -r '.exhausted' "$fixture_dir/state/agy-acct-1.state.json")
+  reset_at=$(jq -r '.reset_at' "$fixture_dir/state/agy-acct-1.state.json")
+  [ "$exh" = "true" ] || fail "agy-acct-1 must be marked exhausted=true"
   expected_min=$(( before_ts + 10070 ))
   (( reset_at >= expected_min && reset_at <= before_ts + 10200 )) \
     || fail "reset_at ($reset_at) should be ~2h48m from $before_ts"
@@ -1186,15 +1199,15 @@ EOF
   [ "$rc" -eq 75 ] || fail "flash must exit 75 when no eligible account supports it, got $rc: $out"
 
   # When all neon accounts also hit 429/RESOURCE_EXHAUSTED, pool exits 75
-  cat > "$fixture_dir/bin/agy" <<'EOF'
+  cat > "$fixture_dir/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-4-neon-high\\tGemini 4 Neon (High)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
   exit 0
 fi
 echo "RESOURCE_EXHAUSTED: 429 quota exceeded" >&2
@@ -1218,10 +1231,10 @@ EOF
 test_conversation_affinity_pins_owner_account() {
   local fx="$TMP_ROOT/conv"
   rm -rf "$fx"
-  mkdir -p "$fx/bin" "$fx/state" "$fx/home/piyushk/.gemini/antigravity-cli/conversations" "$fx/home/piyushjiit/.gemini/antigravity-cli/conversations"
-  printf 'piyushjiit\npiyushk\n' > "$fx/pool.conf"
-  printf '*neon* piyushjiit piyushk\n' > "$fx/models.conf"
-  : > "$fx/home/piyushk/.gemini/antigravity-cli/conversations/conv-abc-123.pb"
+  mkdir -p "$fx/bin" "$fx/state" "$fx/home/agy-acct-2/.gemini/antigravity-cli/conversations" "$fx/home/agy-acct-1/.gemini/antigravity-cli/conversations"
+  printf 'agy-acct-1\nagy-acct-2\n' > "$fx/pool.conf"
+  printf '*neon* agy-acct-1 agy-acct-2\n' > "$fx/models.conf"
+  : > "$fx/home/agy-acct-2/.gemini/antigravity-cli/conversations/conv-abc-123.pb"
   cat > "$fx/bin/id" <<'EOF2'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "-u" ]]; then exec /usr/bin/id "$@"; fi
@@ -1248,8 +1261,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 printf '%s\n' "\${SUDO_TARGET_USER:-unknown}" >> "$fx/calls.log"
@@ -1266,11 +1279,11 @@ EOF2
   local out rc=0
   out=$(conv_run --model gemini-4-neon-medium --conversation conv-abc-123 -p hi) || rc=$?
   [ "$rc" -eq 0 ] || fail "resumed call must run on the owning account, got $rc: $out"
-  [ "$(cat "$fx/calls.log")" = piyushk ] || fail "conversation owner is piyushk, ran on: $(cat "$fx/calls.log")"
+  [ "$(cat "$fx/calls.log")" = agy-acct-2 ] || fail "conversation owner is agy-acct-2, ran on: $(cat "$fx/calls.log")"
 
   rm -f "$fx/calls.log"
-  out=$(conv_run --model gemini-4-neon-medium --conversation=conv-abc-123 --account piyushjiit -p hi) || rc=$?
-  [ "$(cat "$fx/calls.log")" = piyushk ] || fail "--conversation=<id> must also pin the owner over a requested account"
+  out=$(conv_run --model gemini-4-neon-medium --conversation=conv-abc-123 --account agy-acct-1 -p hi) || rc=$?
+  [ "$(cat "$fx/calls.log")" = agy-acct-2 ] || fail "--conversation=<id> must also pin the owner over a requested account"
 
   # a conversation created through the pool is recorded and then pinned
   rm -f "$fx/calls.log"
@@ -1282,7 +1295,7 @@ EOF2
 
   # owner exhausted: exit 75 cleanly, never run on the other account
   rm -f "$fx/calls.log"
-  printf '{"user":"piyushk","window_start":1,"reset_at":9999999999,"used_sec":0,"budget_sec":5400,"exhausted":true}\n' > "$fx/state/piyushk.state.json"
+  printf '{"user":"agy-acct-2","window_start":1,"reset_at":9999999999,"used_sec":0,"budget_sec":5400,"exhausted":true}\n' > "$fx/state/agy-acct-2.state.json"
   rc=0
   out=$(conv_run --model gemini-4-neon-medium --conversation conv-abc-123 -p hi) || rc=$?
   [ "$rc" -eq 75 ] || fail "exhausted conversation owner must exit 75, got $rc: $out"
@@ -1320,8 +1333,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 cat > "$fx/stdin.\${SUDO_TARGET_USER}"
@@ -1367,8 +1380,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 echo "\${SUDO_TARGET_USER}" >> "$fx/calls.log"
@@ -1425,8 +1438,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 echo "\${SUDO_TARGET_USER}" >> "$fx/calls.log"
@@ -1489,11 +1502,11 @@ done
 if [[ "${1:-}" == "test" ]]; then exit 0; fi
 SUDO_TARGET_USER="$T" exec "$@"
 EOF
-  cat > "$fx/bin/agy" <<'EOF'
+  cat > "$fx/bin/agy" <<EOF
 #!/usr/bin/env bash
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t95%%\t2026-11-29T12:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t88%%\t2026-11-23T06:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t95%%\\t$FUTURE_WEEKLY_ALT\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t88%%\\t$FUTURE_5H_ALT\\n"
 fi
 exit 0
 EOF
@@ -1521,8 +1534,8 @@ EOF
 test_forged_conversation_record_is_not_trusted() {
   local fx="$TMP_ROOT/conv_forged"
   mkdir -p "$fx/bin" "$fx/state" "$fx/home"
-  printf 'piyushjiit\npiyushk\nother\n' > "$fx/pool.conf"
-  printf '*neon* piyushjiit piyushk\n' > "$fx/models.conf"
+  printf 'agy-acct-1\nagy-acct-2\nother\n' > "$fx/pool.conf"
+  printf '*neon* agy-acct-1 agy-acct-2\n' > "$fx/models.conf"
   printf 'conv-forged-1\tevil\nconv-forged-2\tother\n' > "$fx/state/conversations.tsv"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/id"
   cat > "$fx/bin/sudo" <<'EOF2'
@@ -1546,8 +1559,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 echo "\${SUDO_TARGET_USER}" >> "$fx/calls.log"
@@ -1563,7 +1576,7 @@ EOF
       "$POOL" --model gemini-4-neon-medium --conversation "$c" -p hi >/dev/null 2>&1 || rc=$?
     [ "$rc" -eq 0 ] || fail "$c must route normally, got $rc"
   done
-  [ "$(sort -u "$fx/calls.log" | tr '\n' ' ')" = "piyushjiit " ] \
+  [ "$(sort -u "$fx/calls.log" | tr '\n' ' ')" = "agy-acct-1 " ] \
     || fail "forged owners must be ignored; calls went to: $(cat "$fx/calls.log")"
   pass "conversation records naming a non-pool or model-disallowed account are not trusted"
 }
@@ -1594,16 +1607,16 @@ SUDO_TARGET_USER="\$T" exec "\$@"
 EOF2
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/setfacl.log"\n' "$fx" > "$fx/bin/setfacl"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$fx/bin/fake-pgrep"
-  cat > "$fx/bin/agy" <<'EOF2'
+  cat > "$fx/bin/agy" <<EOF2
 #!/usr/bin/env bash
-if [[ "${1:-}" == "models" ]]; then
-  printf "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n"
-  printf "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-low\\tGemini 3.8 Flash (Low)\\n"
+  printf "gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n"
   exit 0
 fi
-if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
   exit 0
 fi
 exit 0
@@ -1710,8 +1723,8 @@ if [[ "\${1:-}" == "models" ]]; then
   exit 0
 fi
 if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   exit 0
 fi
 printf '%s\n' "\${GH_CONFIG_DIR:-unset}" >> "$fx/gh.log"
@@ -1819,8 +1832,8 @@ if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
   elif [[ -f "$fx/usage.\$u" ]]; then cat "$fx/usage.\$u"
   elif [[ -f "$fx/usage.default" ]]; then cat "$fx/usage.default"
   else
-    printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
-    printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+    printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+    printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   fi
   exit 0
 fi
@@ -1888,9 +1901,9 @@ test_selection_sticky_quota_order_and_single_query() {
   local fx="$TMP_ROOT/selection_order" now_ts u
   make_discovery_fixture "$fx" gpro1 gpro2 gpro3 gpro4
   printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n' > "$fx/models.default"
-  printf 'Gemini Models\tWeekly Limit Remaining\t10%%\t2026-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t10%%\t2026-12-05T00:00:00Z\nClaude and GPT models\tWeekly Limit Remaining\t95%%\t2026-12-05T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t90%%\t2026-12-05T00:00:00Z\n' > "$fx/usage.gpro2"
-  printf 'Gemini Models\tWeekly Limit Remaining\t92%%\t2026-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t88%%\t2026-12-05T00:00:00Z\nClaude and GPT models\tWeekly Limit Remaining\t95%%\t2026-12-05T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t90%%\t2026-12-05T00:00:00Z\n' > "$fx/usage.gpro3"
-  printf 'Gemini Models\tWeekly Limit Remaining\t60%%\t2026-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t60%%\t2026-12-05T00:00:00Z\nClaude and GPT models\tWeekly Limit Remaining\t95%%\t2026-12-05T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t90%%\t2026-12-05T00:00:00Z\n' > "$fx/usage.default"
+  printf "Gemini Models\tWeekly Limit Remaining\t10%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t10%%\t$FUTURE_WEEKLY\nClaude and GPT models\tWeekly Limit Remaining\t95%%\t$FUTURE_WEEKLY\nClaude and GPT models\tFive Hour Limit Remaining\t90%%\t$FUTURE_WEEKLY\n" > "$fx/usage.gpro2"
+  printf "Gemini Models\tWeekly Limit Remaining\t92%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t88%%\t$FUTURE_WEEKLY\nClaude and GPT models\tWeekly Limit Remaining\t95%%\t$FUTURE_WEEKLY\nClaude and GPT models\tFive Hour Limit Remaining\t90%%\t$FUTURE_WEEKLY\n" > "$fx/usage.gpro3"
+  printf "Gemini Models\tWeekly Limit Remaining\t60%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t60%%\t$FUTURE_WEEKLY\nClaude and GPT models\tWeekly Limit Remaining\t95%%\t$FUTURE_WEEKLY\nClaude and GPT models\tFive Hour Limit Remaining\t90%%\t$FUTURE_WEEKLY\n" > "$fx/usage.default"
 
   now_ts=$(date +%s)
   for u in gpro1 gpro2 gpro3 gpro4; do
@@ -1921,23 +1934,23 @@ test_selection_sticky_quota_order_and_single_query() {
 
 test_reservation_from_catalog_and_hydrogen_unrestricted() {
   local fx="$TMP_ROOT/reservation_catalog"
-  # Put reserved piyushjiit FIRST in pool.conf AND put stale *hydrogen* restriction in models.conf
-  make_discovery_fixture "$fx" piyushjiit gpro1
-  printf '*hydrogen* piyushjiit\n*neon* piyushjiit\n' > "$fx/models.conf"
-  printf 'gemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n' > "$fx/models.piyushjiit"
+  # Put reserved agy-acct-1 FIRST in pool.conf AND put stale *hydrogen* restriction in models.conf
+  make_discovery_fixture "$fx" agy-acct-1 gpro1
+  printf '*hydrogen* agy-acct-1\n*neon* agy-acct-1\n' > "$fx/models.conf"
+  printf 'gemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n' > "$fx/models.agy-acct-1"
   printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\n' > "$fx/models.default"
 
-  # 1. Even with sticky=piyushjiit and stale models.conf *hydrogen* piyushjiit, Hydrogen prefers non-reserved gpro1!
-  printf 'piyushjiit\n' > "$fx/state/last-active"
+  # 1. Even with sticky=agy-acct-1 and stale models.conf *hydrogen* agy-acct-1, Hydrogen prefers non-reserved gpro1!
+  printf 'agy-acct-1\n' > "$fx/state/last-active"
   discovery_run "$fx" -- --model gemini-4-hydrogen-high -p hi
   [ "$RC" -eq 0 ] || fail "Hydrogen must prefer non-reserved gpro1, got $RC: $OUT"
-  [ "$(cat "$fx/run_calls.log")" = "gpro1" ] || fail "Hydrogen must route to non-reserved gpro1 despite stale models.conf and sticky piyushjiit: $(cat "$fx/run_calls.log")"
+  [ "$(cat "$fx/run_calls.log")" = "gpro1" ] || fail "Hydrogen must route to non-reserved gpro1 despite stale models.conf and sticky agy-acct-1: $(cat "$fx/run_calls.log")"
 
-  # 2. Neon routes ONLY to catalog-capable piyushjiit
+  # 2. Neon routes ONLY to catalog-capable agy-acct-1
   : > "$fx/run_calls.log"
   discovery_run "$fx" -- --model gemini-4-neon-medium -p hi
-  [ "$RC" -eq 0 ] || fail "Neon must route to piyushjiit, got $RC: $OUT"
-  [ "$(cat "$fx/run_calls.log")" = "piyushjiit" ] || fail "Neon must run on piyushjiit: $(cat "$fx/run_calls.log")"
+  [ "$RC" -eq 0 ] || fail "Neon must route to agy-acct-1, got $RC: $OUT"
+  [ "$(cat "$fx/run_calls.log")" = "agy-acct-1" ] || fail "Neon must run on agy-acct-1: $(cat "$fx/run_calls.log")"
 
   pass "Neon-capable catalog reserves account, Hydrogen/Flash ignore stale gpro-models.conf and prefer non-reserved accounts"
 }
@@ -1947,7 +1960,7 @@ test_live_query_pacing_and_lock() {
   make_discovery_fixture "$fx" --clock 1000 gpro1 gpro2
   : > "$fx/check_serial"
   printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n' > "$fx/models.default"
-  printf 'Gemini Models\tWeekly Limit Remaining\t10%%\t2026-12-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t10%%\t2026-12-05T00:00:00Z\n' > "$fx/usage.gpro1"
+  printf "Gemini Models\tWeekly Limit Remaining\t10%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t10%%\t$FUTURE_WEEKLY\n" > "$fx/usage.gpro1"
 
   # 1. Cold start on gpro1 (models + /usage -> same account, NO gap!) -> gpro1 10% skip -> gpro2 (different account -> 60s gap!) -> gpro2 /usage (same account -> NO gap!) -> end /usage (same account gpro2 -> NO gap!)
   discovery_run "$fx" FM_AGY_PACING_SEC=60 FM_AGY_LIVE_TIMEOUT=0 -- --model gemini-3.8-flash-high -p hi
@@ -2006,8 +2019,8 @@ test_start_and_end_quota_records() {
   local fx="$TMP_ROOT/start_end_records"
   make_discovery_fixture "$fx" gpro1
   printf 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n' > "$fx/models.default"
-  printf 'Gemini Models\tWeekly Limit Remaining\t80%%\t2026-12-01T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t95%%\t2026-11-26T05:00:00Z\n' > "$fx/usage.default"
-  printf 'Gemini Models\tWeekly Limit Remaining\t78%%\t2026-12-01T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t85%%\t2026-11-26T05:00:00Z\n' > "$fx/usage.after"
+  printf "Gemini Models\tWeekly Limit Remaining\t80%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t95%%\t$FUTURE_5H\n" > "$fx/usage.default"
+  printf "Gemini Models\tWeekly Limit Remaining\t78%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t85%%\t$FUTURE_5H\n" > "$fx/usage.after"
 
   discovery_run "$fx" FM_TASK_ID="task-fqd-1" -- --model gemini-4-hydrogen-high -p hi
   [ "$RC" -eq 0 ] || fail "run must exit 0, got $RC"
@@ -2017,9 +2030,9 @@ test_start_and_end_quota_records() {
   end_rec=$(jq -sc '[.[] | select(.event == "quota_end")] | last' "$fx/usage.jsonl")
   sum_rec=$(jq -sc '[.[] | select(has("duration_sec"))] | last' "$fx/usage.jsonl")
 
-  [ "$(jq -r '.task + "|" + .user + "|" + .model + "|" + .group + "|" + (.weekly_pct|tostring) + "|" + .weekly_reset + "|" + (.five_hour_pct|tostring) + "|" + .five_hour_reset' <<<"$start_rec")" = "task-fqd-1|gpro1|gemini-4-hydrogen-high|Gemini Models|80|2026-12-01T00:00:00Z|95|2026-11-26T05:00:00Z" ] \
+  [ "$(jq -r '.task + "|" + .user + "|" + .model + "|" + .group + "|" + (.weekly_pct|tostring) + "|" + .weekly_reset + "|" + (.five_hour_pct|tostring) + "|" + .five_hour_reset' <<<"$start_rec")" = "task-fqd-1|gpro1|gemini-4-hydrogen-high|Gemini Models|80|$FUTURE_WEEKLY|95|$FUTURE_5H" ] \
     || fail "start usage_check record mismatch: $start_rec"
-  [ "$(jq -r '.task + "|" + .user + "|" + .model + "|" + .group + "|" + (.weekly_pct|tostring) + "|" + .weekly_reset + "|" + (.five_hour_pct|tostring) + "|" + .five_hour_reset' <<<"$end_rec")" = "task-fqd-1|gpro1|gemini-4-hydrogen-high|Gemini Models|78|2026-12-01T00:00:00Z|85|2026-11-26T05:00:00Z" ] \
+  [ "$(jq -r '.task + "|" + .user + "|" + .model + "|" + .group + "|" + (.weekly_pct|tostring) + "|" + .weekly_reset + "|" + (.five_hour_pct|tostring) + "|" + .five_hour_reset' <<<"$end_rec")" = "task-fqd-1|gpro1|gemini-4-hydrogen-high|Gemini Models|78|$FUTURE_WEEKLY|85|$FUTURE_5H" ] \
     || fail "quota_end record mismatch: $end_rec"
   [ "$(jq -r '.task + "|" + .user + "|" + (.exit_code|tostring)' <<<"$sum_rec")" = "task-fqd-1|gpro1|0" ] \
     || fail "backward-compatible run summary mismatch: $sum_rec"
@@ -2032,8 +2045,8 @@ test_active_account_start_reading_at_or_below_floor() {
   make_discovery_fixture "$fx" gpro1 gpro2
   hydrogen_catalogs "$fx" gpro1 gpro2
   use_load_files "$fx"
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro1"
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro2"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx/usage.gpro1"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx/usage.gpro2"
   echo 30 > "$fx/hold_sec"
   env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" AGY_BIN="$fx/bin/agy" \
     FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
@@ -2056,8 +2069,8 @@ test_active_account_start_reading_at_or_below_floor() {
     _i=$(( _i + 1 ))
   done
   rm -f "$fx/hold_sec" "$fx/run_calls.log" "$fx/usage_calls.log" "$fx/usage.jsonl" "$fx/started"
-  printf "Gemini Models\tWeekly Limit Remaining\t5%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t5%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro1"
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n" > "$fx/usage.gpro2"
+  printf "Gemini Models\tWeekly Limit Remaining\t5%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t5%%\t$FUTURE_5H\n" > "$fx/usage.gpro1"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx/usage.gpro2"
 
   # 1. An already-active account whose fake /usage is below floor is not chosen.
   #    A non-active account with quota is chosen instead, and the low account gets a skip record and no second query.
@@ -2089,7 +2102,7 @@ test_active_account_start_reading_at_or_below_floor() {
 exit 1
 EOF
   chmod +x "$fx2/bin/fake-pgrep"
-  printf "Gemini Models\tWeekly Limit Remaining\t5%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t5%%\t2026-11-22T20:00:00Z\n" > "$fx2/usage.gpro1"
+  printf "Gemini Models\tWeekly Limit Remaining\t5%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t5%%\t$FUTURE_5H\n" > "$fx2/usage.gpro1"
 
   discovery_run "$fx2" FM_AGY_MAX_ACTIVE=1 -- --model gemini-4-hydrogen-high -p hi
   [ "$RC" -eq 75 ] || fail "at cap with only active account low must exit 75, got $RC: $OUT"
@@ -2110,7 +2123,7 @@ EOF
 exit 1
 EOF
   chmod +x "$fx3/bin/fake-pgrep"
-  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n" > "$fx3/usage.gpro1"
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx3/usage.gpro1"
 
   discovery_run "$fx3" FM_AGY_MAX_ACTIVE=1 -- --model gemini-4-hydrogen-high -p hi
   [ "$RC" -eq 0 ] || fail "healthy reuse must succeed, got $RC: $OUT"
@@ -2355,6 +2368,169 @@ EOF
   pass "--release ends only the named task's pool agy processes"
 }
 
+make_argv_pool_fixture() {  # <name> -> prints fixture_dir
+  local fdir="$TMP_ROOT/$1"
+  mkdir -p "$fdir/bin" "$fdir/state" "$fdir/tmp"
+  printf '%s\n%s\n' gpro1 gpro2 > "$fdir/pool.conf"
+  printf '%s\n' "$fdir"
+  cat > "$fdir/bin/id" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-u" ]]; then exec /usr/bin/id "$@"; fi
+exit 0
+EOF
+  cat > "$fdir/bin/fake-pgrep" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  cat > "$fdir/bin/setfacl" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${FM_TEST_SETFACL_FAIL:-0}" == "1" ]]; then exit 1; fi
+exit 0
+EOF
+  cat > "$fdir/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+TARGET_USER=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n|-H) shift ;;
+    -u) TARGET_USER="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
+if [[ "${1:-}" == "test" ]]; then exit 0; fi
+if [[ -n "${FM_TEST_SUDO_LOG:-}" ]]; then
+  for a in "$@"; do
+    printf '%d\t%s\n' "$(LC_ALL=C printf '%s' "$a" | wc -c | tr -d ' ')" "${a:0:120}" >> "$FM_TEST_SUDO_LOG"
+    if [[ "$a" == FM_AGY_ARGV_DIR=* ]]; then
+      printf '%s\n' "${a#FM_AGY_ARGV_DIR=}" > "${FM_TEST_SUDO_LOG}.argvdir"
+    fi
+  done
+  printf -- '---\n' >> "$FM_TEST_SUDO_LOG"
+fi
+SUDO_TARGET_USER="$TARGET_USER" exec "$@"
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"
+  exit 0
+fi
+if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t2026-11-29T00:00:00Z\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t2026-11-22T20:00:00Z\n"
+  exit 0
+fi
+if [[ -n "${FM_TEST_AGY_CALLS:-}" ]]; then
+  n=0
+  [[ -f "$FM_TEST_AGY_CALLS" ]] && n=$(cat "$FM_TEST_AGY_CALLS")
+  n=$((n + 1))
+  printf '%s\n' "$n" > "$FM_TEST_AGY_CALLS"
+  if [[ -n "${FM_TEST_AGY_OUT_PREFIX:-}" ]]; then
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--prompt-interactive" || "$1" == "-p" ]]; then
+        printf '%s' "${2:-}" > "${FM_TEST_AGY_OUT_PREFIX}.${n}"
+        break
+      fi
+      shift
+    done
+  fi
+  if [[ "${FM_TEST_AGY_QUOTA_FIRST:-0}" == "1" && "$n" -eq 1 ]]; then
+    echo "Error: RESOURCE_EXHAUSTED. Your quota will reset in 10s." >&2
+    exit 1
+  fi
+fi
+exit 0
+EOF
+  chmod +x "$fdir/bin/id" "$fdir/bin/fake-pgrep" "$fdir/bin/setfacl" "$fdir/bin/sudo" "$fdir/bin/agy"
+}
+
+test_pool_launch_keeps_long_args_off_sudo_argv() {
+  local fdir prompt_file prompt argv_dir max_len
+  fdir=$(make_argv_pool_fixture argv_long)
+  prompt_file="$fdir/expected-prompt"
+  python3 - "$prompt_file" <<'PY'
+import sys
+body = ('alpha "quoted" $VAR \\path\nline2\n' * 650) + '\u2063tail\n\n'
+open(sys.argv[1], 'wb').write(body.encode('utf-8'))
+PY
+  prompt=$(cat "$prompt_file")
+  # Command substitution strips trailing newlines; append them back for exact bytes.
+  prompt+=$'\n\n'
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    FM_TEST_AGY_OUT_PREFIX="$fdir/got" \
+    bash "$POOL" --model gemini-3.8-flash-high --prompt-interactive "$prompt" >/dev/null 2>&1 \
+    || fail "pool launch with 20KB prompt failed"
+  max_len=$(awk -F'\t' '/^[0-9]+\t/{if($1>m)m=$1} END{print m+0}' "$fdir/sudo.log")
+  [ "$max_len" -le 512 ] || fail "sudo argv element exceeded 512 bytes: max=$max_len"
+  cmp -s "$prompt_file" "$fdir/got.1" || fail "agy did not receive byte-identical prompt"
+  [ -f "$fdir/sudo.log.argvdir" ] || fail "expected FM_AGY_ARGV_DIR to be passed"
+  argv_dir=$(cat "$fdir/sudo.log.argvdir")
+  [ ! -e "$argv_dir" ] || fail "argv dir was not cleaned up on exit: $argv_dir"
+  pass "pool launch keeps long arguments off sudo argv and delivers exact bytes"
+}
+
+test_pool_launch_retry_after_quota_reuses_argv_files() {
+  local fdir prompt_file prompt
+  fdir=$(make_argv_pool_fixture argv_retry)
+  prompt_file="$fdir/expected-prompt"
+  python3 - "$prompt_file" <<'PY'
+import sys
+body = ('retry-payload $X "q"\n' * 60) + 'end\n\n'
+open(sys.argv[1], 'wb').write(body.encode('utf-8'))
+PY
+  prompt=$(cat "$prompt_file")
+  prompt+=$'\n\n'
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    FM_TEST_AGY_OUT_PREFIX="$fdir/got" FM_TEST_AGY_QUOTA_FIRST=1 \
+    bash "$POOL" --model gemini-3.8-flash-high -p "$prompt" >/dev/null 2>&1 \
+    || fail "pool launch retry after quota failed"
+  [ "$(cat "$fdir/calls")" = "2" ] || fail "expected 2 agy calls on quota rotation, got $(cat "$fdir/calls")"
+  cmp -s "$prompt_file" "$fdir/got.1" || fail "call 1 did not receive byte-identical prompt"
+  cmp -s "$prompt_file" "$fdir/got.2" || fail "call 2 did not receive byte-identical prompt"
+  pass "pool launch retry after quota exhaustion reuses argv files with exact bytes"
+}
+
+test_pool_launch_short_args_unchanged() {
+  local fdir
+  fdir=$(make_argv_pool_fixture argv_short)
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    bash "$POOL" --model gemini-3.8-flash-high --prompt-interactive "short prompt" >/dev/null 2>&1 \
+    || fail "pool launch with short args failed"
+  grep -q 'FM_AGY_ARGV_DIR=' "$fdir/sudo.log" && fail "short args must not use argv files"
+  grep -q "short prompt" "$fdir/sudo.log" || fail "short args must pass directly on sudo argv"
+  pass "pool launch with only short args keeps direct sudo argv"
+}
+
+test_pool_launch_falls_back_when_setfacl_fails() {
+  local fdir prompt_file prompt stderr_out
+  fdir=$(make_argv_pool_fixture argv_fallback)
+  prompt_file="$fdir/expected-prompt"
+  python3 - "$prompt_file" <<'PY'
+import sys
+open(sys.argv[1], 'wb').write(('fallback-' * 80).encode('utf-8'))
+PY
+  prompt=$(cat "$prompt_file")
+  stderr_out=$(TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_TEST_SUDO_LOG="$fdir/sudo.log" FM_TEST_AGY_CALLS="$fdir/calls" \
+    FM_TEST_AGY_OUT_PREFIX="$fdir/got" FM_TEST_SETFACL_FAIL=1 \
+    bash "$POOL" --model gemini-3.8-flash-high --prompt-interactive "$prompt" 2>&1 >/dev/null) \
+    || fail "pool launch must fall back when setfacl fails: $stderr_out"
+  cmp -s "$prompt_file" "$fdir/got.1" || fail "fallback launch did not pass exact bytes"
+  printf '%s\n' "$stderr_out" | grep -q 'setfacl failed' || fail "expected stderr fallback notice: $stderr_out"
+  pass "pool launch falls back to direct argv when setfacl fails"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -2395,4 +2571,8 @@ fm_test_run \
   test_neon_and_hydrogen_limits_are_separate_and_neon_stays_neon \
   test_limits_file_and_overrides \
   test_concurrent_launches_cannot_overfill_an_account \
-  test_release_ends_only_the_named_task_agy
+  test_release_ends_only_the_named_task_agy \
+  test_pool_launch_keeps_long_args_off_sudo_argv \
+  test_pool_launch_retry_after_quota_reuses_argv_files \
+  test_pool_launch_short_args_unchanged \
+  test_pool_launch_falls_back_when_setfacl_fails

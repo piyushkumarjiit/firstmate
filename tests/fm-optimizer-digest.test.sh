@@ -584,6 +584,75 @@ PY
   pass "a real row with an empty quoted action keeps the approval credit"
 }
 
+test_drive_log_event_time_window_excludes_old_stamped_events() {
+  local h out
+  h=$(make_home ev_excl)
+  mkdir -p "$h/data/ev1"
+  fm_write_meta "$h/state/ev1.meta" "project=omega"
+  cat > "$h/data/ev1/drive.log" <<'LOG'
+2026-10-01T12:00:00Z [fm-deliver] Parked at gate 'review', appended needs-decision to state/ev1.status
+2026-10-01T12:01:00Z [fm-deliver] Running respond in /tmp/ev1: no-mistakes axi respond --step review --action approve
+2026-10-01T12:02:00Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+LOG
+  # File mtime is inside the 2026-11-01 window, but stamped events are old.
+  fm_touch_epoch "$(python3 -c 'import datetime as d; print(int(d.datetime(2026,10,30,12,tzinfo=d.timezone.utc).timestamp()))')" "$h/data/ev1/drive.log"
+  out=$(FM_HOME="$h" "$DIGEST" --date 2026-11-01 --days 7 --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "old stamped events must be excluded despite recent mtime: $out"
+  pass "stamped drive.log events outside the window are excluded despite recent mtime"
+}
+
+test_drive_log_event_time_window_counts_in_window_events_in_old_file() {
+  local h out
+  h=$(make_home ev_backfill)
+  mkdir -p "$h/data/ev2"
+  fm_write_meta "$h/state/ev2.meta" "project=omega"
+  cat > "$h/data/ev2/drive.log" <<'LOG'
+2026-10-30T12:00:00Z [fm-deliver] Parked at gate 'review', appended needs-decision to state/ev2.status
+2026-10-30T12:01:00Z [fm-deliver] Running respond in /tmp/ev2: no-mistakes axi respond --step review --action approve
+2026-10-30T12:02:00Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+LOG
+  # File mtime is after the 2026-11-01 window end, but stamped events are inside.
+  fm_touch_epoch "$(python3 -c 'import datetime as d; print(int(d.datetime(2026,11,10,12,tzinfo=d.timezone.utc).timestamp()))')" "$h/data/ev2/drive.log"
+  out=$(FM_HOME="$h" "$DIGEST" --date 2026-11-01 --days 7 --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "in-window stamped events in later-touched file must be counted: $out"
+  pass "stamped drive.log events inside the window are counted even when mtime is after window end"
+}
+
+test_drive_log_unstamped_legacy_lines_keep_mtime_window() {
+  local h out
+  h=$(make_home ev_legacy)
+  mkdir -p "$h/data/ev3"
+  fm_write_meta "$h/state/ev3.meta" "project=omega"
+  cat > "$h/data/ev3/drive.log" <<'LOG'
+[fm-deliver] Parked at gate 'test', appended needs-decision to state/ev3.status
+LOG
+  fm_touch_epoch "$(python3 -c 'import datetime as d; print(int(d.datetime(2026,10,30,12,tzinfo=d.timezone.utc).timestamp()))')" "$h/data/ev3/drive.log"
+  out=$(FM_HOME="$h" "$DIGEST" --date 2026-11-01 --days 7 --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'actionable=1 ' || fail "legacy unstamped drive.log must keep mtime windowing: $out"
+  pass "unstamped legacy drive.log lines keep mtime windowing"
+}
+
+test_drive_log_cross_boundary_park_approve_not_misattributed() {
+  local h out
+  h=$(make_home ev_cross)
+  mkdir -p "$h/data/ev4"
+  fm_write_meta "$h/state/ev4.meta" "project=omega"
+  cat > "$h/data/ev4/drive.log" <<'LOG'
+2026-10-01T12:00:00Z [fm-deliver] Parked at gate 'review', appended needs-decision to state/ev4.status
+2026-10-30T12:00:00Z [fm-deliver] Running respond in /tmp/ev4: no-mistakes axi respond --step review --action approve
+2026-10-30T12:01:00Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+LOG
+  fm_touch_epoch "$(python3 -c 'import datetime as d; print(int(d.datetime(2026,10,30,12,tzinfo=d.timezone.utc).timestamp()))')" "$h/data/ev4/drive.log"
+  out=$(FM_HOME="$h" "$DIGEST" --date 2026-11-01 --days 7 --min-occurrences 1)
+  python3 - "$h/data/optimizer-digests/2026-11-01.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = d.get("actionable_clusters", []) + d.get("suppressed_clusters", [])
+assert not any(c["signature"] == "manual approval at unknown" for c in cs), cs
+PY
+  pass "cross-boundary park/approve does not misattribute as manual approval at unknown"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
@@ -603,3 +672,7 @@ test_wait_elapsed_seconds_and_hours_not_counted_as_error
 test_real_toon_order_credits_only_ask_user
 test_real_toon_order_clusters_quoted_sc002
 test_real_toon_empty_action_credits_approval
+test_drive_log_event_time_window_excludes_old_stamped_events
+test_drive_log_event_time_window_counts_in_window_events_in_old_file
+test_drive_log_unstamped_legacy_lines_keep_mtime_window
+test_drive_log_cross_boundary_park_approve_not_misattributed

@@ -352,6 +352,27 @@ test_bootstrap_integration() {
   pass "fm-bootstrap.sh validates config and auto-arms/disarms optimizer"
 }
 
+test_optimizer_run_passes_helper_flags() {
+  local h dir argv
+  h=$(make_home helperflags)
+  dir=$TMP_ROOT/bin-helperflags
+  cp -R "$ROOT/bin" "$dir"
+  cat > "$dir/fm-optimizer-digest.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FM_STATE_OVERRIDE/stub-argv"
+printf 'status=NO_ACTIONABLE_CLUSTERS actionable=0 top_score=0\n'
+STUB
+  chmod 755 "$dir/fm-optimizer-digest.sh"
+  printf '{"enabled": true, "cadence": "weekly", "lookback_days": 10, "sources": {"fleet_ledger": false}}\n' > "$h/config/optimizer.json"
+  run_stub "$dir" "$h" run >/dev/null || fail "optimizer run with helper flags failed"
+  argv=$(tr '\n' ' ' < "$h/state/stub-argv")
+  case "$argv" in
+    "--date "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" --days 10 "*"--no-fleet-ledger"*) ;;
+    *) fail "unexpected argv passed to digest: $argv" ;;
+  esac
+  pass "fm-optimizer.sh passes helper flags to digest CLI"
+}
+
 test_arm_and_disarm
 test_poll_disabled_and_not_due
 test_poll_due_quiet_and_actionable_wake_dedup
@@ -363,3 +384,4 @@ test_poll_bounds_slow_digest_below_watcher_cut
 test_poll_failure_backoff_and_dedup
 test_poll_failure_dedup_ignores_temp_suffix
 test_bootstrap_integration
+test_optimizer_run_passes_helper_flags
