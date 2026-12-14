@@ -665,6 +665,27 @@ standin_refuse_unsafe_merge_flags() {
 
 standin_refuse_unsafe_merge_flags || exit $?
 
+# While stand-in mode is active only a yolo project may be merged: the task's
+# spawn-time yolo=on AND the project's current registry posture (read through
+# bin/fm-project-mode.sh) must both say on. A missing yolo= or a disagreement
+# refuses, so a registry change after spawn can never widen merge authority.
+# There is deliberately no attended override flag.
+standin_refuse_non_yolo() {
+  fm_standin_present "$STATE" || return 0
+  local meta_yolo project registry_yolo
+  meta_yolo=$(grep '^yolo=' "$META" | tail -1 | cut -d= -f2- || true)
+  if [ "$meta_yolo" != on ]; then
+    echo "error: merge refused while stand-in mode is active: task $ID is not a recorded yolo=on ship task (yolo='${meta_yolo:-missing}'); only yolo merges may run" >&2
+    return 2
+  fi
+  project=$(grep '^project=' "$META" | tail -1 | cut -d= -f2- || true)
+  registry_yolo=$("$FM_ROOT/bin/fm-project-mode.sh" "$(basename "${project:-unknown}")" 2>/dev/null | cut -d' ' -f2) || registry_yolo=
+  if [ "$registry_yolo" != on ]; then
+    echo "error: merge refused while stand-in mode is active: the registry no longer records yolo on for $(basename "${project:-unknown}") (meta says on, registry says '${registry_yolo:-unreadable}')" >&2
+    return 2
+  fi
+}
+
 fm_backlog_directory_present "$STATE" "state directory" || {
   echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
@@ -1581,6 +1602,7 @@ require_current_away_authority() {
   fi
   fm_lease_forbid_branch "PR merge (fm-pr-merge)" --away-relocated
   standin_refuse_unsafe_merge_flags || return $?
+  standin_refuse_non_yolo || return $?
   resolve_merge_authority || return 1
   if [ "$FM_PR_AWAY_POSTURE" = true ] && [ "${#ALLOW_RED[@]}" -gt 0 ]; then
     echo "error: --allow-red is attended-only; while the away-posture record exists the green check is absolute" >&2

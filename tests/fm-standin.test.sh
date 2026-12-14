@@ -198,6 +198,7 @@ test_spawn_gate_and_reserved_slot() {
 test_record_verdict_and_ledger_exit() {
   local home sid jsonl md_out exit_out ledger_file
   home=$(make_home t7)
+  printf "arbiter report\n" >"$home/arbiter-report.md"
   write_standin_config "$home"
   write_dispatch_config "$home" 0
   FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null
@@ -206,7 +207,7 @@ test_record_verdict_and_ledger_exit() {
 
   FM_STANDIN_NOW="2026-12-05T08:30:00Z" run_standin "$home" record-verdict \
     --task-id t-1 --repo demo --class gate_oversized_diff \
-    --question "tests make diff large" --verdict APPROVE --confidence high \
+    --question "tests make diff large" --verdict APPROVE --standin-scout-id arbiter-1 --report-path "$home/arbiter-report.md" --confidence high \
     --action-taken "responded approve" --evidence "tests=60%" >/dev/null
   FM_STANDIN_NOW="2026-12-05T09:00:00Z" run_standin "$home" record-verdict \
     --task-id t-2 --repo demo --class spec_scope_clarification \
@@ -345,16 +346,49 @@ test_exit_keeps_session_on_corrupt_ledger() {
 test_ledger_escapes_table_cells() {
   local home md row_count
   home=$(make_home t15)
+  printf "arbiter report\n" >"$home/arbiter-report.md"
   write_standin_config "$home"
   write_dispatch_config "$home" 0
   FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
   run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff \
-    --question "keep flag A | B?"$'\n'"second line" --verdict APPROVE >/dev/null || fail "record failed"
+    --question "keep flag A | B?"$'\n'"second line" --verdict APPROVE --standin-scout-id arbiter-1 --report-path "$home/arbiter-report.md" >/dev/null || fail "record failed"
   md=$(run_standin "$home" ledger --markdown)
   row_count=$(grep -c '^| t-1' <<<"$md")
   [ "$row_count" -eq 1 ] || fail "expected one table row for t-1: $md"
   grep -q 'keep flag A \\| B? second line' <<<"$md" || fail "pipe/newline not escaped in ledger row: $md"
   pass "morning ledger escapes pipes and newlines in table cells"
+}
+
+test_record_verdict_requires_arbiter_evidence() {
+  local home sid jsonl v rc
+  home=$(make_home t16)
+  write_standin_config "$home"
+  write_dispatch_config "$home" 0
+  FM_STANDIN_NOW="2026-12-05T08:00:00Z" run_standin "$home" enter --until 2026-12-06T12:00:00Z >/dev/null || fail "enter failed"
+  sid=$(fm_standin_field "$home/state" session_id)
+  jsonl="$home/state/standin-sessions/$sid.jsonl"
+  printf 'arbiter report\n' >"$home/arbiter-report.md"
+  for v in APPROVE FIX REJECT; do
+    rc=0
+    run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff --question q --verdict "$v" \
+      --report-path "$home/arbiter-report.md" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || fail "$v without --standin-scout-id should exit 2, got $rc"
+    rc=0
+    run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff --question q --verdict "$v" \
+      --standin-scout-id arbiter-1 >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || fail "$v without --report-path should exit 2, got $rc"
+    rc=0
+    run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff --question q --verdict "$v" \
+      --standin-scout-id arbiter-1 --report-path "$home/missing-report.md" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || fail "$v with a nonexistent --report-path should exit 2, got $rc"
+  done
+  [ ! -s "$jsonl" ] || fail "refused verdicts must not be written to the ledger"
+  run_standin "$home" record-verdict --task-id t-1 --repo demo --class gate_oversized_diff --question q --verdict ESCALATE >/dev/null \
+    || fail "ESCALATE needs no arbiter evidence"
+  run_standin "$home" record-verdict --task-id t-2 --repo demo --class gate_oversized_diff --question q --verdict APPROVE \
+    --standin-scout-id arbiter-1 --report-path "$home/arbiter-report.md" >/dev/null || fail "APPROVE with evidence should record"
+  [ "$(wc -l <"$jsonl")" -eq 2 ] || fail "expected exactly the two valid rows"
+  pass "record-verdict requires scout id and an existing report for APPROVE, FIX and REJECT"
 }
 
 fm_test_run \
@@ -372,4 +406,5 @@ fm_test_run \
   test_record_verdict_rejects_malformed \
   test_update_overrides_allow_after_deny \
   test_exit_keeps_session_on_corrupt_ledger \
-  test_ledger_escapes_table_cells
+  test_ledger_escapes_table_cells \
+  test_record_verdict_requires_arbiter_evidence
