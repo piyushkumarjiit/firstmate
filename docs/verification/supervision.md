@@ -1075,3 +1075,16 @@ The foreground protocol's existing live guard remains `FM_CODEX_LIVE_E2E=1 tests
 The native proof above was a real adapter smoke; it did not add a test case or modify the foreground live guard.
 `tests/fm-codex-stop-park.test.sh` separately covers the opt-in and version gates, single-flight claim, fallback latch, final-result delivery when supervision ends, resumed-session re-registration, its refusals and its bounded lock-claim wait, a decision written after an expired foreground checkpoint while no watcher runs, owner-gone watcher exit and retained quiet boundary against a fake `codex`.
 [The Codex protocol](../supervision-protocols/codex.md) owns operating instructions; script headers own registration, failure fallback and process ownership.
+
+## Claude working-ledger hook events
+
+Verified 2026-12-14 on Claude Code 2.1.346 through the home's gateway wrapper (`config/claude-bin`), isolated temp project, model `haiku`.
+Command: `FM_WORKING_LEDGER_LIVE_E2E=1 bash tests/fm-working-ledger-live-e2e.test.sh`.
+Output: `ok - working-ledger live hooks: PreCompact(manual), SessionEnd(clear) before SessionStart(clear), detached child survives exit (claude 2.1.346 (Claude Code))`.
+
+- A submitted `/compact` fires `PreCompact` with payload `trigger=manual`, followed by `SessionStart` `source=compact`; warm compaction types the same `/compact`, so it takes this path.
+- `/clear` fires `SessionEnd` with `reason=clear` before `SessionStart` `source=clear`.
+- A child detached by a `SessionEnd` hook (own process group, stdio detached) outlives the exiting harness.
+
+The payload field names and ordering are harness-emitted, so rerun the guard after every Claude Code upgrade; `bin/fm-working-ledger.sh` owns the hook behavior.
+Not covered by the live guard: `PreCompact` with `trigger=auto`, and the writer-scope check (session lock ownership) during `SessionEnd`.

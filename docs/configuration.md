@@ -1704,7 +1704,10 @@ Blank lines and lines that start with `#` are ignored, and an unusable value kee
 | `cap-chars` | `3500` | `1000-6000` | Hard character cap on `state/working-ledger.md` |
 | `input-chars` | `24000` | `4000-48000` | Character cap on exported dialog sent to the model |
 | `timeout-seconds` | `90` | `10-600` | Timeout on the synthesis call |
+| `reload-wait-seconds` | `20` | `0-60` | How long session start waits for an in-flight update before printing the ledger on disk |
+| `reemit-chars` | `1500` | `400-3500` | Inline ledger budget on a context re-emit (a full start uses `cap-chars`) |
 
+`Stop`, `PreCompact`, and `SessionEnd` hooks keep the ledger fresh, and session start prints it as a `WORKING LEDGER` subsection of the wake-queue stage.
 Remove the file to turn the ledger off.
 The [`bin/fm-working-ledger.sh`](../bin/fm-working-ledger.sh) header owns the ledger format, state files, engine resolution order, scrubbing rules, and update mechanics.
 

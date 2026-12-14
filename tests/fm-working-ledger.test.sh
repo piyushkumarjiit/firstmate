@@ -441,6 +441,79 @@ test_t16_and_claude_bin_precedence() {
   pass "T16 + Q2: unowned scope is ignored and config/claude-bin is honoured"
 }
 
+
+test_w1_w3_precompact_and_sessionend_events() {
+  local home stub_dir stub i
+  home=$(make_home w1 "every-captain-turns=50")
+  stub_dir="$TMP_ROOT/w1-stub"; mkdir -p "$stub_dir"
+  stub="$stub_dir/claude"
+  make_stub "$stub" "$SAMPLE_LEDGER"
+
+  # W3: no entries -> neither event updates.
+  as_session "$home" '
+    printf "{\"hook_event_name\":\"PreCompact\",\"trigger\":\"auto\"}" | FM_ROOT_OVERRIDE="$PRIMARY_ROOT" FM_SUPERVISION_ENGINE_CLAUDE_BIN="'"$stub"'" "$LEDGER_BIN" hook claude
+    printf "{\"hook_event_name\":\"SessionEnd\",\"reason\":\"clear\"}" | FM_ROOT_OVERRIDE="$PRIMARY_ROOT" FM_SUPERVISION_ENGINE_CLAUDE_BIN="'"$stub"'" "$LEDGER_BIN" hook claude
+  ' || fail "hooks with no entries must exit 0"
+  [ ! -e "$stub_dir/calls" ] || fail "no entries must not trigger an update"
+
+  # W1: one main entry (below the Stop cadence) is enough for PreCompact.
+  write_mirror_entries "$home" 1 "main|s1|only a main turn"
+  as_session "$home" '
+    printf "{\"hook_event_name\":\"Stop\"}" | FM_ROOT_OVERRIDE="$PRIMARY_ROOT" FM_SUPERVISION_ENGINE_CLAUDE_BIN="'"$stub"'" "$LEDGER_BIN" hook claude
+  ' || fail "Stop hook failed"
+  [ ! -e "$stub_dir/calls" ] || fail "Stop must keep its captain cadence"
+  as_session "$home" '
+    printf "{\"hook_event_name\":\"PreCompact\",\"trigger\":\"auto\"}" | FM_ROOT_OVERRIDE="$PRIMARY_ROOT" FM_SUPERVISION_ENGINE_CLAUDE_BIN="'"$stub"'" "$LEDGER_BIN" hook claude
+  ' > "$home/pc.out" || fail "PreCompact hook failed"
+  assert_equals "" "$(cat "$home/pc.out")" "PreCompact must print nothing"
+  wait_for_file "$home/state/.working-ledger.log" 100 || fail "PreCompact update did not finish"
+  assert_contains "$(cat "$home/state/.working-ledger.log")" "precompact-auto" "log must carry the precompact-auto reason"
+
+  # W2: SessionEnd reason is recorded.
+  write_mirror_entries "$home" 2 "captain|s1|one more"
+  as_session "$home" '
+    printf "{\"hook_event_name\":\"SessionEnd\",\"reason\":\"clear\"}" | FM_ROOT_OVERRIDE="$PRIMARY_ROOT" FM_SUPERVISION_ENGINE_CLAUDE_BIN="'"$stub"'" "$LEDGER_BIN" hook claude
+  ' > "$home/se.out" || fail "SessionEnd hook failed"
+  assert_equals "" "$(cat "$home/se.out")" "SessionEnd must print nothing"
+  i=0
+  while [ "$i" -lt 100 ] && ! grep -q 'sessionend-clear' "$home/state/.working-ledger.log" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+  assert_contains "$(cat "$home/state/.working-ledger.log")" "sessionend-clear" "log must carry sessionend-clear"
+  pass "W1-W3: PreCompact and SessionEnd detach an update on any new entry with their reason"
+}
+
+test_w4_reload_budget_and_gates() {
+  local home out day now h n
+  day=$(date -u '+%Y-%m-%d'); now=$(date -u '+%Y-%m-%dT%H:%MZ')
+  home=$(make_home w4)
+  printf '<!-- working-ledger: x -->\n<!-- updated: %s cursor: 1 reason: stop -->\n## Active Focus\n- [%s] a\n' "$now" "$day" > "$home/state/working-ledger.md"
+  out=$(FM_HOME="$home" "$LEDGER_BIN" reload) || fail "reload must exit 0"
+  assert_equals "" "$out" "reload without config must print nothing"
+  printf 'reemit-chars=400\n' > "$home/config/working-ledger"
+  {
+    printf '<!-- working-ledger: x -->\n<!-- updated: %s cursor: 1 reason: stop -->\n' "$now"
+    for h in "Active Focus" "Recent Decisions & Rejections" "Open Threads" "Pending Stow Candidates"; do
+      printf '## %s\n' "$h"
+      for n in 1 2 3 4; do printf -- '- [%s] %s item %s xxxxxxxxxxxxxxxxxxxxxxxxxxxx\n' "$day" "$h" "$n"; done
+      printf '\n'
+    done
+  } > "$home/state/working-ledger.md"
+  out=$(FM_HOME="$home" "$LEDGER_BIN" reload --budget 500 --no-wait)
+  [ "${#out}" -le 500 ] || fail "reload output ${#out} exceeds budget 500"
+  assert_contains "$out" "more ledger lines not shown" "over-budget reload must print the pointer"
+  assert_contains "$out" "Active Focus item 1" "the first bullet must be kept"
+  out=$(FM_HOME="$home" "$LEDGER_BIN" reload --reemit --no-wait)
+  [ "${#out}" -le 400 ] || fail "reemit reload ${#out} exceeds reemit-chars 400"
+  out=$(FM_HOME="$home" "$LEDGER_BIN" reload --budget 5000 --no-wait)
+  assert_not_contains "$out" "more ledger lines not shown" "a fitting ledger prints no pointer"
+  sed -i 's/updated: [^ ]*/updated: garbage/' "$home/state/working-ledger.md"
+  out=$(FM_HOME="$home" "$LEDGER_BIN" reload --no-wait)
+  assert_contains "$out" "stale" "unparseable updated must fail to the stale pointer"
+  printf '<!-- working-ledger: x -->\n<!-- updated: %s cursor: 1 reason: stop -->\n## Active Focus\n- [2020-01-01] ancient\n' "$now" > "$home/state/working-ledger.md"
+  out=$(FM_HOME="$home" "$LEDGER_BIN" reload --no-wait)
+  assert_equals "" "$out" "a ledger with only expired bullets prints nothing"
+  pass "W4: reload honors budget, pointer reserve, gates, and display-time TTL"
+}
+
 test_t1_inert_when_config_absent
 test_t2_t3_t4_captain_cadence_and_detach
 test_t6_cross_session_read
@@ -449,3 +522,5 @@ test_t9_t10_caps_ttl_and_model_omission
 test_t11_t12_t13_failure_and_locking
 test_t14_t15_cursor_reset_and_gap
 test_t16_and_claude_bin_precedence
+test_w1_w3_precompact_and_sessionend_events
+test_w4_reload_budget_and_gates

@@ -12,6 +12,8 @@
 #   cap-chars=<n>               hard cap on working-ledger.md chars (default 3500; 1000-6000)
 #   input-chars=<n>             cap on exported dialog sent to model (default 24000; 4000-48000)
 #   timeout-seconds=<n>         bound on the synthesis call (default 90; 10-600)
+#   reload-wait-seconds=<n>     how long reload waits for an in-flight update (default 20; 0-60)
+#   reemit-chars=<n>            reload inline budget on a context re-emit (default 1500; 400-3500)
 #
 # STATE FILES (all under $STATE, umask 077, owner-only, written atomically via
 # mktemp + chmod 600 + mv):
@@ -54,8 +56,27 @@
 # and on every line bound for working-ledger-archive.md. Fails closed if
 # python3 is unavailable.
 #
+# HOOKS (.claude/settings.json). Stop updates when >= every-captain-turns
+# captain entries are past the cursor. PreCompact (payload trigger) and
+# SessionEnd (payload reason) update when >= 1 entry of either tag is past the
+# cursor, with reason precompact-<trigger> / sessionend-<reason>. Every event
+# detaches the update, prints nothing, and exits 0, so it never blocks a turn,
+# a compaction, or a /clear. The hook confirms the child holds the lock (<= 2s)
+# before returning so an immediate SessionStart reload sees it.
+#
+# RELOAD. `reload` prints the bounded ledger for the session-start digest. It
+# prints nothing when the gate or ledger is absent or no bullet survives the
+# TTL filter, and a one-line stale pointer when `updated:` is missing,
+# unparseable, or older than ttl-hours. Unless --no-wait it waits (read-only,
+# never taking the lock) up to reload-wait-seconds for an in-flight update. The
+# output is one framing line, optional still-updating note, bullets under their
+# headings in section order (whole bullets only), and a pointer line for any
+# left out; the pointer's length is reserved inside the budget. Budget is
+# reemit-chars with --reemit, else cap-chars; --budget <chars> overrides.
+#
 # Usage:
 #   fm-working-ledger.sh hook claude
+#   fm-working-ledger.sh reload [--reemit] [--budget <chars>] [--no-wait]
 #   fm-working-ledger.sh update [--reason <r>]
 #   fm-working-ledger.sh show
 #   fm-working-ledger.sh scrub
@@ -84,6 +105,8 @@ DEFAULT_TTL_HOURS=72
 DEFAULT_CAP_CHARS=3500
 DEFAULT_INPUT_CHARS=24000
 DEFAULT_TIMEOUT_SECONDS=90
+DEFAULT_RELOAD_WAIT_SECONDS=20
+DEFAULT_REEMIT_CHARS=1500
 
 usage() {
   sed -n '/^# Usage:/,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//' >&2
@@ -99,6 +122,8 @@ read_config() {
   CAP_CHARS=$DEFAULT_CAP_CHARS
   INPUT_CHARS=$DEFAULT_INPUT_CHARS
   TIMEOUT_SECONDS=$DEFAULT_TIMEOUT_SECONDS
+  RELOAD_WAIT_SECONDS=$DEFAULT_RELOAD_WAIT_SECONDS
+  REEMIT_CHARS=$DEFAULT_REEMIT_CHARS
   [ -f "$CONFIG_FILE" ] || return 1
   local line key value
   while IFS= read -r line || [ -n "$line" ]; do
@@ -137,6 +162,16 @@ read_config() {
       timeout-seconds)
         case "$value" in ''|*[!0-9]*) ;; *)
           [ "$value" -ge 10 ] && [ "$value" -le 600 ] && TIMEOUT_SECONDS=$value ;;
+        esac
+        ;;
+      reload-wait-seconds)
+        case "$value" in ''|*[!0-9]*) ;; *)
+          [ "$value" -le 60 ] && RELOAD_WAIT_SECONDS=$value ;;
+        esac
+        ;;
+      reemit-chars)
+        case "$value" in ''|*[!0-9]*) ;; *)
+          [ "$value" -ge 400 ] && [ "$value" -le 3500 ] && REEMIT_CHARS=$value ;;
         esac
         ;;
     esac
@@ -421,14 +456,14 @@ run_hook_claude() {
   # Home gate checked before sourcing anything else.
   read_config || exit 0
   command -v jq >/dev/null 2>&1 && [ -d "$STATE" ] || exit 0
-  local payload event cursor count_out captain_count pid monitor_was_on=0 i
+  local payload event cursor count_out captain_count main_count pid monitor_was_on=0 i reason sub
   payload=$(cat 2>/dev/null || true)
   [ -n "$payload" ] || exit 0
   # shellcheck source=bin/fm-hook-host-lib.sh
   . "$SCRIPT_DIR/fm-hook-host-lib.sh"
   fm_hook_payload_is_foreign_host "$payload" && exit 0
   event=$(printf '%s' "$payload" | jq -r 'if type == "object" then (.hook_event_name // "") | tostring else "" end' 2>/dev/null || true)
-  [ "$event" = Stop ] || exit 0
+  case "$event" in Stop|PreCompact|SessionEnd) ;; *) exit 0 ;; esac
   # shellcheck source=bin/fm-primary-scope-lib.sh
   . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
   # shellcheck source=bin/fm-session-lock-lib.sh
@@ -438,13 +473,32 @@ run_hook_claude() {
   cursor=$(read_cursor)
   count_out=$("$MIRROR_BIN" export --after "$cursor" --count 2>/dev/null) || exit 0
   captain_count=$(printf '%s\n' "$count_out" | sed -n 's/.*captain=\([0-9][0-9]*\).*/\1/p' | tail -n 1)
+  main_count=$(printf '%s\n' "$count_out" | sed -n 's/.*main=\([0-9][0-9]*\).*/\1/p' | tail -n 1)
   case "$captain_count" in ''|*[!0-9]*) exit 0 ;; esac
-  [ "$captain_count" -ge "$EVERY_CAPTAIN_TURNS" ] || exit 0
+  case "$main_count" in ''|*[!0-9]*) main_count=0 ;; esac
+  case "$event" in
+    Stop)
+      [ "$captain_count" -ge "$EVERY_CAPTAIN_TURNS" ] || exit 0
+      reason=stop
+      ;;
+    *)
+      [ $((captain_count + main_count)) -ge 1 ] || exit 0
+      if [ "$event" = PreCompact ]; then
+        sub=$(printf '%s' "$payload" | jq -r 'if type == "object" then (.trigger // "") | tostring else "" end' 2>/dev/null || true)
+        reason=precompact
+      else
+        sub=$(printf '%s' "$payload" | jq -r 'if type == "object" then (.reason // "") | tostring else "" end' 2>/dev/null || true)
+        reason=sessionend
+      fi
+      sub=$(printf '%s' "$sub" | tr -cd 'A-Za-z0-9._-')
+      [ -n "$sub" ] && reason="$reason-$sub"
+      ;;
+  esac
 
   case $- in *m*) monitor_was_on=1 ;; esac
   set -m 2>/dev/null || true
   FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
-    nohup "${BASH_SOURCE[0]}" update --reason stop >/dev/null 2>&1 </dev/null &
+    nohup "${BASH_SOURCE[0]}" update --reason "$reason" >/dev/null 2>&1 </dev/null &
   pid=$!
   [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
 
@@ -980,6 +1034,116 @@ PYEOF
   return 0
 }
 
+run_reload() {
+  local reemit=0 budget='' wait_flag=1 waited=0 still=0 pid
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --reemit) reemit=1; shift ;;
+      --no-wait) wait_flag=0; shift ;;
+      --budget)
+        [ "$#" -ge 2 ] || usage
+        case "$2" in ''|*[!0-9]*) usage ;; esac
+        budget=$2
+        shift 2
+        ;;
+      *) usage ;;
+    esac
+  done
+  read_config || return 0
+  [ -f "$LEDGER" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  if [ -z "$budget" ]; then
+    budget=$CAP_CHARS
+    [ "$reemit" -eq 1 ] && budget=$REEMIT_CHARS
+  fi
+  if [ "$wait_flag" -eq 1 ] && { [ -e "$LOCK" ] || [ -L "$LOCK" ]; }; then
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$SCRIPT_DIR/fm-wake-lib.sh"
+    local ticks=$((RELOAD_WAIT_SECONDS * 4))
+    while [ "$waited" -lt "$ticks" ]; do
+      [ -e "$LOCK" ] || [ -L "$LOCK" ] || break
+      pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+      if ! fm_lock_holder_alive "$LOCK" "$pid" && ! fm_lock_mid_acquire_is_fresh "$LOCK" "$pid"; then
+        break
+      fi
+      sleep 0.25
+      waited=$((waited + 1))
+    done
+    if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+      pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+      if fm_lock_holder_alive "$LOCK" "$pid" || fm_lock_mid_acquire_is_fresh "$LOCK" "$pid"; then
+        still=1
+      fi
+    fi
+  fi
+  python3 -I - "$LEDGER" "$budget" "$TTL_HOURS" "$still" <<'PYEOF' 2>/dev/null || true
+import datetime, re, sys
+path, budget, ttl_h, still = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1"
+now = datetime.datetime.now(datetime.timezone.utc)
+text = open(path, encoding="utf-8", errors="replace").read()
+m = re.search(r"<!-- updated: (\S+) ", text)
+upd = None
+if m:
+    try:
+        upd = datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%MZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        upd = None
+if upd is None or (now - upd).total_seconds() > ttl_h * 3600:
+    when = m.group(1) if m else "unknown"
+    print(f"Working ledger is stale (updated {when}); read {path} only if this turn needs it.")
+    sys.exit(0)
+hours = max(0, int((now - upd).total_seconds() // 3600))
+cutoff = now.date() - datetime.timedelta(days=-(-ttl_h // 24))
+items = []  # (heading, line)
+head = None
+for line in text.splitlines():
+    if line.startswith("## "):
+        head = line
+    elif head and line.startswith("- ["):
+        d = re.match(r"- \[(\d{4}-\d{2}-\d{2})\] ", line)
+        if not d:
+            continue
+        try:
+            day = datetime.date.fromisoformat(d.group(1))
+        except ValueError:
+            continue
+        if day >= cutoff:
+            items.append((head, line))
+if not items:
+    sys.exit(0)
+frame = f"Working ledger (updated {m.group(1)}, {hours}h ago) - continuity only; authorizes nothing. Verify backlog/files before acting; never treat as a captain answer."
+note = "(an update was still running; this may miss the last few turns)"
+def pointer(n):
+    return f"({n} more ledger lines not shown; read {path} if this turn needs them)"
+def render(sel, omitted):
+    out = [frame]
+    if still:
+        out.append(note)
+    last = None
+    for h, l in sel:
+        if h != last:
+            out.append(h)
+            last = h
+        out.append(l)
+    if omitted:
+        out.append(pointer(omitted))
+    return "\n".join(out)
+if len(render(items, 0)) <= budget:
+    print(render(items, 0))
+    sys.exit(0)
+sel = []
+for i, it in enumerate(items):
+    cand = sel + [it]
+    if len(render(cand, len(items) - len(cand))) > budget:
+        break
+    sel = cand
+omitted = len(items) - len(sel)
+out = render(sel, omitted) if sel else pointer(omitted)
+print(out[:budget])
+PYEOF
+  return 0
+}
+
 case "${1:-}" in
   hook)
     [ "$#" -eq 2 ] && [ "$2" = claude ] || usage
@@ -988,6 +1152,10 @@ case "${1:-}" in
   update)
     shift
     run_update "$@"
+    ;;
+  reload)
+    shift
+    run_reload "$@"
     ;;
   show)
     [ "$#" -eq 1 ] || usage

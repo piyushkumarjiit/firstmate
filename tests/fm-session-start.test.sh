@@ -2530,6 +2530,135 @@ EOF
   pass "the real Codex SessionStart hook chain renders the Codex supervision protocol"
 }
 
+# --- working ledger reload ---------------------------------------------------
+
+write_ledger_fixture() {  # <home> <updated-iso> <bullet-date> <bullets-per-section>
+  local home=$1 upd=$2 day=$3 n=$4 sec i
+  {
+    printf '<!-- working-ledger: test -->\n<!-- updated: %s cursor: 9 reason: stop -->\n' "$upd"
+    for sec in "Active Focus" "Recent Decisions & Rejections" "Open Threads" "Pending Stow Candidates"; do
+      printf '## %s\n' "$sec"
+      i=0
+      while [ "$i" -lt "$n" ]; do
+        printf -- '- [%s] %s bullet %d %s\n' "$day" "$sec" "$i" \
+          "padding padding padding padding padding padding padding padding padding padding padding padding"
+        i=$((i + 1))
+      done
+      printf '\n'
+    done
+  } > "$home/state/working-ledger.md"
+}
+
+test_working_ledger_reload_prints_in_the_wake_queue_stage_and_stays_bounded() {
+  local rec root home fakebin out reemit today now old i
+  rec=$(new_world ledger-reload)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  today=$(date -u '+%Y-%m-%d')
+  now=$(date -u '+%Y-%m-%dT%H:%MZ')
+
+  # S2: ledger file present but no config -> no trace of it.
+  write_ledger_fixture "$home" "$now" "$today" 2
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$out" "WORKING LEDGER" "an unconfigured home must not print the ledger"
+
+  # S1: configured -> subsection between WAKE QUEUE and the supervision block.
+  printf 'reload-wait-seconds=2\n' > "$home/config/working-ledger"
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "WORKING LEDGER" "a configured home must print the ledger"
+  assert_contains "$out" "authorizes nothing" "the ledger framing line is missing"
+  assert_contains "$out" "Active Focus bullet 0" "the first Active Focus bullet is missing"
+  [ "$(printf '%s' "$out" | grep -n 'WAKE QUEUE' | head -1 | cut -d: -f1)" -lt "$(printf '%s' "$out" | grep -n 'WORKING LEDGER' | head -1 | cut -d: -f1)" ] \
+    || fail "the ledger must print after the WAKE QUEUE block"
+
+  # S4: stale ledger -> pointer only.
+  old=$(python3 -I -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=5)).strftime("%Y-%m-%dT%H:%MZ"))')
+  write_ledger_fixture "$home" "$old" "$today" 2
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "Working ledger is stale" "a stale ledger must print the stale pointer"
+  assert_not_contains "$out" "Active Focus bullet 0" "a stale ledger must not print bullets"
+
+  # S3: full-size ledger on the cap fixture stays under the hook cap on re-emit.
+  printf 'cap-chars=3500\n' >> "$home/config/working-ledger"
+  write_ledger_fixture "$home" "$now" "$today" 8
+  awk 'BEGIN { for (i = 0; i < 400; i++) printf "preference line %04d padding padding padding\n", i }' > "$home/data/captain.md"
+  awk 'BEGIN { for (i = 0; i < 400; i++) printf "learning line %04d padding padding padding\n", i }' > "$home/data/learnings.md"
+  awk 'BEGIN {
+    print "# Backlog\n\n## In flight\n"
+    for (i = 0; i < 150; i++) printf "- [ ] in-flight-%03d example task title with padding padding\n", i
+    print "\n## Queued\n"
+  }' > "$home/data/backlog.md"
+  for i in $(seq -w 1 20); do
+    printf 'kind=ship\nwindow=fm-task-0%s\n' "$i" > "$home/state/task-0$i.meta"
+    awk 'BEGIN { for (i = 0; i < 50; i++) printf "working [at=%d]: status event %03d padding padding padding\n", 1700000000 + i, i }' \
+      > "$home/state/task-0$i.status"
+  done
+  append_wake "$home/state" signal task-001 "done: queued before the re-emit" || fail "seed wake failed"
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit)
+  [ "${#reemit}" -lt 10000 ] || fail "the re-emit with a full ledger is ${#reemit} characters, over the 10000-character cap"
+  assert_contains "$reemit" "Active Focus bullet 0" "the first Active Focus bullet is missing from the re-emit"
+  assert_contains "$reemit" "more ledger lines not shown" "the re-emit must point at the full ledger"
+  printf '%s\n' "$reemit" | grep -- '^- \[' | while IFS= read -r l; do
+    case "$l" in *"padding") ;; *) fail "a ledger bullet was cut mid-line: $l" ;; esac
+  done
+  pass "working ledger reload prints after WAKE QUEUE, honors the gate, stale pointer, and re-emit cap"
+}
+
+test_working_ledger_reload_waits_for_a_live_update_and_gives_up_on_time() {
+  local rec root home fakebin out today now t0 t1 holder base
+  rec=$(new_world ledger-wait)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  today=$(date -u '+%Y-%m-%d')
+  now=$(date -u '+%Y-%m-%dT%H:%MZ')
+  printf 'reload-wait-seconds=2\n' > "$home/config/working-ledger"
+  write_ledger_fixture "$home" "$now" "$today" 1
+
+  # Baseline start time without a held lock, so the bound is relative to this host.
+  t0=$(date +%s)
+  FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH" >/dev/null
+  base=$(( $(date +%s) - t0 ))
+
+  # S6: a live holder that never releases -> old ledger plus the still-running note, bounded wait.
+  sleep 30 &
+  holder=$!
+  mkdir -p "$home/state/.working-ledger.lock"
+  printf '%s\n' "$holder" > "$home/state/.working-ledger.lock/pid"
+  t0=$(date +%s)
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  t1=$(date +%s)
+  kill "$holder" 2>/dev/null || true
+  assert_contains "$out" "an update was still running" "a held ledger lock must add the still-running note"
+  assert_contains "$out" "Active Focus bullet 0" "the old ledger must still print"
+  [ $((t1 - t0)) -lt $((base + 12)) ] || fail "session start took $((t1 - t0))s against a ${base}s baseline for a 2s reload wait"
+
+  # S5: the holder finishes during the wait -> the rewritten ledger is printed.
+  rm -rf "$home/state/.working-ledger.lock"
+  mkdir -p "$home/state/.working-ledger.lock"
+  (
+    sleep 1
+    sed -i 's/Active Focus bullet 0/REWRITTEN focus/' "$home/state/working-ledger.md"
+    rm -rf "$home/state/.working-ledger.lock"
+  ) &
+  sleep 30 &
+  holder=$!
+  printf '%s\n' "$holder" > "$home/state/.working-ledger.lock/pid"
+  ( sleep 1.2; kill "$holder" 2>/dev/null ) &
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  wait 2>/dev/null || true
+  assert_contains "$out" "REWRITTEN focus" "the reload must wait for the update and print the new ledger"
+  assert_not_contains "$out" "an update was still running" "a finished update must not add the still-running note"
+  pass "working ledger reload waits for a live update, bounded by reload-wait-seconds"
+}
+
 # --- context re-emit (--reemit) ----------------------------------------------
 
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections() {
@@ -3351,5 +3480,7 @@ test_read_only_pi_compact_refreshes_against_its_own_session_identity
 test_codex_unreachable_reset_sources_do_not_claim_instruction_refresh
 test_agents_baseline_requires_sha256_and_successful_completion
 test_reemit_keeps_repair_ownership_with_the_lock_holder
+test_working_ledger_reload_prints_in_the_wake_queue_stage_and_stays_bounded
+test_working_ledger_reload_waits_for_a_live_update_and_gives_up_on_time
 
 echo "# fm-session-start.test.sh: all assertions passed"

@@ -231,6 +231,8 @@
 #             characters) instead of spilling to a saved file whose whole read
 #             would spend the room the compaction just freed. A short RE-EMIT
 #             CUE prints first and says to read pointed files only as needed.
+#             The bounded working ledger (bin/fm-working-ledger.sh reload) is
+#             inline within its own reemit-chars budget.
 #
 #   --source  The native session-open source, supplied only by
 #             fm-sessionstart-run.sh. A genuine `startup` that owns the active
@@ -864,6 +866,18 @@ else
   else
     printf '(no queued wakes)\n'
   fi
+fi
+# Working ledger (bin/fm-working-ledger.sh owns format, budget, and wait). It
+# prints inside this stage so SESSION_START_STAGES is unchanged, and nothing at
+# all when the home has no config/working-ledger or the ledger is empty.
+LEDGER_ARGS=()
+[ "$REEMIT" -eq 1 ] && LEDGER_ARGS+=(--reemit)
+[ "$READ_ONLY" -eq 1 ] && LEDGER_ARGS+=(--no-wait)
+LEDGER_OUT=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" FM_ROOT_OVERRIDE="$FM_ROOT" \
+  "$SCRIPT_DIR/fm-working-ledger.sh" reload ${LEDGER_ARGS[@]+"${LEDGER_ARGS[@]}"} 2>/dev/null) || LEDGER_OUT=
+if [ -n "$LEDGER_OUT" ]; then
+  subsection "WORKING LEDGER"
+  printf '%s\n' "$LEDGER_OUT"
 fi
 
 # --- 4. supervision operating instructions ----------------------------------
