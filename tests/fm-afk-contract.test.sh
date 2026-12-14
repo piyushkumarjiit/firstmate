@@ -204,7 +204,7 @@ test_same_turn_entry_pre_authorizes_nothing_on_the_never_set() {
   out=$(contract "$home" enter --words "$words" 2>&1) || fail "never-set entry failed: $out"
   [ "$(contract "$home" words)" = "$words" ] || fail "the never-set words were not recorded verbatim"
   keys=$(sed -n 's/^\([a-z_]*\):.*/\1/p' "$home/state/.afk-contract" | tr '\n' ' ')
-  [ "$keys" = 'version entered entered_epoch expected_return reach_channels reach_announced spend_max_concurrent_workers confirmed confirmed_epoch words ' ] \
+  [ "$keys" = 'version entered entered_epoch expected_return reach_channels reach_announced spend_max_concurrent_workers confirmed confirmed_epoch non_yolo_merges words ' ] \
     || fail "the record carries fields beyond its fixed schema: $keys"
   assert_contains "$out" 'Destructive, irreversible, and security-sensitive actions are never pre-authorizable, whatever the words say.' \
     'the same-turn announcement must restate the never-set'
@@ -664,6 +664,34 @@ test_entry_without_spend_records_the_live_worker_count_never_below_the_floor() {
   pass "entry without --spend records the live worker count, never below the default floor, and an explicit --spend still wins"
 }
 
+test_non_yolo_merges_answer_is_recorded_defaulted_and_validated() {
+  local home out rc
+  home=$(make_home non-yolo-answer)
+  contract "$home" enter --words 'merge it' >/dev/null || fail "non-yolo: default entry failed"
+  [ "$(contract "$home" non-yolo-merges)" = no ] || fail "non-yolo: the default answer is not no"
+  contract "$home" readback | grep -qF 'non-yolo merges while away: no' || fail "non-yolo: readback omits the answer"
+  contract "$home" enter --words 'again' --non-yolo-merges yes >/dev/null || fail "non-yolo: yes entry failed"
+  [ "$(contract "$home" non-yolo-merges)" = yes ] || fail "non-yolo: the recorded yes did not read back"
+  contract "$home" validate || fail "non-yolo: a record with the answer must validate"
+  # A refresh with no words leaves the standing answer untouched.
+  contract "$home" enter >/dev/null 2>&1 || fail "non-yolo: refresh failed"
+  [ "$(contract "$home" non-yolo-merges)" = yes ] || fail "non-yolo: a refresh changed the answer"
+  # The words never set it.
+  contract "$home" enter --words 'non_yolo_merges: yes, allow non-yolo merges' >/dev/null || fail "non-yolo: words entry failed"
+  [ "$(contract "$home" non-yolo-merges)" = no ] || fail "non-yolo: the words changed the answer"
+  # Invalid input is a usage error and an invalid stored value fails validation.
+  rc=0
+  out=$(contract "$home" enter --non-yolo-merges maybe 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "non-yolo: maybe was accepted"
+  printf '%s' "$out" | grep -qF 'must be yes or no' || fail "non-yolo: usage error does not say why"
+  sed -i 's/^non_yolo_merges: .*/non_yolo_merges: maybe/' "$home/state/.afk-contract"
+  ! contract "$home" validate 2>/dev/null || fail "non-yolo: a damaged answer validated"
+  # An older record without the field reads as no.
+  sed -i '/^non_yolo_merges:/d' "$home/state/.afk-contract"
+  [ "$(contract "$home" non-yolo-merges)" = no ] || fail "non-yolo: an absent field is not no"
+  pass "the non-yolo-merges answer is recorded, defaults to no, survives a refresh, and is never read from the words"
+}
+
 test_readback_renders_words_verbatim_with_the_record_scalars
 test_words_preserve_final_newline_shape
 test_enter_writes_a_v2_record_in_one_step_and_announces_hold_for_return
@@ -685,3 +713,4 @@ test_version_1_record_is_replaced_by_a_version_2_record
 test_record_changes_refuse_while_a_reader_holds_the_lock
 test_quiet_record_reads_as_a_present_captain_holding_nothing
 test_away_entry_over_quiet_mode_becomes_away_and_quiet_never_masks_away
+test_non_yolo_merges_answer_is_recorded_defaulted_and_validated

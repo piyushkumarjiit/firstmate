@@ -805,7 +805,7 @@ write_away_record() {
   local case_dir=$1
   shift
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
-    "$ROOT/bin/fm-afk-contract.sh" enter "$@" >/dev/null
+    "$ROOT/bin/fm-afk-contract.sh" enter --non-yolo-merges "${FM_TEST_NON_YOLO_MERGES:-yes}" "$@" >/dev/null
 }
 
 test_verified_merge_records_pr_and_head() {
@@ -4486,6 +4486,58 @@ test_allow_red_requires_one_separate_name() {
   pass "fm-pr-merge accepts exactly one separately named red-check waiver"
 }
 
+test_non_yolo_merge_while_away_needs_the_recorded_yes() {
+  local case_dir rc url head
+  head=adadadadadadadadadadadadadadadadadadadad
+  url=https://github.com/example/repo/pull/85
+
+  # Default answer (no): a non-yolo task is refused, nothing reaches the forge,
+  # and the words ("merge it") are never read as an answer.
+  case_dir=$(make_case away-non-yolo-default)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  FM_TEST_NON_YOLO_MERGES=no write_away_record "$case_dir" --words 'merge task-x1 even though it is not yolo, yes to non-yolo merges'
+  set +e
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 2 "$rc" "away-non-yolo-default: a non-yolo merge must be refused while away with the default answer"
+  assert_grep 'non-yolo merge is refused while the away-posture record exists' "$case_dir/stderr" \
+    "away-non-yolo-default: the refusal did not name the recorded answer"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" \
+    || fail "away-non-yolo-default: a merge reached the forge"
+
+  # A yolo=on task still merges with the answer no.
+  case_dir=$(make_case away-non-yolo-yolo-task)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  printf '\nyolo=on\n' >> "$case_dir/state/task-x1.meta"
+  FM_TEST_NON_YOLO_MERGES=no write_away_record "$case_dir"
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "away-non-yolo-yolo-task: a yolo task must merge with the answer no: $(cat "$case_dir/stderr")"
+
+  # The recorded yes lets the non-yolo task merge.
+  case_dir=$(make_case away-non-yolo-yes)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  FM_TEST_NON_YOLO_MERGES=yes write_away_record "$case_dir"
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "away-non-yolo-yes: the recorded yes must allow the merge: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 85 example/repo --squash
+
+  # Attended (no record): the answer plays no part.
+  case_dir=$(make_case attended-non-yolo)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "attended-non-yolo: an attended merge must be unaffected: $(cat "$case_dir/stderr")"
+  pass "fm-pr-merge refuses a non-yolo merge while away unless the record's non-yolo answer is yes"
+}
+
 test_away_record_permits_any_green_merge_under_away_authority() {
   local case_dir rc url head
   head=acacacacacacacacacacacacacacacacacacacac
@@ -5606,6 +5658,7 @@ test_allow_red_is_refused_while_away
 test_quiet_record_keeps_merges_attended
 test_allow_red_requires_one_separate_name
 test_away_record_permits_any_green_merge_under_away_authority
+test_non_yolo_merge_while_away_needs_the_recorded_yes
 test_away_branch_actor_merges_green_under_the_record
 test_away_branch_refuses_when_record_archived_during_preflight
 test_away_posture_refuses_asynchronous_merge_paths

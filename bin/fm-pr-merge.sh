@@ -193,7 +193,9 @@
 # captain's away words meant is the supervision session's reading
 # (bin/fm-branch-prompt.sh "Postures"). An unreadable record refuses rather
 # than being skipped, neither posture releases a captain hold, and away
-# authority lapses when the record is archived.
+# authority lapses when the record is archived. A task not recorded yolo=on
+# additionally needs the away record's recorded `non_yolo_merges: yes` answer
+# (bin/fm-afk-contract.sh owns it; default no); the words are never read for it.
 # The authority read and synchronous forge command share the away record's
 # cross-subsystem lock, which bin/fm-afk-contract.sh owns, closing the common
 # live-owner TOCTOU; failure to take it refuses before the forge call. Async and
@@ -1604,6 +1606,11 @@ require_current_away_authority() {
   standin_refuse_unsafe_merge_flags || return $?
   standin_refuse_non_yolo || return $?
   resolve_merge_authority || return 1
+  if [ "$FM_PR_AWAY_POSTURE" = true ] && ! grep -qxF 'yolo=on' "$META" 2>/dev/null \
+    && [ "$(fm_afk_contract_non_yolo_merges "$STATE" 2>/dev/null)" != yes ]; then
+    echo "error: a non-yolo merge is refused while the away-posture record exists; the captain's recorded answer to 'non-yolo merges while away' is not yes, so this PR waits for their return" >&2
+    return 2
+  fi
   if [ "$FM_PR_AWAY_POSTURE" = true ] && [ "${#ALLOW_RED[@]}" -gt 0 ]; then
     echo "error: --allow-red is attended-only; while the away-posture record exists the green check is absolute" >&2
     return 2
