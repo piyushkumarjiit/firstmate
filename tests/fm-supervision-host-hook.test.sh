@@ -717,6 +717,38 @@ test_unrecorded_successor_is_stopped_rather_than_left_for_main() {
   pass "host+hook: a successor that cannot be recorded is stopped, and main's next turn end arms a fresh cycle"
 }
 
+test_acknowledged_handoff_succeeds_when_fm_home_is_unexported() {
+  local home
+  home=$(make_primary_home hook-unexported-fm-home)
+  : > "$home/config/supervision-handoff-ack"
+  env -u FM_HOME FM_ROOT_OVERRIDE="$home" FM_CREW_STATE_BIN="$home/fakebin/fm-crew-state.sh" \
+    PATH="$home/fakebin:$PATH" "$FAKE_CLAUDE" -c '
+      FM_HOME="'"$home"'"
+      printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+      printf "%s\n" "$$" >> "$FM_HOME/claude-pids"
+      while [ ! -e "$FM_HOME/session.stop" ] && [ -d "$FM_HOME" ] \
+        && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null; do
+        if [ -e "$FM_HOME/stop.go" ]; then
+          rm -f "$FM_HOME/stop.go"
+          printf "{\"session_id\":\"sess-host-hook\",\"stop_hook_active\":false}\n" \
+            | "$FM_HOME/bin/fm-claude-stop-autoarm.sh" > "$FM_HOME/hook.out" 2> "$FM_HOME/hook.err"
+          printf "%s\n" "$?" > "$FM_HOME/hook.rc"
+        fi
+        sleep 0.1
+      done
+    ' 2>> "$home/claude.err" &
+  turn_end "$home"
+  wait_until 150 watcher_live "$home" || fail "unexported FM_HOME: the Stop hook never started a watcher cycle: $(cat "$home/hook.err" 2>/dev/null)"
+  append_status "$home" 'which export format?' needs-decision
+  wait_until_deadline 60 hook_exited "$home" || fail "unexported FM_HOME: the Stop hook never closed: $(cat "$home/state/.supervision-host.log")"
+  assert_no_re 'supervision-host: the acknowledged hand-back successor could not be verified' "$home/hook.err" \
+    "unexported FM_HOME: hand-back verification failed: $(cat "$home/state/.supervision-host.log")"
+  assert_re '	handoff	' "$home/state/.supervision-host.log" "unexported FM_HOME: hand-back was not logged"
+  wait_until 150 watcher_live "$home" || fail "unexported FM_HOME: hand-back left no watcher: $(cat "$home/state/.watch-cycle-exits.log")"
+  stop_home_processes "$home"
+  pass "host+hook: acknowledged hand-back succeeds when FM_HOME is set only as a shell variable"
+}
+
 fm_test_run \
   test_main_only_close_after_handled_turn_restores_inherited_handling \
   test_main_only_close_after_handled_turn_delivers_restore_failure \
@@ -743,4 +775,5 @@ fm_test_run \
   test_pass_through_successor_survives_the_hook_process_group_teardown \
   test_next_park_takes_over_the_cycle_a_pass_through_left_for_main \
   test_a_park_stopped_mid_take_over_leaves_the_take_over_to_the_next_park \
-  test_unrecorded_successor_is_stopped_rather_than_left_for_main
+  test_unrecorded_successor_is_stopped_rather_than_left_for_main \
+  test_acknowledged_handoff_succeeds_when_fm_home_is_unexported

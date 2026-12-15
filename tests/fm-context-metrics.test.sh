@@ -153,9 +153,40 @@ test_run_never_writes_anything() {
   pass "the metrics run leaves transcripts, state and the host log untouched"
 }
 
+test_long_healthy_park_reports_no_lost_gap_and_real_watch_gap_does() {
+  local w out s
+  w=$(make_world watch-park)
+  s="$w/home/state"
+  printf 'working [at=%s]: started\n' "$((NOW - 50000))" > "$s/task-p.status"
+  : > "$s/task-p.meta"
+  # Host log has only a single start at NOW-50000 (a long healthy park).
+  printf '%s\tstart\tgen=g1\tprimary=claude\n' "$((NOW - 50000))" > "$s/.supervision-host.log"
+  # Watcher cycles cover the entire park with no gap > 1800s.
+  {
+    printf 'arm_pid=101\twatcher_pid=201\torigin=spawned\tstarted_at=%s\tended_at=%s\texit_code=0\tsignal=none\treason=park\tbeacon_age=0\tlock_before=a\tlock_after=b\tsuccessor=none\n' "$((NOW - 50000))" "$((NOW - 25000))"
+    printf 'arm_pid=102\twatcher_pid=202\torigin=spawned\tstarted_at=%s\tended_at=%s\texit_code=0\tsignal=none\treason=park\tbeacon_age=0\tlock_before=a\tlock_after=b\tsuccessor=none\n' "$((NOW - 25000))" "$NOW"
+  } > "$s/.watch-cycle-exits.log"
+  run_metrics "$w" --hours 24 --json > "$w/healthy.json" || fail "healthy park run failed"
+  assert_equals 0 "$(json_field "$w/healthy.json" "d['lost_overnight_runs']['count']")" "a long healthy park covered by watcher cycles must report no lost gap"
+
+  # Now leave a real 10000s unwatched gap between NOW-40000 and NOW-30000.
+  {
+    printf 'arm_pid=101\twatcher_pid=201\torigin=spawned\tstarted_at=%s\tended_at=%s\texit_code=0\tsignal=none\treason=park\tbeacon_age=0\tlock_before=a\tlock_after=b\tsuccessor=none\n' "$((NOW - 86400))" "$((NOW - 40000))"
+    printf 'arm_pid=102\twatcher_pid=202\torigin=spawned\tstarted_at=%s\tended_at=%s\texit_code=0\tsignal=none\treason=park\tbeacon_age=0\tlock_before=a\tlock_after=b\tsuccessor=none\n' "$((NOW - 30000))" "$NOW"
+  } > "$s/.watch-cycle-exits.log"
+  run_metrics "$w" --hours 24 --json > "$w/gap.json" || fail "real gap run failed"
+  out="$w/gap.json"
+  assert_equals 1 "$(json_field "$out" "d['lost_overnight_runs']['count']")" "a real unwatched gap in watcher cycles must be reported"
+  assert_equals "$((NOW - 40000))" "$(json_field "$out" "d['lost_overnight_runs']['gaps'][0]['from']")" "gap starts when watcher stopped"
+  assert_equals "$((NOW - 30000))" "$(json_field "$out" "d['lost_overnight_runs']['gaps'][0]['to']")" "gap ends when watcher resumed"
+  assert_equals 10000 "$(json_field "$out" "d['lost_overnight_runs']['gaps'][0]['live_s']")" "live_s measures live task overlap during the unwatched gap"
+  pass "healthy long parks report no lost gap and real watcher-cycle gaps are reported"
+}
+
 test_classifier_attributes_every_category_and_skips_sidechains_and_old_results
 test_compactions_scale_to_24h_and_context_tokens_are_sampled
 test_lost_overnight_run_needs_a_long_gap_overlapping_live_task_time
 test_missed_escalation_is_a_host_handled_close_under_standin
 test_text_report_and_usage_errors
 test_run_never_writes_anything
+test_long_healthy_park_reports_no_lost_gap_and_real_watch_gap_does

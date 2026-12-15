@@ -5,8 +5,9 @@ Owner: bin/fm-context-metrics.sh (its header documents usage and the metric
 definitions). Run through that wrapper, which starts this file with `python3 -I`.
 
 Reads, never writes: the primary Claude transcripts (*.jsonl directly inside the
-home's project directory; sidechains are skipped), the supervision host log, and
-the per-task status and meta records. Prints a text or JSON report.
+home's project directory; sidechains are skipped), the supervision host log,
+the watch-cycle exits log, and the per-task status and meta records. Prints a
+text or JSON report.
 
 The tool-output classifier is FROZEN. Changing a rule changes every number it
 produces, so a rule change must bump CLASSIFIER_VERSION and re-baseline.
@@ -215,14 +216,50 @@ def parse_host_log(path):
     return rows
 
 
-def host_metrics(rows, intervals, lo, hi):
+def parse_watch_exits(path):
+    """Return [started_at, ended_at] watcher intervals, or None if absent."""
+    if not os.path.isfile(path):
+        return None
+    intervals = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            start = end = None
+            for field in line.rstrip("\n").split("\t"):
+                if field.startswith("started_at=") and field[11:].isdigit():
+                    start = int(field[11:])
+                elif field.startswith("ended_at=") and field[9:].isdigit():
+                    end = int(field[9:])
+            if start is not None and end is not None and end >= start:
+                intervals.append((start, end))
+    return intervals
+
+
+def unwatched_spans(watch_intervals, lo, hi):
+    """Return uncovered [a, b] spans in [lo, hi] from merged watcher intervals."""
+    covered = merge([(max(lo, a), min(hi, b)) for a, b in watch_intervals if b > lo and a < hi])
+    spans = []
+    cur = lo
+    for a, b in covered:
+        if a > cur:
+            spans.append((cur, a))
+        cur = max(cur, b)
+    if cur < hi:
+        spans.append((cur, hi))
+    return spans
+
+
+def host_metrics(rows, intervals, lo, hi, watch_intervals=None):
     merged = merge(intervals)
     markers = sorted(t for t, ev, _ in rows if ev in ("start", "take-over"))
-    before = [t for t in markers if t < lo]
     inside = [t for t in markers if lo <= t <= hi]
-    points = ([max(before[-1], lo)] if before else [lo]) + inside + [hi]
+    if watch_intervals is not None:
+        spans = unwatched_spans(watch_intervals, lo, hi)
+    else:
+        before = [t for t in markers if t < lo]
+        points = ([max(before[-1], lo)] if before else [lo]) + inside + [hi]
+        spans = list(zip(points, points[1:]))
     lost = []
-    for a, b in zip(points, points[1:]):
+    for a, b in spans:
         if b - a > LOST_GAP_SECONDS:
             live = overlap(a, b, merged)
             if live > LOST_GAP_SECONDS:
@@ -251,7 +288,8 @@ def build_report(args):
     total = sum(sizes.values())
     intervals = read_status_intervals(args.state, now)
     rows = parse_host_log(args.host_log)
-    lost, missed, passthrough, markers = host_metrics(rows, intervals, lo, now)
+    watch_intervals = parse_watch_exits(args.watch_log)
+    lost, missed, passthrough, markers = host_metrics(rows, intervals, lo, now, watch_intervals)
     per_day = 24.0 / args.hours
     pre = [c for c in compactions if isinstance(c, int)]
     return {
@@ -315,6 +353,7 @@ def main(argv):
     ap.add_argument("--transcripts")
     ap.add_argument("--state")
     ap.add_argument("--host-log")
+    ap.add_argument("--watch-log")
     ap.add_argument("--hours", type=float, default=72.0)
     ap.add_argument("--now", type=int)
     ap.add_argument("--json", action="store_true")
@@ -323,6 +362,7 @@ def main(argv):
         ap.error("--hours must be positive")
     args.state = args.state or os.path.join(args.home, "state")
     args.host_log = args.host_log or os.path.join(args.state, ".supervision-host.log")
+    args.watch_log = args.watch_log or os.path.join(args.state, ".watch-cycle-exits.log")
     args.transcripts = args.transcripts or os.path.join(
         os.path.expanduser("~"), ".claude", "projects", transcript_slug(args.home))
     if not os.path.isdir(args.transcripts):

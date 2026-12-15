@@ -3,11 +3,12 @@
 #
 # Usage: fm-context-metrics.sh [--home DIR] [--hours N] [--json]
 #                              [--transcripts DIR] [--state DIR] [--host-log FILE]
-#                              [--now EPOCH]
+#                              [--watch-log FILE] [--now EPOCH]
 #
 # Never writes anything: it reads the home's primary Claude transcripts
 # (~/.claude/projects/<home slug>/*.jsonl, sidechains skipped), state/*.status,
-# state/*.meta and state/.supervision-host.log, and prints a report. --home
+# state/*.meta, state/.supervision-host.log, and state/.watch-cycle-exits.log,
+# and prints a report. --home
 # defaults to $FM_HOME, else the repository this script lives in. --hours is the
 # measurement window (default 72, the baseline length); --now pins the clock.
 #
@@ -23,10 +24,11 @@
 #     same way (read_*). All other tools are other_tool.
 #   - context tokens per assistant turn (median, p90) from message usage.
 #   - compactions per 24h: compact_boundary events in the window, scaled.
-#   - lost overnight run: a stretch longer than 30 minutes between consecutive
-#     host-log start/take-over events (or window edges) that overlaps live task
-#     time by more than 30 minutes. A task is live from its first status line to
-#     its done/failed line (or until now while its meta record exists).
+#   - lost overnight run: an unwatched stretch longer than 30 minutes (from
+#     merged [started_at, ended_at] intervals in state/.watch-cycle-exits.log
+#     when present, else host-log start/take-over events) that overlaps live
+#     task time by more than 30 minutes. A task is live from its first status
+#     line to its done/failed line (or until now while its meta record exists).
 #   - missed escalation: a host-log `handled` close under posture=standin. While
 #     state/.standin exists every actionable close must be a main-only
 #     `pass-through standin` line (docs/supervision-host.md), so a host-handled
