@@ -1,0 +1,7 @@
+not ok - the final supervision-down rewake fired 0 times instead of once (arm)
+ok - fm-turnend-guard --claude: the exhausted auto-arm commits the attended alarm once, then stays suppressed until recovery
+Terminated
+not ok - the guard returned an unsafe status 143 while the auto-arm's claim was open (alarm-signal, stop 7)
+ok - fm-turnend-guard --claude: the exhausted auto-arm commits the attended alarm once, then stays suppressed until recovery
+Terminated
+not ok - the guard returned an unsafe status 143 while the auto-arm's claim was open (alarm-signal, stop 6)

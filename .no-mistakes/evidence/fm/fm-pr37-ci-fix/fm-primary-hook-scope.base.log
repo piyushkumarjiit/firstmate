@@ -1,0 +1,5 @@
+ok - shared primary scope is inert for task workers and active for the primary session
+bash: line 1: /tmp/fm-primary-hook-scope.rEvvJJ/commands/claude/bin/fm-working-ledger.sh: No such file or directory
+bash: line 1: /tmp/fm-primary-hook-scope.rEvvJJ/commands/claude/bin/fm-working-ledger.sh: No such file or directory
+bash: line 1: /tmp/fm-primary-hook-scope.rEvvJJ/commands/claude/bin/fm-working-ledger.sh: No such file or directory
+not ok - claude primary registration invoked 10 of 13 hook commands
