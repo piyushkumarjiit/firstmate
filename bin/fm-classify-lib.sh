@@ -1112,6 +1112,80 @@ status_open_decisions() {  # <status-file> [<kind>]
   printf '%s' "$open"
 }
 
+# Emit one row per decision episode: <key>\t<verb>\t<opened>\t<closed-epoch|open|unknown>.
+# Open and close semantics come from _fm_decision_fold_action (one owner), and
+# opened age follows the timed view (explicit key + [at=]). An unstamped closer
+# uses the latest earlier [at=] (a lower bound); Python treats unknown closed as
+# closed at opened (zero wait).
+status_decision_episodes() {  # <status-file> [<kind>]
+  local f=$1 kind=${2:-} line resolve held verb i n=0 out=''
+  local at='' last_at='' end='' stated=''
+  local _FM_FOLD_ACTION _FM_FOLD_KEY _FM_FOLD_VERB _FM_FOLD_NOTE
+  local -a __fm_sde_keys=() __fm_sde_verbs=() __fm_sde_notes=() __fm_sde_opened=()
+  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  kind=$(_fm_status_kind "$f" "$kind")
+  resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
+  held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
+  while IFS= read -r line || [ -n "$line" ]; do
+    if _fm_status_at_epoch "$line" at; then
+      last_at=$at
+    else
+      at=''
+    fi
+    status_line_verb "$line" verb
+    case "$verb" in
+      needs-decision|blocked|done|failed|"$resolve"|"$held") ;;
+      *) continue ;;
+    esac
+    _fm_decision_fold_action "$line" "$resolve" "$held" "$kind"
+    end=${at:-$last_at}
+    [ -n "$end" ] || end='unknown'
+    case "$_FM_FOLD_ACTION" in
+      clear)
+        for i in ${__fm_sde_keys[@]+"${!__fm_sde_keys[@]}"}; do
+          out=${out:+$out$'\n'}"${__fm_sde_keys[i]}"$'\t'"${__fm_sde_verbs[i]}"$'\t'"${__fm_sde_opened[i]}"$'\t'"$end"
+        done
+        __fm_sde_keys=(); __fm_sde_verbs=(); __fm_sde_notes=(); __fm_sde_opened=()
+        ;;
+      close)
+        for i in ${__fm_sde_keys[@]+"${!__fm_sde_keys[@]}"}; do
+          [ "${__fm_sde_keys[i]}" = "$_FM_FOLD_KEY" ] || continue
+          out=${out:+$out$'\n'}"${__fm_sde_keys[i]}"$'\t'"${__fm_sde_verbs[i]}"$'\t'"${__fm_sde_opened[i]}"$'\t'"$end"
+          unset "__fm_sde_keys[i]" "__fm_sde_verbs[i]" "__fm_sde_notes[i]" "__fm_sde_opened[i]"
+          break
+        done
+        ;;
+      open)
+        local already_same=0
+        for i in ${__fm_sde_keys[@]+"${!__fm_sde_keys[@]}"}; do
+          [ "${__fm_sde_keys[i]}" = "$_FM_FOLD_KEY" ] || continue
+          if [ "${__fm_sde_verbs[i]}" = "$_FM_FOLD_VERB" ] && [ "${__fm_sde_notes[i]}" = "$_FM_FOLD_NOTE" ]; then
+            already_same=1
+            break
+          fi
+          out=${out:+$out$'\n'}"${__fm_sde_keys[i]}"$'\t'"${__fm_sde_verbs[i]}"$'\t'"${__fm_sde_opened[i]}"$'\t'"$end"
+          unset "__fm_sde_keys[i]" "__fm_sde_verbs[i]" "__fm_sde_notes[i]" "__fm_sde_opened[i]"
+          break
+        done
+        if [ "$already_same" -eq 0 ]; then
+          _fm_decision_key "$line" '' stated
+          if [ -n "$stated" ] && [ -n "$at" ]; then
+            __fm_sde_keys[n]=$_FM_FOLD_KEY
+            __fm_sde_verbs[n]=$_FM_FOLD_VERB
+            __fm_sde_notes[n]=$_FM_FOLD_NOTE
+            __fm_sde_opened[n]=$at
+            n=$((n + 1))
+          fi
+        fi
+        ;;
+    esac
+  done < "$f"
+  for i in ${__fm_sde_keys[@]+"${!__fm_sde_keys[@]}"}; do
+    out=${out:+$out$'\n'}"${__fm_sde_keys[i]}"$'\t'"${__fm_sde_verbs[i]}"$'\t'"${__fm_sde_opened[i]}"$'\topen'
+  done
+  printf '%s' "$out"
+}
+
 # Resolve the log's current declaration at one boundary for crew-state consumers.
 # Any decision the fold still holds open wins over unrelated events, and the
 # fold's most recently opened record supplies it; a standing declared wait, then

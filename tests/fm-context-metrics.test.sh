@@ -183,6 +183,104 @@ test_long_healthy_park_reports_no_lost_gap_and_real_watch_gap_does() {
   pass "healthy long parks report no lost gap and real watcher-cycle gaps are reported"
 }
 
+test_decision_waits_report_long_open_decisions() {
+  local w s out text
+  w=$(make_world waits-long)
+  s="$w/home/state"
+  printf 'kind=ship\n' > "$s/A.meta"
+  printf 'needs-decision [at=%d] [key=gate-review]: f\n' "$((NOW - 20400))" > "$s/A.status"
+  printf 'kind=ship\n' > "$s/B.meta"
+  printf 'needs-decision [at=%d] [key=k1]: p\nresolved [at=%d] [key=k1]: ok\n' "$((NOW - 5000))" "$((NOW - 4400))" > "$s/B.status"
+  printf 'kind=ship\n' > "$s/C.meta"
+  printf 'needs-decision [at=%d] [key=captain-hold-c-1]: x\n' "$((NOW - 30000))" > "$s/C.status"
+
+  run_metrics "$w" --hours 24 --json > "$w/out.json" || fail "json run failed"
+  out="$w/out.json"
+  assert_equals 2 "$(json_field "$out" "d['decision_waits']['count']")" "count excludes captain-hold"
+  assert_equals 1 "$(json_field "$out" "d['decision_waits']['open_now']")" "only A is open"
+  assert_equals 1 "$(json_field "$out" "d['decision_waits']['over_threshold']")" "only A exceeds 1800s"
+  assert_equals 20400 "$(json_field "$out" "d['decision_waits']['max_wait_s']")" "max_wait_s is A"
+  assert_equals "A" "$(json_field "$out" "d['decision_waits']['max_task']")" "max_task is A"
+  assert_equals "A" "$(json_field "$out" "d['decision_waits']['rows'][0]['task']")" "rows[0] is A"
+  assert_equals 0 "$(json_field "$out" "sum(1 for r in d['decision_waits']['rows'] if r['task'] == 'C')")" "no row for C"
+  text=$(run_metrics "$w" --hours 24) || fail "text run failed"
+  assert_contains "$text" "decision waits: 2" "text reports 2 decision waits"
+  pass "decision waits report long open decisions and exclude captain-hold"
+}
+
+test_decision_waits_follow_the_shared_fold() {
+  local w s out
+  w=$(make_world waits-fold)
+  s="$w/home/state"
+  printf 'kind=ship\n' > "$s/S.meta"
+  printf 'needs-decision [at=%d] [key=k1]: p\ndone [at=%d]: ok\n' "$((NOW - 5000))" "$((NOW - 1000))" > "$s/S.status"
+  printf 'kind=secondmate\n' > "$s/M.meta"
+  printf 'blocked [at=%d] [key=k2]: p\ndone [at=%d]: ok\n' "$((NOW - 4000))" "$((NOW - 1000))" > "$s/M.status"
+
+  run_metrics "$w" --hours 24 --json > "$w/out.json" || fail "json run failed"
+  out="$w/out.json"
+  assert_equals 1 "$(json_field "$out" "d['decision_waits']['open_now']")" "ship done clears, secondmate done keeps open"
+  assert_equals "M" "$(json_field "$out" "d['decision_waits']['rows'][0]['task']")" "open row is M"
+  pass "decision waits follow the shared fold"
+}
+
+test_decision_waits_skip_unstamped_and_keyless() {
+  local w s out text
+  w=$(make_world waits-skip)
+  s="$w/home/state"
+  printf 'kind=ship\n' > "$s/U.meta"
+  printf 'needs-decision [key=k]: unstamped\nneeds-decision [at=%d]: keyless\n' "$((NOW - 5000))" > "$s/U.status"
+
+  run_metrics "$w" --hours 24 --json > "$w/out.json" || fail "json run failed"
+  out="$w/out.json"
+  assert_equals 0 "$(json_field "$out" "d['decision_waits']['count']")" "count is 0"
+  assert_equals 0 "$(json_field "$out" "d['decision_waits']['max_wait_s']")" "max_wait_s is 0"
+  assert_equals True "$(json_field "$out" "d['decision_waits']['max_task'] is None")" "max_task is None"
+  text=$(run_metrics "$w" --hours 24) || fail "text run failed"
+  assert_contains "$text" "decision waits: 0" "text reports 0 decision waits"
+  assert_not_contains "$text" "None" "text does not print None"
+  pass "decision waits skip unstamped and keyless lines"
+}
+
+test_decision_waits_respect_state_override() {
+  local w out
+  w=$(make_world waits-state)
+  mkdir -p "$w/alt-state"
+  printf 'kind=ship\n' > "$w/alt-state/x.meta"
+  printf 'needs-decision [at=%d] [key=k]: p\n' "$((NOW - 3000))" > "$w/alt-state/x.status"
+  run_metrics "$w" --hours 24 --state "$w/alt-state" --json > "$w/out.json" || fail "json run failed"
+  out="$w/out.json"
+  assert_equals 1 "$(json_field "$out" "d['decision_waits']['count']")" "state override is respected"
+  pass "decision waits respect --state override"
+}
+
+test_decision_wait_closed_after_pinned_now_counts_as_open() {
+  local w s out
+  w=$(make_world waits-future)
+  s="$w/home/state"
+  printf 'kind=ship\n' > "$s/F.meta"
+  printf 'needs-decision [at=%d] [key=k]: p\nresolved [at=%d] [key=k]: ok\n' "$((NOW - 4000))" "$((NOW + 100))" > "$s/F.status"
+  run_metrics "$w" --hours 24 --json > "$w/out.json" || fail "json run failed"
+  out="$w/out.json"
+  assert_equals 1 "$(json_field "$out" "d['decision_waits']['open_now']")" "closed after now counts as open"
+  assert_equals True "$(json_field "$out" "d['decision_waits']['rows'][0]['closed'] is None")" "closed is None when open at now"
+  pass "decision wait closed after pinned now counts as open"
+}
+
+test_metrics_version_is_reported() {
+  local w out text
+  w=$(make_world metrics-ver)
+  write_state "$w"
+  run_metrics "$w" --hours 24 --json > "$w/out.json" || fail "json run failed"
+  out="$w/out.json"
+  assert_equals 2 "$(json_field "$out" "d['metrics_version']")" "metrics_version is 2"
+  assert_equals 1 "$(json_field "$out" "d['classifier_version']")" "classifier_version is 1"
+  text=$(run_metrics "$w" --hours 24) || fail "text run failed"
+  assert_contains "$text" "classifier=v1" "text contains classifier=v1"
+  assert_contains "$text" "metrics=v2" "text contains metrics=v2"
+  pass "metrics_version=2 and classifier_version=1 are reported"
+}
+
 test_classifier_attributes_every_category_and_skips_sidechains_and_old_results
 test_compactions_scale_to_24h_and_context_tokens_are_sampled
 test_lost_overnight_run_needs_a_long_gap_overlapping_live_task_time
@@ -190,3 +288,9 @@ test_missed_escalation_is_a_host_handled_close_under_standin
 test_text_report_and_usage_errors
 test_run_never_writes_anything
 test_long_healthy_park_reports_no_lost_gap_and_real_watch_gap_does
+test_decision_waits_report_long_open_decisions
+test_decision_waits_follow_the_shared_fold
+test_decision_waits_skip_unstamped_and_keyless
+test_decision_waits_respect_state_override
+test_decision_wait_closed_after_pinned_now_counts_as_open
+test_metrics_version_is_reported

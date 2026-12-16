@@ -23,6 +23,7 @@ import time
 from datetime import datetime, timezone
 
 CLASSIFIER_VERSION = 1
+METRICS_VERSION = 2  # 2: lost-run gaps read state/.watch-cycle-exits.log; decision_waits added
 LOST_GAP_SECONDS = 1800
 READ_TOOLS = r"(?:cat|sed|grep|egrep|rg|tail|head|find|awk|ls|wc|less|jq|stat|sort|ugrep)"
 
@@ -280,6 +281,83 @@ def host_metrics(rows, intervals, lo, hi, watch_intervals=None):
     return lost, missed, passthrough, len(inside)
 
 
+def read_episodes(src):
+    fh = sys.stdin if src == "-" else open(src, encoding="utf-8", errors="replace")
+    rows = []
+    try:
+        for raw in fh:
+            parts = raw.rstrip("\r\n").split("\t")
+            if len(parts) != 5:
+                continue
+            task, key, verb, opened_s, closed_s = parts
+            if not opened_s.isdigit():
+                continue
+            opened = int(opened_s)
+            if closed_s == "open":
+                closed = None
+            elif closed_s == "unknown":
+                closed = opened
+            elif closed_s.isdigit():
+                closed = int(closed_s)
+            else:
+                continue
+            rows.append((task, key, verb, opened, closed))
+    finally:
+        if fh is not sys.stdin:
+            fh.close()
+    return rows
+
+
+def decision_waits(episodes, lo, now, threshold):
+    count = 0
+    open_now = 0
+    over_threshold = 0
+    max_wait_s = 0
+    max_task = None
+    max_key = None
+    total_wait_s = 0
+    over_rows = []
+    for task, key, verb, opened, closed in episodes:
+        if key.startswith("captain-hold-"):
+            continue
+        if opened > now or (closed is not None and closed < lo):
+            continue
+        open_at_now = closed is None or closed > now
+        end = now if open_at_now else closed
+        wait = max(0, end - opened)
+        clipped = max(0, end - max(opened, lo))
+        count += 1
+        if open_at_now:
+            open_now += 1
+        total_wait_s += clipped
+        if wait > max_wait_s or (wait == max_wait_s and max_task is None):
+            max_wait_s = wait
+            max_task = task
+            max_key = key
+        if wait > threshold:
+            over_threshold += 1
+            over_rows.append({
+                "task": task,
+                "key": key,
+                "verb": verb,
+                "opened": opened,
+                "closed": None if open_at_now else closed,
+                "wait_s": wait,
+            })
+    over_rows.sort(key=lambda r: (-r["wait_s"], r["task"], r["key"]))
+    return {
+        "count": count,
+        "open_now": open_now,
+        "over_threshold": over_threshold,
+        "threshold_s": threshold,
+        "max_wait_s": max_wait_s,
+        "max_task": max_task,
+        "max_key": max_key,
+        "total_wait_s": total_wait_s,
+        "rows": over_rows[:10],
+    }
+
+
 def build_report(args):
     now = args.now if args.now is not None else int(time.time())
     lo = now - int(args.hours * 3600)
@@ -290,10 +368,13 @@ def build_report(args):
     rows = parse_host_log(args.host_log)
     watch_intervals = parse_watch_exits(args.watch_log)
     lost, missed, passthrough, markers = host_metrics(rows, intervals, lo, now, watch_intervals)
+    waits = (decision_waits(read_episodes(args.decision_episodes), lo, now, args.decision_wait_threshold)
+             if args.decision_episodes is not None else None)
     per_day = 24.0 / args.hours
     pre = [c for c in compactions if isinstance(c, int)]
     return {
         "classifier_version": CLASSIFIER_VERSION,
+        "metrics_version": METRICS_VERSION,
         "window": {"from": lo, "to": now, "hours": args.hours},
         "transcripts": {"dir": args.transcripts, "files": len(files)},
         "tool_output": {
@@ -315,13 +396,14 @@ def build_report(args):
         "missed_escalations": {"count": len(missed),
                                "standin_pass_throughs": passthrough,
                                "rows": missed},
+        "decision_waits": waits,
     }
 
 
 def render_text(rep):
     w = rep["window"]
     stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-    out = [f"fm-context-metrics classifier=v{rep['classifier_version']} "
+    out = [f"fm-context-metrics classifier=v{rep['classifier_version']} metrics=v{rep['metrics_version']} "
            f"window={stamp(w['from'])}..{stamp(w['to'])} ({w['hours']}h) "
            f"transcript_files={rep['transcripts']['files']}",
            "", f"tool output by category (total {rep['tool_output']['total_chars']} chars):"]
@@ -344,6 +426,20 @@ def render_text(rep):
                f"{me['standin_pass_throughs']})")
     for r in me["rows"]:
         out.append(f"  {stamp(r['at'])} {r['detail']}")
+    dw = rep.get("decision_waits")
+    if dw is None:
+        out.append("decision waits: unavailable (status fold library not readable)")
+    elif dw["count"] == 0:
+        out.append(f"decision waits: 0 (over {dw['threshold_s']}s: 0, open now: 0, total 0s)")
+    else:
+        out.append(
+            f"decision waits: {dw['count']} (over {dw['threshold_s']}s: {dw['over_threshold']}, "
+            f"open now: {dw['open_now']}, max {dw['max_wait_s']}s {dw['max_task']} key={dw['max_key']}, "
+            f"total {dw['total_wait_s']}s)"
+        )
+        for r in dw["rows"]:
+            end_s = stamp(r["closed"]) if r["closed"] is not None else "open"
+            out.append(f"  {stamp(r['opened'])}..{end_s} {r['task']} key={r['key']} {r['verb']} {r['wait_s']}s")
     return "\n".join(out) + "\n"
 
 
@@ -357,9 +453,13 @@ def main(argv):
     ap.add_argument("--hours", type=float, default=72.0)
     ap.add_argument("--now", type=int)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--decision-episodes")
+    ap.add_argument("--decision-wait-threshold", type=int, default=1800)
     args = ap.parse_args(argv)
     if args.hours <= 0:
         ap.error("--hours must be positive")
+    if args.decision_wait_threshold < 0:
+        ap.error("--decision-wait-threshold must be >= 0")
     args.state = args.state or os.path.join(args.home, "state")
     args.host_log = args.host_log or os.path.join(args.state, ".supervision-host.log")
     args.watch_log = args.watch_log or os.path.join(args.state, ".watch-cycle-exits.log")
