@@ -69,7 +69,10 @@ Subcommands:
                      fm-control to free its pool agent slot; on Herdr
                      its "deliver: <task>" tab then reports the delivery state
                      and its exited pane is closed by fm-pool-builder-close.sh;
-                     FM_DELIVER_TAB=off disables both)
+                     FM_DELIVER_TAB=off disables both;
+                     a gate park after fix rounds prefixes the note `rounds=<N>;`
+                     or `rounds=<N> fix-ladder due;` and queues `check: fix-ladder`
+                     (docs/configuration.md "Fix-ladder threshold"))
   ready             Exit 0 when the worker's latest report is `done: committed
                      <sha>`, HEAD is that sha, the tree is clean, and no
                      validation run exists for that head yet; exit 1 otherwise
@@ -81,7 +84,8 @@ Subcommands:
   respond            Send gate response (--action, --findings, --ignore, etc.)
   status             Show no-mistakes axi status for task worktree, then a
                      `fix_rounds: <n>` line (informational only) and, once
-                     n >= 2 with a gate open again, a fix-ladder hint
+                     n >= the fix-ladder threshold (default 2) with a gate open
+                     again, a fix-ladder hint
   sync               Run no-mistakes axi sync for task worktree
 EOF
   exit 1
@@ -974,9 +978,19 @@ handle_gate_or_outcome() {
         }
       ' <<<"$status_toon")
 
-      local now
+      local now rounds threshold note
       now=$(date +%s)
-      echo "needs-decision [at=$now] [key=gate-${gate_step}]: ${gate_findings}" >> "$stat_file"
+      rounds=$(fix_round_count "$stat_file")
+      threshold=$(fix_ladder_threshold "$dlog")
+      if (( rounds == 0 )); then
+        note="$gate_findings"
+      elif (( rounds < threshold )); then
+        note="rounds=${rounds}; ${gate_findings}"
+      else
+        note="rounds=${rounds} fix-ladder due; ${gate_findings}"
+        queue_fix_ladder_wake "$gate_step" "$rounds" "$dlog"
+      fi
+      echo "needs-decision [at=$now] [key=gate-${gate_step}]: ${note}" >> "$stat_file"
       dlog_note "$dlog" "Parked at gate '${gate_step}', appended needs-decision to $stat_file"
       report_herdr_deliver_state blocked "waiting on firstmate approval" || true
       return 0
@@ -1468,6 +1482,44 @@ fix_round_count() {
   printf '%s\n' "$count"
 }
 
+fix_ladder_threshold() {
+  local dlog="${1:-}" cfg="${FM_CONFIG}/fix-ladder-rounds" raw="" val=""
+  if [[ -e "$cfg" ]]; then
+    raw=$(cat "$cfg" 2>/dev/null || true)
+    val="${raw//[[:space:]]/}"
+    if [[ "$val" =~ ^[1-9][0-9]?$ ]]; then
+      printf '%s\n' "$val"
+      return 0
+    fi
+    local raw_short="${raw//$'\n'/ }"
+    raw_short="${raw_short:0:40}"
+    local msg="fix-ladder-rounds: ignoring invalid value '${raw_short}'; using 2"
+    if [[ -n "$dlog" ]]; then
+      dlog_note "$dlog" "$msg"
+    else
+      printf 'fm-deliver: %s\n' "$msg" >&2
+    fi
+  fi
+  printf '2\n'
+}
+
+queue_fix_ladder_wake() {  # <gate-step> <rounds> <drive-log>
+  local key="fix-ladder:${TASK}:$1:$2" rc=0
+  ( set +e
+    FM_STATE_OVERRIDE="$FM_STATE"; STATE="$FM_STATE"; FM_CONFIG_OVERRIDE="$FM_CONFIG"
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$SCRIPT_DIR/fm-wake-lib.sh" || exit 1
+    _fm_deliver_fix_ladder_absent() { ! fm_wake_queued_keys_locked check | grep -Fxq -- "$1"; }
+    fm_wake_append_guarded _fm_deliver_fix_ladder_absent check "$key" \
+      "check: fix-ladder ${TASK} gate=$1 rounds=$2" "$key"
+  ) || rc=$?
+  case "$rc" in
+    0|3) ;;   # 3 = already queued and unacknowledged (dedup)
+    *) dlog_note "$3" "fix-ladder wake not queued (rc=$rc); the needs-decision line still records the park" ;;
+  esac
+  return 0
+}
+
 case "$SUBCMD" in
   status)
     status_rc=0
@@ -1475,7 +1527,8 @@ case "$SUBCMD" in
     ( cd "$WORKTREE" && no-mistakes axi status "$@" ) || status_rc=$?
     fix_rounds=$(fix_round_count "$STATUS_FILE")
     echo "fix_rounds: $fix_rounds"
-    if (( fix_rounds >= 2 )) && [[ -f "$STATUS_FILE" && -n "$(FM_DELIVER_GATE_KEYS='' open_gate_keys "$STATUS_FILE")" ]]; then
+    threshold=$(fix_ladder_threshold)
+    if (( fix_rounds >= threshold )) && [[ -f "$STATUS_FILE" && -n "$(FM_DELIVER_GATE_KEYS='' open_gate_keys "$STATUS_FILE")" ]]; then
       echo "hint: $TASK has a gate open again after $fix_rounds fix rounds; consider moving up the fix ladder (spec review or stronger model)"
     fi
     exit "$status_rc"

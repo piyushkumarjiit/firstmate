@@ -1513,6 +1513,15 @@ Pass them in the watcher's environment, or export them in `config/watch.env` for
 The flag is home-local and is not inherited by secondmate homes.
 `bin/fm-watch.sh`'s `open_decision_reminder_tick` owns the per-key schedule, which persists across watcher restarts.
 
+## Fix-ladder threshold (config/fix-ladder-rounds)
+
+The optional local, gitignored `config/fix-ladder-rounds` file sets the number of completed fix rounds at which a re-parking gate escalates on the fix ladder.
+It holds one integer from `1` to `99` and defaults to `2` when absent.
+An invalid value is logged to `drive.log` (or stderr for `status`) and falls back to `2`.
+When a gate parks after at least one fix round, `bin/fm-deliver.sh` prefixes the `needs-decision` note with `rounds=<N>;` below the threshold, or `rounds=<N> fix-ladder due;` at or above it.
+At or above the threshold, it also queues one `check: fix-ladder <task> gate=<step> rounds=<N>` wake, deduplicated while unacknowledged.
+What the ladder means is the home's fix-escalation policy in `data/captain.md`.
+
 ## Validating-run deferral (config/wedge-defer-validating)
 
 The optional local, gitignored `config/wedge-defer-validating` presence flag opts this home into a default-off deferral in the watcher's wedge timer.
