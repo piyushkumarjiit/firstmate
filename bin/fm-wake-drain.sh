@@ -472,10 +472,26 @@ EOF
 # lifetime, while still never dropping an old buried decision (see
 # fm-classify-lib.sh's "incremental (cursor-backed) open-decisions fold").
 # Bounded and silent: prints nothing when no decision is open, which is the
-# common case.
+# common case. Stamped, keyed decisions get an (open <age>) prefix taken from
+# the timed fold view, and the decoration is optional and never changes which
+# rows print.
+open_age_label() {
+  local secs="$1" out_var="$2"
+  [ "$secs" -ge 0 ] || secs=0
+  if [ "$secs" -lt 3600 ]; then
+    printf -v "$out_var" '%dm' "$((secs / 60))"
+  elif [ "$secs" -lt 172800 ]; then
+    printf -v "$out_var" '%dh%02dm' "$((secs / 3600))" "$(((secs % 3600) / 60))"
+  else
+    printf -v "$out_var" '%dd%02dh' "$((secs / 86400))" "$(((secs % 86400) / 3600))"
+  fi
+}
+
 print_open_decisions_section() {
   local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
   local output='' used=0 shown=0 omitted=0 bytes
+  local now='' seen_tasks='|' timed='' t_rows t_row
+  local t_task t_key t_verb t_epoch _t_rest epoch_val age label
 
   if [ -n "$snapshot" ]; then
     open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
@@ -483,9 +499,40 @@ print_open_decisions_section() {
     open=$(scan_open_decisions_incremental "$STATE") || return 1
   fi
   [ -n "$open" ] || return 0
+  fm_epoch_seconds_to now
+
+  while IFS=$(printf '\t') read -r task _t_rest; do
+    [ -n "$task" ] || continue
+    case "$seen_tasks" in
+      *"|$task|"*) continue ;;
+    esac
+    seen_tasks="$seen_tasks$task|"
+    t_rows=$(FM_OPEN_DECISIONS_READ_PROBE='' status_open_decisions_incremental "$STATE/$task.status" '' timed 2>/dev/null) || t_rows=''
+    [ -n "$t_rows" ] || continue
+    while IFS= read -r t_row; do
+      [ -n "$t_row" ] || continue
+      timed="$timed$task	$t_row
+"
+    done <<EOF
+$t_rows
+EOF
+  done <<EOF
+$open
+EOF
 
   while IFS=$(printf '\t') read -r task key verb note; do
     [ -n "$task" ] || continue
+    epoch_val=''
+    if [ -n "$timed" ]; then
+      while IFS=$(printf '\t') read -r t_task t_key t_verb t_epoch _t_rest; do
+        if [ "$t_task" = "$task" ] && [ "$t_key" = "$key" ] && [ "$t_verb" = "$verb" ]; then
+          epoch_val="$t_epoch"
+          break
+        fi
+      done <<EOF
+$timed
+EOF
+    fi
     # State the folded key on EVERY entry, "default" included. This section's
     # own hint asks the operator to pass that key to fm-send, and the note is
     # unedited worker prose that may itself carry a "[key=...]" token the key
@@ -495,6 +542,15 @@ print_open_decisions_section() {
     # folded, and the advised command then refused. An entry must always carry
     # the token that closes it.
     line="$task [key=$key] $verb: $note"
+    case "$epoch_val" in
+      ''|*[!0-9]*) ;;
+      *)
+        age=$((now - epoch_val))
+        [ "$age" -ge 0 ] || age=0
+        open_age_label "$age" label
+        line="(open $label) $line"
+        ;;
+    esac
     # The shared cut counts the item's own characters; the trailing newline this
     # section's global budget also pays for is this caller's, so the per-item
     # allowance passed down is one short of the cap.
