@@ -872,7 +872,7 @@ classify_blocker() {
     BLOCKER_KIND=quota
     BLOCKER_TEXT="every allowed account and fallback model is out of quota; wait for the quota reset, then retry with FM_DELIVER_RETRY=1"
   elif grep -Eiq 'pool at capacity|pool accounts already active|Another pool account|exit status 75|cap is [0-9]+ \(FM_AGY_MAX_ACTIVE\)' <<<"$text"; then
-    BLOCKER_KIND=pool-capacity
+    BLOCKER_KIND="pool-capacity"
     BLOCKER_TEXT="pool account capacity reached (exit 75, pool limits); wait for a pool worker to finish, then retry with FM_DELIVER_RETRY=1"
   fi
   [[ -n "$BLOCKER_KIND" ]]
@@ -1505,14 +1505,12 @@ fix_ladder_threshold() {
 
 queue_fix_ladder_wake() {  # <gate-step> <rounds> <drive-log>
   local key="fix-ladder:${TASK}:$1:$2" rc=0
-  ( set +e
-    FM_STATE_OVERRIDE="$FM_STATE"; STATE="$FM_STATE"; FM_CONFIG_OVERRIDE="$FM_CONFIG"
-    # shellcheck source=bin/fm-wake-lib.sh
-    . "$SCRIPT_DIR/fm-wake-lib.sh" || exit 1
-    _fm_deliver_fix_ladder_absent() { ! fm_wake_queued_keys_locked check | grep -Fxq -- "$1"; }
-    fm_wake_append_guarded _fm_deliver_fix_ladder_absent check "$key" \
-      "check: fix-ladder ${TASK} gate=$1 rounds=$2" "$key"
-  ) || rc=$?
+  FM_STATE_OVERRIDE="$FM_STATE" STATE="$FM_STATE" FM_CONFIG_OVERRIDE="$FM_CONFIG" \
+    bash -c '
+      . "$1/fm-wake-lib.sh" || exit 1
+      _fm_deliver_fix_ladder_absent() { ! fm_wake_queued_keys_locked check | grep -Fxq -- "$1"; }
+      fm_wake_append_guarded _fm_deliver_fix_ladder_absent check "$2" "$3" "$2"
+    ' _ "$SCRIPT_DIR" "$key" "check: fix-ladder ${TASK} gate=$1 rounds=$2" || rc=$?
   case "$rc" in
     0|3) ;;   # 3 = already queued and unacknowledged (dedup)
     *) dlog_note "$3" "fix-ladder wake not queued (rc=$rc); the needs-decision line still records the park" ;;
