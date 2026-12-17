@@ -1,0 +1,20 @@
+=== [BASE-68c1e336] mode=green (fm-deliver rc=0)
+--- no-mistakes stub output:
+steps:
+  pr: running
+run:
+...
+--- last status line:
+done [at=1797523371]: head 799ef4eb7ff21c0282568f869e8e927ada8e364f PR completed checks green
+--- PR registration calls:
+register_pr args: ev_green completed
+=== [BASE-68c1e336] mode=passed (fm-deliver rc=0)
+--- no-mistakes stub output:
+steps:
+  pr: completed
+run:
+...
+--- last status line:
+done [at=1797523372]: head d5ec32bf3cacd22183807b947914efc60d0dc06a PR completed
+--- PR registration calls:
+register_pr args: ev_passed completed

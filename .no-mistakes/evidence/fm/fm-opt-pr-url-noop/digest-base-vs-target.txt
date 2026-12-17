@@ -1,0 +1,41 @@
+=== [BASE-68c1e336] fm-optimizer-digest.sh --min-occurrences 1 over 3 parks (each: 1 no-op CVE row + 1 ask-user row)
+status=ACTIONABLE_CLUSTERS digest_md=$FM_HOME/data/optimizer-digests/2026-12-17.md digest_json=$FM_HOME/data/optimizer-digests/2026-12-17.json actionable=2 total_clusters=2 top_score=3.0
+  actionable: repo=mool sig='unquoted variable expansion in bin/x.sh' occurrences=3
+  actionable: repo=mool sig='cve-<n>-<n> in libfoo has no fixed version available' occurrences=3
+  total clusters in json: 0
+  --- digest md top:
+  | # Optimizer Digest (2026-12-17)
+  | 
+  | - Status: `ACTIONABLE_CLUSTERS`
+  | - Window: `7` days
+  | - Thresholds: occurrences>=1, manual_approvals>=2, failed_minutes>=60
+  | - Actionable clusters: 2 (total: 2)
+  | 
+  | | Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+  | | ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+  | | 3.0 | mool | review | 3 | 0 | 0.0 | unquoted variable expansion in bin/x.sh |
+  | | 3.0 | mool | review | 3 | 0 | 0.0 | cve-<n>-<n> in libfoo has no fixed version available |
+  | 
+  | ## Sample Excerpts
+  | 
+  | - `c-3a68c450c1b7` (mool / review): `R1,warning,"bin/x.sh",ask-user,"Unquoted variable expansion in bin/x.sh"`
+  | - `c-40f41f59442b` (mool / review): `CVE-1,info,"",no-op,"CVE-2026-0001 in libfoo has no fixed version available"`
+=== [TARGET-a4aebc30] fm-optimizer-digest.sh --min-occurrences 1 over 3 parks (each: 1 no-op CVE row + 1 ask-user row)
+status=ACTIONABLE_CLUSTERS digest_md=$FM_HOME/data/optimizer-digests/2026-12-17.md digest_json=$FM_HOME/data/optimizer-digests/2026-12-17.json actionable=1 total_clusters=2 top_score=3.0
+  actionable: repo=mool sig='unquoted variable expansion in bin/x.sh' occurrences=3
+  total clusters in json: 0
+  --- digest md top:
+  | # Optimizer Digest (2026-12-17)
+  | 
+  | - Status: `ACTIONABLE_CLUSTERS`
+  | - Window: `7` days
+  | - Thresholds: occurrences>=1, manual_approvals>=2, failed_minutes>=60
+  | - Actionable clusters: 1 (total: 2)
+  | 
+  | | Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+  | | ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+  | | 3.0 | mool | review | 3 | 0 | 0.0 | unquoted variable expansion in bin/x.sh |
+  | 
+  | ## Sample Excerpts
+  | 
+  | - `c-3a68c450c1b7` (mool / review): `R1,warning,"bin/x.sh",ask-user,"Unquoted variable expansion in bin/x.sh"`

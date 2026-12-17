@@ -1,0 +1,20 @@
+=== [TARGET-a4aebc30] mode=green (fm-deliver rc=0)
+--- no-mistakes stub output:
+steps:
+  pr: running
+run:
+...
+--- last status line:
+done [at=1797523373]: head 3b2573d8022c14e04234aaa0602e5bcb05714c25 PR https://github.com/example-org/example-repo/pull/4242 checks green
+--- PR registration calls:
+register_pr args: ev_green https://github.com/example-org/example-repo/pull/4242
+=== [TARGET-a4aebc30] mode=passed (fm-deliver rc=0)
+--- no-mistakes stub output:
+steps:
+  pr: completed
+run:
+...
+--- last status line:
+done [at=1797523374]: head 9bf067dc6631db005781587c0cf92279febf5476 PR https://github.com/example-org/example-repo/pull/4242
+--- PR registration calls:
+register_pr args: ev_passed https://github.com/example-org/example-repo/pull/4242

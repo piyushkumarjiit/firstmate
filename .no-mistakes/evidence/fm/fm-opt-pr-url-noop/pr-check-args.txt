@@ -1,0 +1,6 @@
+$ fm-pr-check.sh ev_green completed
+error: invalid PR check request
+rc=2
+$ fm-pr-check.sh ev_green https://github.com/example-org/example-repo/pull/4242
+error: task metadata is unavailable
+rc=1
