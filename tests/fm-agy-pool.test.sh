@@ -2895,6 +2895,8 @@ test_fqd_ineligible_explicit_account_not_persisted_exhausted() {
 EOF
   FM_AGY_USER=gpro1 run_fqd_pool "$fdir" "$fdir/fqd_err.json" --model gemini-4-hydrogen-high -p hello
   [ "$FQD_RC" -ne 0 ] || fail "FQD-ineligible explicit account must not be routed: $FQD_ERR"
+  printf '%s\n' "$FQD_ERR" | grep -qF "Requested user 'gpro1' is ineligible per FQD" || fail "FQD-ineligible explicit account must report FQD ineligibility: $FQD_ERR"
+  ! printf '%s\n' "$FQD_ERR" | grep -qF "floor=" || fail "FQD-ineligible explicit account must not be reported as a quota-floor skip: $FQD_ERR"
   [ ! -s "$fdir/agy_calls.log" ] || fail "FQD-ineligible account must not run agy: $(cat "$fdir/agy_calls.log")"
   if [ -f "$fdir/state/gpro1.state.json" ]; then
     [ "$(jq -r '.exhausted // false' "$fdir/state/gpro1.state.json")" = false ] \

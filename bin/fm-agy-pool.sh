@@ -839,6 +839,7 @@ record_live_quota() {
 # Never stamps state.json checked_at=now from an FQD reading.
 check_account_quota() {
   local mode="$1" user="$2" group="${3:-Gemini Models}"
+  _LIVE_INELIGIBLE=0
   if (( FQD_ACTIVE == 0 )) || [[ "$mode" != "gate" && "$mode" != "start" ]]; then
     record_live_quota "$mode" "$user" "$group"
     return $?
@@ -875,6 +876,7 @@ check_account_quota() {
       return 2
     fi
     if [[ "$f_elig" != "1" ]]; then
+      _LIVE_INELIGIBLE=1
       _LIVE_PCT="${min_pct:-0}"
       _LIVE_RESET="${min_reset:-}"
       log_usage_event "usage_check" "$user" "$group" "$min_pct" "$min_reset" "$f_wk" "$f_wr" "$f_fh" "$f_fr" "skip" "fqd"
@@ -891,6 +893,14 @@ check_account_quota() {
   _LIVE_RESET=""
   log_usage_event "usage_check" "$user" "$group" "" "" "" "" "" "" "unknown" "fqd_missing"
   return 0
+}
+
+quota_skip_detail() {
+  if (( ${_LIVE_INELIGIBLE:-0} == 1 )); then
+    printf 'is ineligible per FQD (status/hold/cooldown)'
+  else
+    printf '%squota is %s%% (floor=%s%%), exhausted until %s' "${1:-}" "$_LIVE_PCT" "$MIN_REMAINING_PCT" "$_LIVE_RESET"
+  fi
 }
 
 # Evaluate one candidate account for model support (refreshing stale/missing
@@ -938,7 +948,7 @@ evaluate_candidate_account() {
   local lrc=0
   check_account_quota gate "$u" "$group" || lrc=$?
   if (( lrc == 2 )); then
-    echo "[fm-agy-pool] Account '$u' live quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}; skipping to next account." >&2
+    echo "[fm-agy-pool] Account '$u' $(quota_skip_detail 'live '); skipping to next account." >&2
     return 1
   fi
   _EVAL_PICKED="$u"
@@ -1021,7 +1031,7 @@ pick_sticky_user() {
     local lrc=0
     check_account_quota gate "$explicit_user" "$group" || lrc=$?
     if (( lrc == 2 )); then
-      echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}." >&2
+      echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' $(quota_skip_detail)." >&2
       return 1
     fi
     printf '%s|%s\n' "$explicit_user" "$_LIVE_PCT"
@@ -1599,10 +1609,17 @@ parse_reset_epoch_from_log() {
   echo 0
 }
 
+note_active_skip() {
+  local reason="at or below the quota floor"
+  (( _LIVE_INELIGIBLE == 1 )) && reason="ineligible per FQD (status/hold/cooldown)"
+  active_low=1
+  [[ "$active_skip" == *"$reason"* ]] || active_skip="${active_skip:+$active_skip or }$reason"
+}
+
 select_pool_user() {
   selection_snapshot_begin
   (( FQD_SNAPSHOT_LOADED == 1 )) || load_fqd_snapshot
-  local fam limit active_user picked="" picked_pct="" active_low=0
+  local fam limit active_user picked="" picked_pct="" active_low=0 active_skip=""
   local -a active_users=()
   if [[ -n "$EXPLICIT_USER" ]]; then
     fam=$(account_family "$EXPLICIT_USER")
@@ -1625,7 +1642,7 @@ select_pool_user() {
         local rrc=0
         check_account_quota start "$EXPLICIT_USER" "$(model_usage_group "$ROUTE_MODEL")" || rrc=$?
         if (( rrc == 2 )); then
-          active_low=1
+          note_active_skip
         else
           picked="$EXPLICIT_USER"
           picked_pct="$_LIVE_PCT"
@@ -1661,7 +1678,7 @@ select_pool_user() {
         rrc=0
         check_account_quota start "$u" "$group" || rrc=$?
         if (( rrc == 2 )); then
-          active_low=1
+          note_active_skip
           continue
         fi
         picked="$u"
@@ -1673,12 +1690,12 @@ select_pool_user() {
 
   if [[ -z "$picked" ]]; then
     if [[ -n "$EXPLICIT_USER" ]] && (( active_low == 1 )) && (( ${#active_users[@]} < limit )); then
-      echo "[fm-agy-pool] ERROR: Requested user '$EXPLICIT_USER' quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}." >&2
+      echo "[fm-agy-pool] ERROR: Requested user '$EXPLICIT_USER' $(quota_skip_detail)." >&2
       return 1
     fi
     if (( ${#active_users[@]} >= limit )); then
       if (( active_low == 1 )); then
-        echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), active account(s) are at or below the quota floor; cap is $limit (FM_AGY_MAX_ACTIVE)." >&2
+        echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), active account(s) are ${active_skip}; cap is $limit (FM_AGY_MAX_ACTIVE)." >&2
       elif ! pool_room "$EXPLICIT_USER" "$ROUTE_MODEL"; then
         echo "[fm-agy-pool] ERROR: ${#active_users[@]} pool accounts already active (${active_users[*]}), pool at capacity: $POOL_ROOM_DETAIL." >&2
       else
