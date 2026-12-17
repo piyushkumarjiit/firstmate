@@ -42,6 +42,26 @@ dnote() {  # <message>
   printf '%s [fm-deliver] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
 }
 
+# Extract an http(s) PR URL from captured no-mistakes TOON output $1, preferring
+# the `run:` block over step-list lines (where `pr: running|completed` appears)
+# and returning empty for non-URL values.
+nm_pr_url() {  # <toon-output>
+  printf '%s\n' "$1" | awk '
+    /^run:[ \t]*$/ { in_run=1; next }
+    /^[^ \t]/ { in_run=0 }
+    /^[ \t]*pr:[ \t]*/ {
+      v = $0
+      sub(/^[ \t]*pr:[ \t]*/, "", v)
+      gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
+      if (v ~ /^https?:\/\/[^ \t]+$/) {
+        if (in_run) { print v; found=1; exit }
+        if (!fallback) fallback = v
+      }
+    }
+    END { if (!found && fallback) print fallback }
+  '
+}
+
 register_pr() {  # <url> <dlog>
   local n pause=${FM_DELIVER_PR_CHECK_RETRY_PAUSE:-1}
   for n in 1 2; do
@@ -912,9 +932,8 @@ handle_gate_or_outcome() {
       # the CI monitor keeps the run "running" until merge, so status never shows it.
       # Only this call's own output is read, never an older run's log lines.
       if [[ "$(fm_nm_field "$run_out" outcome | tr -d '"'"'")" == "checks-passed" ]]; then
-        green_pr=$(fm_nm_field "$run_out" pr | tr -d '"'"'")
-        [[ -n "$green_pr" && "$green_pr" != "null" ]] || green_pr=$(fm_nm_field "$status_toon" pr | tr -d '"'"'")
-        [[ "$green_pr" != "null" ]] || green_pr=""
+        green_pr=$(nm_pr_url "$run_out")
+        [[ -n "$green_pr" ]] || green_pr=$(nm_pr_url "$status_toon")
         [[ -z "$green_pr" ]] || break
       fi
       # A reattach that returns at once must not burn the whole budget in seconds.
@@ -927,8 +946,7 @@ handle_gate_or_outcome() {
     # run alive until merge, so report it instead of an in-progress block.
     if ! grep -q '^gate:' <<<"$status_toon"; then
       if [[ -z "$green_pr" && "$(fm_nm_field "$status_toon" outcome | tr -d '"'"'")" == "checks-passed" ]]; then
-        green_pr=$(fm_nm_field "$status_toon" pr | tr -d '"'"'")
-        [[ "$green_pr" != "null" ]] || green_pr=""
+        green_pr=$(nm_pr_url "$status_toon")
       fi
       if [[ -n "$green_pr" ]]; then
         local green_head now

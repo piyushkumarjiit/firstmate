@@ -2841,6 +2841,92 @@ test_fix_ladder_wake_failure_does_not_block_park() {
   pass "fix-ladder wake failure does not block gate park"
 }
 
+test_checks_passed_with_step_list_pr_prefers_run_url() {
+  local sha tdir last pr_log
+  sha=$(setup_fixture task_green_steplist)
+  tdir="$TMP_ROOT/task_green_steplist"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run")
+    echo "run-call" >> "$tdir/calls.log"
+    if (( \$(wc -l < "$tdir/calls.log") >= 2 )); then
+      printf 'steps:\n  test: completed\n  pr: completed\nrun:\n  id: "01G"\n  status: running\n  head_sha: %s\n  outcome: checks-passed\n  pr: "https://github.com/example-org/example-repo/pull/99"\n' "$sha"
+    fi
+    ;;
+  "axi status")
+    printf 'steps:\n  test: completed\n  pr: running\nrun:\n  id: "01G"\n  status: running\n  head_sha: %s\n' "$sha"
+    ;;
+esac
+exit 0
+EOF2
+  cat > "$tdir/bin/pr-check-stub" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/prcheck.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/bin/pr-check-stub"
+
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_PR_CHECK="$tdir/bin/pr-check-stub" FM_DELIVER_PR_CHECK_RETRY_PAUSE=0 \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_REATTACH_PAUSE=0 \
+    "$DELIVER" task_green_steplist run >/dev/null 2>&1 || true
+
+  last=$(tail -n 1 "$tdir/state/task_green_steplist.status")
+  assert_contains "$last" "done" "checks-passed with step-list pr: completed must still report done"
+  assert_contains "$last" "https://github.com/example-org/example-repo/pull/99" \
+    "green_pr must pick the run block URL over step-list pr: completed"
+  assert_not_contains "$last" "PR completed" "step-list pr: completed must not be recorded as PR"
+  pr_log=$(cat "$tdir/prcheck.log" 2>/dev/null || true)
+  assert_contains "$pr_log" "task_green_steplist https://github.com/example-org/example-repo/pull/99" \
+    "register_pr must receive the PR URL"
+  pass "checks-passed prefers run block PR URL over step-list pr: completed"
+}
+
+test_checks_passed_ignores_non_url_pr_and_uses_status_fallback() {
+  local sha tdir last pr_log
+  sha=$(setup_fixture task_green_fallback)
+  tdir="$TMP_ROOT/task_green_fallback"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run")
+    echo "run-call" >> "$tdir/calls.log"
+    if (( \$(wc -l < "$tdir/calls.log") >= 2 )); then
+      printf 'steps:\n  pr: completed\nrun:\n  id: "01F"\n  status: running\n  head_sha: %s\n  outcome: checks-passed\n  pr: null\n' "$sha"
+    fi
+    ;;
+  "axi status")
+    printf 'steps:\n  pr: running\nrun:\n  id: "01F"\n  status: running\n  head_sha: %s\n  outcome: checks-passed\n  pr: "https://github.com/example-org/example-repo/pull/100"\n' "$sha"
+    ;;
+esac
+exit 0
+EOF2
+  cat > "$tdir/bin/pr-check-stub" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/prcheck.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/bin/pr-check-stub"
+
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_PR_CHECK="$tdir/bin/pr-check-stub" FM_DELIVER_PR_CHECK_RETRY_PAUSE=0 \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_REATTACH_PAUSE=0 \
+    "$DELIVER" task_green_fallback run >/dev/null 2>&1 || true
+
+  last=$(tail -n 1 "$tdir/state/task_green_fallback.status")
+  assert_contains "$last" "https://github.com/example-org/example-repo/pull/100" \
+    "non-URL run_out pr must fall back to status_toon PR URL"
+  pr_log=$(cat "$tdir/prcheck.log" 2>/dev/null || true)
+  assert_contains "$pr_log" "task_green_fallback https://github.com/example-org/example-repo/pull/100" \
+    "register_pr must receive the fallback PR URL"
+  pass "checks-passed ignores non-URL run_out pr and falls back to status_toon URL"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -2909,4 +2995,6 @@ fm_test_run \
   test_park_note_carries_rounds_below_threshold \
   test_park_at_threshold_marks_fix_ladder_and_queues_one_wake \
   test_fix_ladder_threshold_is_local_config \
-  test_fix_ladder_wake_failure_does_not_block_park
+  test_fix_ladder_wake_failure_does_not_block_park \
+  test_checks_passed_with_step_list_pr_prefers_run_url \
+  test_checks_passed_ignores_non_url_pr_and_uses_status_fallback
