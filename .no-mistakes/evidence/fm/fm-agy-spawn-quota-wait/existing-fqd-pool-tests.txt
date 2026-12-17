@@ -1,0 +1,24 @@
+1..21
+ok - FQD happy-path selects highest quota with zero live /usage calls and no live-query.lock
+ok - FQD filters to pool.conf accounts and matching linuxHost (ignoring agentic)
+ok - FQD maps Gemini vs 3P windows and preserves Neon reservation
+ok - FQD enforces 15% floor and ignores windows with past resetsAt
+ok - FQD excludes non-operational, non-ok, hold, and advisoryCooldown accounts
+ok - FQD ranks stale-but-known accounts first and treats an empty account list as unavailable
+ok - local state.json exhausted=true overrides lagging FQD reading
+ok - FQD selection preserves state.json checked_at (anti-loop)
+ok - FQD availableModels seeds missing models.json without calling agy models
+ok - FQD unreachable emits notice and falls back to live /usage start and end
+ok - FQD snapshot matching no pool account on this host falls back to live quota checks
+ok - FQD non-quota ineligibility skips the account without persisting exhaustion
+ok - FQD-missing account is floor-checked from cache, else checked live before routing
+ok - FQD-missing account ranks after accounts with known FQD quota
+ok - FM_AGY_QUOTA_SOURCE has only auto and live modes; FQD_URL=off opts out quietly
+ok - FQD fallback marker is printed before blocking on select.lock
+ok - FQD-listed account without a usable reading for the group is treated as missing
+ok - FQD-missing account without cache is not eligible; empty FQD selection falls back to live for the whole selection
+ok - unknown non-reserved account triggers live fallback before Neon-reserved spill; Neon is last resort
+ok - select.lock waiter prints the waiting marker even when FQD is reachable
+ok - concurrent FQD launches serialize via select.lock hand-off without overfilling
+FM_TEST_COMPLETE
+pool rc=0

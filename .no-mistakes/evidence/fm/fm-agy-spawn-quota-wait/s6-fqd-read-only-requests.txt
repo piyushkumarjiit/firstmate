@@ -1,0 +1,6 @@
+# Every HTTP request the FQD lab server received across the floor and ineligibility runs (4 pool selections):
+GET /api/quota
+GET /api/quota
+GET /api/quota
+GET /api/quota
+# non-GET requests: 0

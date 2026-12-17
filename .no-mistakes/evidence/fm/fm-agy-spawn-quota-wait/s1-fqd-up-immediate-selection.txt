@@ -1,0 +1,12 @@
+$ (cwd=non-git dir) runpool.sh --model gemini-4-hydrogen-high -p hello   # FQD up
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro2' (82% remaining, floor=15%)...
+exit=0
+elapsed_s=30.762340063
+--- FQD server requests:
+GET /api/quota
+--- agy launched as:
+gpro2	--model gemini-4-hydrogen-high -p hello
+--- live /usage calls:
+(none)
+--- live-query.lock exists?
+(no)

@@ -1,0 +1,21 @@
+# Run 1 - FQD: gpro1 status=error at 90%/90%, gpro2 ok 40%, gpro3 ok 30%
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro2' (40% remaining, floor=15%)...
+exit=0
+agy launched as: gpro2	--model gemini-4-hydrogen-high -p hello
+live /usage calls: none
+persisted exhaustion for gpro1 in pool state:
+{
+  "user": "gpro1",
+  "window_start": 0,
+  "reset_at": 0,
+  "used_sec": 0,
+  "budget_sec": 5400,
+  "exhausted": false
+}
+
+
+# Run 2 - FQD now reports gpro1 status=ok at 90%
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro1' (90% remaining, floor=15%)...
+exit=0
+agy launched as: gpro1	--model gemini-4-hydrogen-high -p hello
+live /usage calls: none
