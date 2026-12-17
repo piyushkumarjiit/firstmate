@@ -2866,6 +2866,48 @@ test_fqd_unreachable_fallback() {
   pass "FQD unreachable emits notice and falls back to live /usage start and end"
 }
 
+test_fqd_unmatched_host_snapshot_falls_back_to_live() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_host_mismatch "gpro1")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "10.0.0.9", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 90, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD host-mismatch fallback failed ($FQD_RC): $FQD_ERR"
+  printf '%s\n' "$FQD_ERR" | grep -q "Notice: FQD unavailable; falling back to paced live /usage checks." || fail "expected fallback notice when no FQD account maps to this host: $FQD_ERR"
+  grep -qx 'gpro1' "$fdir/usage_calls.log" || fail "expected live /usage check for gpro1 when FQD snapshot matched no pool account"
+  pass "FQD snapshot matching no pool account on this host falls back to live quota checks"
+}
+
+test_fqd_ineligible_explicit_account_not_persisted_exhausted() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_inelig_persist "gpro1")
+  cat > "$fdir/fqd_err.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "error", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 90, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  FM_AGY_USER=gpro1 run_fqd_pool "$fdir" "$fdir/fqd_err.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -ne 0 ] || fail "FQD-ineligible explicit account must not be routed: $FQD_ERR"
+  [ ! -s "$fdir/agy_calls.log" ] || fail "FQD-ineligible account must not run agy: $(cat "$fdir/agy_calls.log")"
+  if [ -f "$fdir/state/gpro1.state.json" ]; then
+    [ "$(jq -r '.exhausted // false' "$fdir/state/gpro1.state.json")" = false ] \
+      || fail "FQD non-quota ineligibility must not persist exhaustion: $(cat "$fdir/state/gpro1.state.json")"
+  fi
+
+  sed -e 's/"status": "error"/"status": "ok"/' "$fdir/fqd_err.json" > "$fdir/fqd_ok.json"
+  FM_AGY_USER=gpro1 run_fqd_pool "$fdir" "$fdir/fqd_ok.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "account must be usable once FQD reports it ok again ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro1 routed after FQD recovery"
+  pass "FQD non-quota ineligibility skips the account without persisting exhaustion"
+}
+
 test_fqd_concurrent_launches() {
   local fdir rc1=0 rc2=0
   fdir=$(make_fqd_pool_fixture fqd_concurrent "gpro1,gpro2")
@@ -2968,4 +3010,6 @@ fm_test_run \
   test_fqd_antiloop_checked_at_preservation \
   test_fqd_available_models_catalog_seeding \
   test_fqd_unreachable_fallback \
+  test_fqd_unmatched_host_snapshot_falls_back_to_live \
+  test_fqd_ineligible_explicit_account_not_persisted_exhausted \
   test_fqd_concurrent_launches

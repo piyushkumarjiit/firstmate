@@ -507,10 +507,11 @@ load_fqd_snapshot() {
       ] | @tsv
   ' <<<"$resp" 2>/dev/null || true)
 
-  local u elig fetched_ep gem_info tp_info models_csv
+  local u elig fetched_ep gem_info tp_info models_csv matched=0
   while IFS=$'\t' read -r u elig fetched_ep gem_info tp_info models_csv; do
     [[ -n "$u" ]] || continue
     list_contains "$u" ${GPRO_USERS[@]+"${GPRO_USERS[@]}"} || continue
+    matched=$(( matched + 1 ))
     FQD_USER_PRESENT["$u"]=1
     FQD_USER_ELIGIBLE["$u"]="$elig"
     FQD_USER_FETCHED_EPOCH["$u"]="${fetched_ep:-0}"
@@ -519,6 +520,10 @@ load_fqd_snapshot() {
     FQD_USER_MODELS["$u"]="$models_csv"
   done <<<"$parsed_lines"
 
+  if (( matched == 0 )) && jq -e '[.accounts[] | select(.provider == "antigravity" and .source == "local_linux")] | length > 0' <<<"$resp" >/dev/null 2>&1; then
+    fqd_emit_fallback_notice
+    return 0
+  fi
   FQD_ACTIVE=1
   return 0
 }
@@ -860,10 +865,16 @@ check_account_quota() {
       min_reset="$l_rst"
     fi
 
-    if [[ "$f_elig" != "1" || "$f_exh" == "1" ]] || { [[ "$min_pct" =~ ^[0-9]+$ ]] && (( min_pct <= MIN_REMAINING_PCT )); }; then
+    if [[ "$f_exh" == "1" ]] || { [[ "$min_pct" =~ ^[0-9]+$ ]] && (( min_pct <= MIN_REMAINING_PCT )); }; then
       local rst_epoch
       rst_epoch=$(reset_to_epoch "$min_reset")
       mark_account_exhausted "$user" "$rst_epoch"
+      _LIVE_PCT="${min_pct:-0}"
+      _LIVE_RESET="${min_reset:-}"
+      log_usage_event "usage_check" "$user" "$group" "$min_pct" "$min_reset" "$f_wk" "$f_wr" "$f_fh" "$f_fr" "skip" "fqd"
+      return 2
+    fi
+    if [[ "$f_elig" != "1" ]]; then
       _LIVE_PCT="${min_pct:-0}"
       _LIVE_RESET="${min_reset:-}"
       log_usage_event "usage_check" "$user" "$group" "$min_pct" "$min_reset" "$f_wk" "$f_wr" "$f_fh" "$f_fr" "skip" "fqd"

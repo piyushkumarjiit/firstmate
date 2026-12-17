@@ -6294,6 +6294,7 @@ agy_wait_for_working() {
   AGY_WAIT_SECS=$timeout
   AGY_FALLBACK_WAITED=0
   AGY_LAST_PANE=""
+  AGY_POOL_ERROR=""
   deadline=$((SECONDS + timeout))
   select_deadline=$((SECONDS + select_timeout))
   while :; do
@@ -6307,6 +6308,10 @@ agy_wait_for_working() {
     fi
     pane=$(agy_capture)
     AGY_LAST_PANE=$pane
+    if ! printf '%s\n' "$pane" | grep -qF "Routing model"; then
+      AGY_POOL_ERROR=$(printf '%s\n' "$pane" | grep -F "[fm-agy-pool] ERROR:" | tail -n 1)
+      [ -z "$AGY_POOL_ERROR" ] || return 1
+    fi
     if printf '%s\n' "$pane" | grep -qF "Waiting for account selection (FQD fallback, paced live quota checks)" \
       && ! printf '%s\n' "$pane" | grep -qF "Routing model"; then
       in_fallback=1
@@ -8647,7 +8652,9 @@ if [ "$HARNESS" = opencode ] && [ "$OPENCODE_MAJOR" -ge 2 ]; then
 fi
 if [ "$HARNESS" = agy ]; then
   if ! agy_wait_for_working; then
-    if [ "${AGY_FALLBACK_WAITED:-0}" -eq 1 ] \
+    if [ -n "${AGY_POOL_ERROR:-}" ]; then
+      agy_spawn_fail "agy pool account selection failed in window $T: ${AGY_POOL_ERROR#*ERROR: }"
+    elif [ "${AGY_FALLBACK_WAITED:-0}" -eq 1 ] \
       && printf '%s\n' "${AGY_LAST_PANE:-}" | grep -qF "Waiting for account selection (FQD fallback, paced live quota checks)" \
       && ! printf '%s\n' "${AGY_LAST_PANE:-}" | grep -qF "Routing model"; then
       agy_spawn_fail "agy pool account selection timed out in FQD-fallback live quota queue in window $T (waited ${AGY_WAIT_SECS}s)"

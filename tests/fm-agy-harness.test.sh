@@ -1540,6 +1540,44 @@ SH
   pass "fm-spawn: FQD fallback waiting marker extends wait under FM_AGY_SELECT_TIMEOUT and fails distinctly"
 }
 
+test_agy_fqd_fallback_wait_stops_on_pool_selection_error() {
+  local id rec out rc real_tmux start elapsed
+  id="agy-fqd-wait-err-$$"
+  rec=$(make_agy_spawn_case fqdwaiterr "$id")
+  read_agy_spawn_record "$rec"
+  real_tmux="$CASE_DIR/tmux-real"
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ]; then
+  printf '[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...\n[fm-agy-pool] ERROR: No eligible account for model gemini-3.8-flash-low above 15%% remaining quota.\n'
+  exit 0
+fi
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  rc=0
+  start=$SECONDS
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_POLL_INTERVAL=0.1 FM_AGY_READY_TIMEOUT=1 FM_AGY_SELECT_TIMEOUT=30 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  elapsed=$((SECONDS - start))
+  [ "$rc" -ne 0 ] || fail "pool selection error must fail the spawn"
+  [ "$elapsed" -lt 20 ] || fail "pool selection error must not wait out FM_AGY_SELECT_TIMEOUT (took ${elapsed}s)"
+  assert_contains "$out" "agy pool account selection failed" "pool selection error must be reported"
+  assert_contains "$out" "No eligible account" "pool selection error detail must be surfaced"
+  pass "fm-spawn: pool selection ERROR ends the FQD-fallback wait with the real error"
+}
+
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring
 test_agy_pool_routes_scout_and_local_only_through_the_launcher
@@ -1550,3 +1588,4 @@ test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account
 test_agy_start_wait_default_outlasts_old_30s_window
 test_agy_start_wait_timeout_message_names_seconds
 test_agy_fqd_fallback_wait_extends_and_times_out_distinctly
+test_agy_fqd_fallback_wait_stops_on_pool_selection_error
