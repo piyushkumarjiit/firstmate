@@ -222,7 +222,7 @@ findings[1]{id,severity,file,line,action,description}:
   F2,info,bin/y.sh,7,no-op,missing quote around variable
 [fm-deliver] Parked at gate 'review', appended needs-decision to state/f3.status
 LOG
-  out=$(run_digest "$h" --min-occurrences 3)
+  out=$(run_digest "$h" --min-occurrences 2)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected one merged finding cluster: $out"
   python3 - "$(latest_digest "$h" json)" <<'PY'
 import json, sys
@@ -231,7 +231,7 @@ cs = d["actionable_clusters"]
 assert len(cs) == 1, cs
 assert cs[0]["signature"] == "missing quote around variable", cs[0]["signature"]
 assert cs[0]["step"] == "review"
-assert cs[0]["occurrences"] == 3
+assert cs[0]["occurrences"] == 2
 assert cs[0]["manual_approvals"] == 0
 PY
   pass "findings table description column clusters across actions and lines"
@@ -259,7 +259,7 @@ findings[1]{id,severity,file,line,description,action}:
   F2,info,bin/y.sh,7,missing quote, around variable,no-op
 [fm-deliver] Parked at gate 'review', appended needs-decision to state/g3.status
 LOG
-  out=$(run_digest "$h" --min-occurrences 3)
+  out=$(run_digest "$h" --min-occurrences 2)
   printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected one merged finding cluster: $out"
   python3 - "$(latest_digest "$h" json)" <<'PY2'
 import json, sys
@@ -267,7 +267,7 @@ d = json.load(open(sys.argv[1]))
 cs = d["actionable_clusters"]
 assert len(cs) == 1, cs
 assert cs[0]["signature"] == "missing quote, around variable", cs[0]["signature"]
-assert cs[0]["occurrences"] == 3
+assert cs[0]["occurrences"] == 2
 PY2
   pass "findings table description column excludes trailing columns"
 }
@@ -420,9 +420,9 @@ LOG
 import json, sys
 d = json.load(open(sys.argv[1]))
 by = {(c["repo"], c["signature"]): c for c in d["actionable_clusters"]}
-assert by[("nu", "doc-coverage not configured")]["manual_approvals"] == 0, by
+assert ("nu", "doc-coverage not configured") not in by, by
 assert by[("nu", "diff size exceeds cap")]["manual_approvals"] == 1, by
-assert by[("xi", "doc-coverage not configured")]["manual_approvals"] == 0, by
+assert ("xi", "doc-coverage not configured") not in by, by
 PY
   pass "manual approvals are credited only to ask-user findings, never to no-op/info rows"
 }
@@ -528,7 +528,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 by = {c["signature"]: c for c in d["actionable_clusters"] if c["repo"] == "sigma"}
 assert by["diff size of <n> lines exceeds cap of <n> lines."]["manual_approvals"] == 1, by
-assert by["gate 'doc-coverage' not configured at base (section absent)"]["manual_approvals"] == 0, by
+assert "gate 'doc-coverage' not configured at base (section absent)" not in by, by
 PY
   pass "real {id,severity,file,action,description} rows credit the approval to ask-user only"
 }
@@ -653,6 +653,32 @@ PY
   pass "cross-boundary park/approve does not misattribute as manual approval at unknown"
 }
 
+test_drive_log_noop_row_counts_zero_occurrences() {
+  local h out recent_iso
+  h=$(make_home noop_zero_occ)
+  mkdir -p "$h/data/n1"
+  fm_write_meta "$h/state/n1.meta" "project=upsilon"
+  recent_iso=$(TZ=UTC0 date -d "@$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ)
+  cat > "$h/data/n1/drive.log" <<LOG
+  findings[2]{id,severity,file,action,description}:
+    FG008-doc-coverage,info,"",no-op,Gate 'doc-coverage' not configured at base (section absent)
+    SC002-cap,warning,"",ask-user,"Diff size of 669 lines exceeds cap of 600 lines. Top files by changed lines: src/a.py (400), tests/test_a.py (269)."
+$recent_iso [fm-deliver] Parked at gate 'lint', appended needs-decision to state/n1.status
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  printf '%s\n' "$out" | grep -q 'status=ACTIONABLE_CLUSTERS' || fail "expected ask-user row to be actionable: $out"
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+cs = [c for c in d["actionable_clusters"] if c["repo"] == "upsilon"]
+assert len(cs) == 1, cs
+assert cs[0]["signature"] == "diff size of <n> lines exceeds cap of <n> lines.", cs[0]
+assert cs[0]["occurrences"] == 1, cs[0]
+PY
+  pass "no-op finding rows contribute occ=0 while ask-user rows contribute occ=1"
+}
+
 test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
@@ -676,3 +702,4 @@ test_drive_log_event_time_window_excludes_old_stamped_events
 test_drive_log_event_time_window_counts_in_window_events_in_old_file
 test_drive_log_unstamped_legacy_lines_keep_mtime_window
 test_drive_log_cross_boundary_park_approve_not_misattributed
+test_drive_log_noop_row_counts_zero_occurrences

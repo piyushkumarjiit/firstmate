@@ -185,6 +185,9 @@ def parse_iso_epoch(raw: str) -> float | None:
     except ValueError:
         return None
 
+def finding_occ(action: str | None) -> int:
+    return 0 if action and action.lower() == "no-op" else 1
+
 clusters: dict[tuple[str, str, str, str], dict] = {}
 def add_event(repo: str, kind: str, step: str, raw_sig: str, occ: int = 0, app: int = 0,
               fmin: float = 0.0, task_id: str | None = None, excerpt: str | None = None) -> tuple[str, str, str, str]:
@@ -327,8 +330,8 @@ if src_drive and data_dir.is_dir():
                     if cur_in_win and not new_in_win:
                         if approve_pending:
                             credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
-                        for desc, raw, _action in pending:
-                            add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+                        for desc, raw, action in pending:
+                            add_event(repo, "drive_log", last_step, desc, occ=finding_occ(action), task_id=task_id, excerpt=raw)
                         pending.clear()
                         last_parked_keys.clear()
                         approve_pending, approval_done = None, False
@@ -376,7 +379,7 @@ if src_drive and data_dir.is_dir():
                     last_step, last_parked_keys = m_park.group(1), []
                     approve_pending, approval_done = None, False
                     for desc, raw, action in (pending or [(f"parked at gate {last_step}", ln.strip(), "ask-user")]):
-                        k = add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+                        k = add_event(repo, "drive_log", last_step, desc, occ=finding_occ(action), task_id=task_id, excerpt=raw)
                         if action is None or action.lower() == "ask-user":
                             last_parked_keys.append(k)
                     pending.clear()
@@ -409,8 +412,8 @@ if src_drive and data_dir.is_dir():
         if cur_in_win:
             if approve_pending:
                 credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
-            for desc, raw, _action in pending:
-                add_event(repo, "drive_log", last_step, desc, occ=1, task_id=task_id, excerpt=raw)
+            for desc, raw, action in pending:
+                add_event(repo, "drive_log", last_step, desc, occ=finding_occ(action), task_id=task_id, excerpt=raw)
         if saw_in_window:
             drive_task_ids.add(task_id)
 
