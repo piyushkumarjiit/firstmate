@@ -2933,7 +2933,9 @@ EOF
   rm -f "$fdir/state/gpro1.state.json"
   FM_AGY_USER=gpro1 run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
   [ "$FQD_RC" -eq 0 ] || fail "FQD-missing account with no cached reading must get a live check and route ($FQD_RC): $FQD_ERR"
-  [ -s "$fdir/usage_calls.log" ] && ! grep -qvx gpro1 "$fdir/usage_calls.log" || fail "expected live /usage checks for gpro1 only: $(cat "$fdir/usage_calls.log")"
+  if ! [ -s "$fdir/usage_calls.log" ] || grep -qvx gpro1 "$fdir/usage_calls.log"; then
+    fail "expected live /usage checks for gpro1 only: $(cat "$fdir/usage_calls.log")"
+  fi
   grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro1 routed after live check above floor"
   pass "FQD-missing account is floor-checked from cache, else checked live before routing"
 }
