@@ -2687,6 +2687,38 @@ EOF2
   pass "PR registration retries once then logs refusal without losing done line"
 }
 
+test_passed_with_step_list_pr_records_run_url() {
+  local sha tdir last
+  sha=$(setup_fixture task_pass_steps)
+  tdir="$TMP_ROOT/task_pass_steps"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run") exit 0 ;;
+  "axi status")
+    printf 'steps:\n  pr: completed\nrun:\n  id: "01PS"\n  status: completed\n  head_sha: %s\n  outcome: passed\n  pr: "https://github.com/o/r/pull/44"\n' "$sha"
+    ;;
+esac
+exit 0
+EOF2
+  cat > "$tdir/bin/pr-check-stub" <<EOF2
+#!/usr/bin/env bash
+printf 'args=%s\n' "\$*" >> "$tdir/prcheck.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/bin/pr-check-stub"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_PR_CHECK="$tdir/bin/pr-check-stub" FM_DELIVER_PR_CHECK_RETRY_PAUSE=0 \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_pass_steps run >/dev/null 2>&1 || true
+  last=$(tail -n 1 "$tdir/state/task_pass_steps.status")
+  assert_contains "$last" "PR https://github.com/o/r/pull/44" "passed must record the run block PR URL: $last"
+  assert_not_contains "$last" "PR completed" "step-list pr: completed must not be recorded as PR"
+  assert_contains "$(cat "$tdir/prcheck.log" 2>/dev/null)" "args=task_pass_steps https://github.com/o/r/pull/44" \
+    "passed must register the run block PR URL"
+  pass "passed prefers run block PR URL over step-list pr: completed"
+}
+
 _setup_park_gate_stub() {
   local tdir="$1"
   mkdir -p "$tdir/bin" "$tdir/config"
@@ -2997,4 +3029,5 @@ fm_test_run \
   test_fix_ladder_threshold_is_local_config \
   test_fix_ladder_wake_failure_does_not_block_park \
   test_checks_passed_with_step_list_pr_prefers_run_url \
-  test_checks_passed_ignores_non_url_pr_and_uses_status_fallback
+  test_checks_passed_ignores_non_url_pr_and_uses_status_fallback \
+  test_passed_with_step_list_pr_records_run_url

@@ -1082,12 +1082,11 @@ handle_gate_or_outcome() {
         # lag it when sync reads an older run's custody record.
         final_head=$(fm_nm_field "$status_toon" head_sha | tr -d '"'"'")
         [[ -n "$final_head" ]] || final_head=$(wt_git "$wt" rev-parse HEAD 2>/dev/null || true)
-        pr_url=$(fm_nm_field "$status_toon" pr)
-        pr_url=$(echo "$pr_url" | tr -d '"'"'")
+        pr_url=$(nm_pr_url "$status_toon")
 
         local now
         now=$(date +%s)
-        if [[ -n "$pr_url" && "$pr_url" != "null" && "$pr_url" != '""' ]]; then
+        if [[ -n "$pr_url" ]]; then
           echo "done [at=$now]: head $final_head PR $pr_url" >> "$stat_file"
           register_pr "$pr_url" "$dlog"
           report_herdr_deliver_state idle "PR ready" || true
