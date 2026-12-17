@@ -59,6 +59,13 @@
 #                                  (SPEND CAP below)
 #   confirmed: <UTC ISO 8601>       when this mandate was recorded; /afk itself
 #   confirmed_epoch: <seconds>        is the go, so no later human step stamps it
+#   non_yolo_merges: yes | no      the captain's one recorded answer to "non-yolo
+#                                  merges while away" (default no; absent in an
+#                                  older record, which reads as no). It is a
+#                                  recorded boolean, never read from the words:
+#                                  bin/fm-pr-merge.sh refuses a merge of a task
+#                                  that is not yolo=on while an away record
+#                                  exists unless this reads yes
 #   mode: quiet                    only on a quiet entry (FM_AFK_MODE=quiet); absent
 #                                  means away
 #   words: | or |-                 the captain's words, verbatim, never edited,
@@ -85,6 +92,7 @@
 # Usage:
 #   fm-afk-contract.sh enter [--words-file <path> | --words <text>]
 #       [--expected-return <UTC ISO 8601>] [--spend <n>]
+#       [--non-yolo-merges yes|no]
 #     Write the record now, with no separate confirmation step, then print the
 #     entry announcement and the read-back. Exit 0 on success and 2 on a usage
 #     error. --words-file keeps the file's bytes verbatim, trailing newlines
@@ -94,6 +102,10 @@
 #     record. A replacement is staged before the prior record is archived and
 #     replaced. `propose` and `confirm` were retired with the wait-for-go gate.
 #     Without --spend the recorded cap follows SPEND CAP below.
+#     --non-yolo-merges records the captain's one yes/no answer to "non-yolo
+#     merges while away" (default no); a refresh without words leaves the
+#     standing answer untouched, and replacement words record the answer given
+#     with them (no when omitted).
 #   fm-afk-contract.sh readback
 #     The record's content for the captain and for the away session: the words
 #     verbatim plus the entry time, expected return, spend cap, and reach line
@@ -103,6 +115,8 @@
 #   fm-afk-contract.sh field <name> [--path <record>]
 #   fm-afk-contract.sh words [--path <record>]
 #   fm-afk-contract.sh validate [--path <record>]  exit 0 when the record is readable and complete
+#   fm-afk-contract.sh non-yolo-merges [--path <record>]
+#     Print `yes` or `no`; exit 1 with no record. Absent field reads as no.
 #   fm-afk-contract.sh live-workers
 #     Print the ordinary worker count this home holds right now (SPEND CAP
 #     below). Reads no record, so it answers before an entry as well as during
@@ -233,6 +247,19 @@ fm_afk_contract_away_present() {  # [state-dir]
   [ "$(fm_afk_contract_mode "$@")" = away ]
 }
 
+# The recorded non-yolo-merges answer: yes only for an exact `non_yolo_merges: yes`,
+# no otherwise (an absent or older record included). 1 with no record.
+fm_afk_contract_non_yolo_merges() {  # [state-dir]
+  local path
+  path=$(fm_afk_contract_path "${1:-$FM_AFK_CONTRACT_STATE}")
+  [ -f "$path" ] || return 1
+  fm_afk_contract_non_yolo_merges_of "$path"
+}
+
+fm_afk_contract_non_yolo_merges_of() {  # <path>
+  if [ "$(fm_afk_contract_read_field "$1" non_yolo_merges)" = yes ]; then printf 'yes\n'; else printf 'no\n'; fi
+}
+
 fm_afk_contract_lock_path() {  # [state-dir]
   printf '%s/.afk-contract.lock' "${1:-$FM_AFK_CONTRACT_STATE}"
 }
@@ -328,6 +355,7 @@ fm_afk_contract_render_record() {  # <entered-iso> <entered-epoch> <confirmed-is
   printf 'spend_max_concurrent_workers: %s\n' "${SPEND:-$FM_AFK_CONTRACT_SPEND_DEFAULT}"
   printf 'confirmed: %s\n' "$confirmed"
   printf 'confirmed_epoch: %s\n' "$confirmed_epoch"
+  printf 'non_yolo_merges: %s\n' "${NON_YOLO_MERGES:-no}"
   [ "${FM_AFK_CONTRACT_ENTRY_MODE:-away}" != quiet ] || printf 'mode: quiet\n'
   if [ -n "$WORDS" ]; then
     local words_body=$WORDS words_indicator='|-'
@@ -427,6 +455,10 @@ fm_afk_contract_validate() {  # <path>
   [ -n "$announced" ] || { fm_afk_contract_log "record $path has no reach announcement"; return 1; }
   spend=$(fm_afk_contract_read_field "$path" spend_max_concurrent_workers)
   case "$spend" in ''|*[!0-9]*|0) fm_afk_contract_log "record $path has no valid spend cap"; return 1 ;; esac
+  case "$(fm_afk_contract_read_field "$path" non_yolo_merges)" in
+    ''|yes|no) ;;
+    *) fm_afk_contract_log "record $path has an invalid non_yolo_merges"; return 1 ;;
+  esac
   case "$(fm_afk_contract_read_field "$path" mode)" in
     ''|quiet) ;;
     *) fm_afk_contract_log "record $path has an invalid mode"; return 1 ;;
@@ -467,6 +499,7 @@ fm_afk_contract_render_readback() {  # <path>
     printf '  entered: %s\n' "$(fm_afk_contract_read_field "$path" entered)"
     printf '  expected return: %s\n' "$( [ "$expected" = - ] && printf 'not given' || printf '%s' "$expected")"
     printf '  spend cap: %s concurrent workers\n' "$spend"
+    printf '  non-yolo merges while away: %s\n' "$(fm_afk_contract_non_yolo_merges_of "$path")"
     if [ "$reach_ch" = ntfy ]; then
       printf '  reach: %s\n' "$reach_ann"
     else
@@ -517,6 +550,7 @@ fm_afk_contract_render_announcement() {  # <path>
 fm_afk_contract_parse_inputs() {  # <args...>; sets WORDS, EXPECTED_RETURN, SPEND
   local words_file='' spend_given=0
   WORDS=; EXPECTED_RETURN=-; SPEND=$FM_AFK_CONTRACT_SPEND_DEFAULT; FM_AFK_CONTRACT_SCALARS_GIVEN=0
+  NON_YOLO_MERGES=no
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --words-file)
@@ -541,6 +575,14 @@ fm_afk_contract_parse_inputs() {  # <args...>; sets WORDS, EXPECTED_RETURN, SPEN
         case "$2" in ''|*[!0-9]*|0) fm_afk_contract_log "--spend must be a positive integer, got '$2'"; return 2 ;; esac
         SPEND=$2
         spend_given=1
+        FM_AFK_CONTRACT_SCALARS_GIVEN=1
+        shift 2 ;;
+      --non-yolo-merges)
+        [ "$#" -gt 1 ] || { fm_afk_contract_log '--non-yolo-merges requires yes or no'; return 2; }
+        case "$2" in
+          yes|no) NON_YOLO_MERGES=$2 ;;
+          *) fm_afk_contract_log "--non-yolo-merges must be yes or no, got '$2'"; return 2 ;;
+        esac
         FM_AFK_CONTRACT_SCALARS_GIVEN=1
         shift 2 ;;
       --action|--object|--when|--stop|--grant|--grant=*)
@@ -599,7 +641,7 @@ fm_afk_contract_cmd_enter() {
       fm_afk_contract_log "away posture already recorded at $(fm_afk_contract_read_field "$record" entered); a refresh leaves it untouched"
     fi
     if [ "$FM_AFK_CONTRACT_SCALARS_GIVEN" -eq 1 ]; then
-      fm_afk_contract_log "the expected return and spend cap given with this refresh were not applied; enter new words to replace the mandate"
+      fm_afk_contract_log "the expected return, spend cap, and non-yolo-merges answer given with this refresh were not applied; enter new words to replace the mandate"
     fi
     rm -f "$legacy"
     fm_afk_contract_render_announcement "$record" || return 1
@@ -720,6 +762,10 @@ fm_afk_contract_main() {
     validate)
       path=$(fm_afk_contract_select_path "$@") || { fm_afk_contract_usage >&2; return 2; }
       fm_afk_contract_validate "$path" ;;
+    non-yolo-merges)
+      path=$(fm_afk_contract_select_path "$@") || { fm_afk_contract_usage >&2; return 2; }
+      [ -f "$path" ] || { fm_afk_contract_log "no record at $path"; return 1; }
+      fm_afk_contract_non_yolo_merges_of "$path" ;;
     live-workers)
       [ "$#" -eq 0 ] || { fm_afk_contract_usage >&2; return 2; }
       fm_afk_contract_live_ordinary_workers ;;

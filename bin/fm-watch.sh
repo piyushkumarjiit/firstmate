@@ -130,6 +130,9 @@
 #                          opt-in config/open-decision-reminders record-age
 #                          backstop, independent of pane and branch state;
 #                          open_decision_reminder_tick owns its bounded repeats
+#   check: fix-ladder <task> gate=<step> rounds=<N>
+#                          queued by bin/fm-deliver.sh when a gate re-parks at
+#                          the fix-ladder threshold
 #   check: captain hold <task> recheck due <YYYY-MM-DD>
 #                          opt-in config/open-decision-reminders: a captain
 #                          hold's --until date has arrived; fires once per task

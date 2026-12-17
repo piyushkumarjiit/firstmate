@@ -107,10 +107,11 @@ test_session_start_active_standin() {
     --max-workers 6 --deny-class spec_scope_clarification \
     --until "2026-12-05T16:00:00Z" --note "wave 1 first" >/dev/null || fail "enter failed"
   sid=$(jq -r '.session_id' "$home/state/.standin")
+  printf "arbiter report\n" >"$home/arbiter-report.md"
 
   run_standin_at "$home" "2026-12-05T08:30:00Z" record-verdict \
     --task-id task-a --repo demo --class gate_oversized_diff \
-    --question "allow test-heavy diff?" --verdict APPROVE --action-taken "responded" >/dev/null || fail "record 1 failed"
+    --question "allow test-heavy diff?" --verdict APPROVE --standin-scout-id arbiter-1 --report-path "$home/arbiter-report.md" --action-taken "responded" >/dev/null || fail "record 1 failed"
   run_standin_at "$home" "2026-12-05T09:00:00Z" record-verdict \
     --task-id task-b --repo demo --class spec_scope_clarification \
     --question "new endpoint?" --verdict ESCALATE --action-taken "held" >/dev/null || fail "record 2 failed"
@@ -219,13 +220,14 @@ test_bearings_projects_standin_summary() {
   run_standin_at "$home" "2026-12-05T08:00:00Z" enter \
     --until "2026-12-05T16:00:00Z" >/dev/null || fail "enter failed"
   sid=$(jq -r '.session_id' "$home/state/.standin")
+  printf "arbiter report\n" >"$home/arbiter-report.md"
 
   run_standin_at "$home" "2026-12-05T08:30:00Z" record-verdict \
     --task-id t1 --repo demo --class gate_oversized_diff \
-    --question "q1" --verdict APPROVE >/dev/null || fail "v1 failed"
+    --question "q1" --verdict APPROVE --standin-scout-id arbiter-1 --report-path "$home/arbiter-report.md" >/dev/null || fail "v1 failed"
   run_standin_at "$home" "2026-12-05T08:45:00Z" record-verdict \
     --task-id t2 --repo demo --class gate_oversized_diff \
-    --question "q2" --verdict FIX >/dev/null || fail "v2 failed"
+    --question "q2" --verdict FIX --standin-scout-id arbiter-1 --report-path "$home/arbiter-report.md" >/dev/null || fail "v2 failed"
   run_standin_at "$home" "2026-12-05T09:00:00Z" record-verdict \
     --task-id t3 --repo demo --class spec_scope_clarification \
     --question "q3" --verdict ESCALATE >/dev/null || fail "v3 failed"

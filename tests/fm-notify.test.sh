@@ -628,7 +628,7 @@ test_integrations() {
   printf '%s\n' "$status_out" | grep -q 'enabled: true' || fail "status missing enabled: true"
 
   # Wedge-alarm ntfy directive in fm-supervise-daemon.sh
-  local alarm_log="$h/alarm.log"
+  local alarm_log="$h/alarm.log" mock_log="$h/wedge-mock.jsonl"
   cat > "$h/alarm-rec.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s|%s\n' "$1" "$2" >> "${FM_ALARM_REC_LOG}"
@@ -637,16 +637,15 @@ SH
   (
     # shellcheck disable=SC2030,SC2031
     export FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_CONFIG_OVERRIDE="$h/config"
-    export FM_WEDGE_ALARM_CHANNEL="ntfy" FM_WEDGE_ALARM_EXEC="$h/alarm-rec.sh" FM_ALARM_REC_LOG="$alarm_log"
     # shellcheck source=bin/fm-supervise-daemon.sh
     . "$ROOT/bin/fm-supervise-daemon.sh"
-    wedge_alarm_notify "away-mode wedged" "$h/state/.subsuper-inject-wedged"
+    FM_WEDGE_ALARM_CHANNEL="ntfy" FM_WEDGE_ALARM_EXEC="$h/alarm-rec.sh" FM_ALARM_REC_LOG="$alarm_log" \
+      wedge_alarm_notify "away-mode wedged" "$h/state/.subsuper-inject-wedged"
   ) || fail "wedge_alarm_notify failed"
   grep -q '^ntfy|away-mode wedged$' "$alarm_log" || fail "wedge_alarm_notify did not fire ntfy channel"
 
   # The default ntfy fallback runs bin/fm-notify.sh itself (no notifier seam), so a
   # broken hook invocation must surface here instead of crashing the daemon later.
-  local mock_log="$h/wedge-mock.jsonl"
   : > "$mock_log"
   (
     # shellcheck disable=SC2030,SC2031

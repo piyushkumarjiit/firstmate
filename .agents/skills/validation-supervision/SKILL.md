@@ -29,6 +29,7 @@ Once ownership is settled, validate exactly once against that final head so no o
 
 An ask-user finding returns as `needs-decision`; firstmate loads `ask-user-authority` and either decides or escalates per that skill.
 For worker-owned runs, send the same worker one exact decision naming the decision key, step, action, affected finding IDs, instructions where needed, and exact response command, passing `--resolve-key` so the worker's open decision record closes at answer time.
+A `check: fix-ladder` wake or a `fix-ladder due` gate note means the home's fix-escalation policy in `data/captain.md` applies before another plain `fix` respond.
 For `builder=pool` tasks, gate decisions (`key=gate-*`) are answered on the operator side via `bin/fm-deliver.sh <task> respond` (or `bin/fm-send.sh <task> --resolve-key <gate-*>`, which routes there) and must never be steered into the pool worker's inbox.
 Require the matching `resolved` event, forbid `--yes`, and require the worker to process every synchronous return until completion or a genuinely new escalation.
 Resume fleet supervision immediately after the decision lands.
@@ -37,3 +38,8 @@ Judge validation by the resolved state line from [`bin/fm-crew-state.sh`](../../
 Workers parked at approval or fix-review must follow the active gate help.
 A worker hand-editing, committing, aborting, or restarting during an active validation run duplicates pipeline ownership outside the supersession sequence above; steer it back to the gate response flow.
 The worker reports the PR when CI first becomes green rather than waiting for merge monitoring to finish.
+
+## Evidence status
+
+- Measured: `tests/fm-deliver.test.sh` (gate park note prefixing, `config/fix-ladder-rounds` threshold/fallback, and `check: fix-ladder` wake queueing and dedup).
+- Unproven: a live pool gate re-park in an active delivery run.

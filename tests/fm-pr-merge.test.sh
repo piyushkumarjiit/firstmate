@@ -805,7 +805,7 @@ write_away_record() {
   local case_dir=$1
   shift
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
-    "$ROOT/bin/fm-afk-contract.sh" enter "$@" >/dev/null
+    "$ROOT/bin/fm-afk-contract.sh" enter --non-yolo-merges "${FM_TEST_NON_YOLO_MERGES:-yes}" "$@" >/dev/null
 }
 
 test_verified_merge_records_pr_and_head() {
@@ -4486,6 +4486,58 @@ test_allow_red_requires_one_separate_name() {
   pass "fm-pr-merge accepts exactly one separately named red-check waiver"
 }
 
+test_non_yolo_merge_while_away_needs_the_recorded_yes() {
+  local case_dir rc url head
+  head=adadadadadadadadadadadadadadadadadadadad
+  url=https://github.com/example/repo/pull/85
+
+  # Default answer (no): a non-yolo task is refused, nothing reaches the forge,
+  # and the words ("merge it") are never read as an answer.
+  case_dir=$(make_case away-non-yolo-default)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  FM_TEST_NON_YOLO_MERGES=no write_away_record "$case_dir" --words 'merge task-x1 even though it is not yolo, yes to non-yolo merges'
+  set +e
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 2 "$rc" "away-non-yolo-default: a non-yolo merge must be refused while away with the default answer"
+  assert_grep 'non-yolo merge is refused while the away-posture record exists' "$case_dir/stderr" \
+    "away-non-yolo-default: the refusal did not name the recorded answer"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" \
+    || fail "away-non-yolo-default: a merge reached the forge"
+
+  # A yolo=on task still merges with the answer no.
+  case_dir=$(make_case away-non-yolo-yolo-task)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  printf '\nyolo=on\n' >> "$case_dir/state/task-x1.meta"
+  FM_TEST_NON_YOLO_MERGES=no write_away_record "$case_dir"
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "away-non-yolo-yolo-task: a yolo task must merge with the answer no: $(cat "$case_dir/stderr")"
+
+  # The recorded yes lets the non-yolo task merge.
+  case_dir=$(make_case away-non-yolo-yes)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  FM_TEST_NON_YOLO_MERGES=yes write_away_record "$case_dir"
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "away-non-yolo-yes: the recorded yes must allow the merge: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 85 example/repo --squash
+
+  # Attended (no record): the answer plays no part.
+  case_dir=$(make_case attended-non-yolo)
+  mkdir -p "$case_dir/wt" "$case_dir/home"
+  add_gh_mocks "$case_dir" "$head"
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "attended-non-yolo: an attended merge must be unaffected: $(cat "$case_dir/stderr")"
+  pass "fm-pr-merge refuses a non-yolo merge while away unless the record's non-yolo answer is yes"
+}
+
 test_away_record_permits_any_green_merge_under_away_authority() {
   local case_dir rc url head
   head=acacacacacacacacacacacacacacacacacacacac
@@ -4645,6 +4697,57 @@ test_away_branch_refuses_when_record_archived_during_preflight() {
   pass "a branch merge refuses under the lock when the away record is archived during preflight"
 }
 
+# A ship task whose spawn-time yolo= is $2 and whose registered project posture
+# is $3 (on|off|none for no yolo= line). Used by the stand-in yolo gate cases.
+make_standin_yolo_task() {
+  local case_dir=$1 meta_yolo=$2 reg_yolo=$3
+  [ "$meta_yolo" = none ] || printf 'yolo=%s\n' "$meta_yolo" >> "$case_dir/state/task-x1.meta"
+  if [ "$reg_yolo" = on ]; then
+    printf -- '- project [no-mistakes +yolo] - demo (added 2026-12-01)\n' > "$case_dir/home/data/projects.md"
+  else
+    printf -- '- project [no-mistakes] - demo (added 2026-12-01)\n' > "$case_dir/home/data/projects.md"
+  fi
+}
+
+enter_standin() {
+  local case_dir=$1
+  printf '%s\n' '{"version":1,"dispatch":{"role":"standin"},"delegable_classes":[],"limits":{"max_concurrent_workers":null,"reserve_standin_slot":true,"standin_timeout_seconds":600,"max_standin_rounds_per_decision":1},"schedule":{"default_duration_hours":8,"default_end_local":null,"end_behavior":"auto_exit","auto_exit_on_captain_chat":false}}' \
+    > "$case_dir/home/config/standin.json"
+  printf '%s\n' '{"roles":{"standin":[{"harness":"codex","model":"gpt-5","effort":"medium"}]}}' \
+    > "$case_dir/home/config/crew-dispatch.json"
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_CONFIG_OVERRIDE="$case_dir/home/config" \
+    FM_DATA_OVERRIDE="$case_dir/home/data" "$ROOT/bin/fm-standin.sh" enter --until 2099-12-31T23:59:59Z >/dev/null \
+    || fail "could not enter stand-in mode"
+}
+
+test_standin_yolo_gate() {
+  local case_dir rc url head combo meta_yolo reg_yolo
+  head=abababababababababababababababababababab
+  url=https://github.com/example/repo/pull/89
+  for combo in none:on off:on on:off on:none on:on; do
+    meta_yolo=${combo%%:*}; reg_yolo=${combo##*:}
+    case_dir=$(make_case "standin-yolo-$meta_yolo-$reg_yolo")
+    mkdir -p "$case_dir/wt"
+    add_gh_mocks "$case_dir" "$head"
+    make_standin_yolo_task "$case_dir" "$meta_yolo" "$reg_yolo"
+    [ "$reg_yolo" != none ] || rm -f "$case_dir/home/data/projects.md"
+    enter_standin "$case_dir"
+    set +e
+    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    if [ "$combo" = on:on ]; then
+      expect_code 0 "$rc" "standin-yolo $combo: a yolo project must still merge green under stand-in"
+      assert_grep 'pr merge' "$case_dir/gh.log" "standin-yolo $combo: merge never reached the forge"
+    else
+      expect_code 2 "$rc" "standin-yolo $combo: a non-yolo or disagreeing posture must refuse"
+      assert_grep 'stand-in' "$case_dir/stderr" "standin-yolo $combo: refusal did not name stand-in mode"
+      assert_no_grep 'pr merge' "$case_dir/gh.log" "standin-yolo $combo: gh received a merge"
+    fi
+  done
+  pass "fm-pr-merge under stand-in merges only when spawn-time yolo and current registry posture are both on"
+}
+
 test_standin_refuses_github_merge_queue() {
   local case_dir rc url head
   head=abababababababababababababababababababab
@@ -4653,6 +4756,7 @@ test_standin_refuses_github_merge_queue() {
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
   printf 'merge_method=MERGE\n' > "$case_dir/github-rules"
+  make_standin_yolo_task "$case_dir" on on
   printf '%s\n' '{"version":1,"dispatch":{"role":"standin"},"delegable_classes":[],"limits":{"max_concurrent_workers":null,"reserve_standin_slot":true,"standin_timeout_seconds":600,"max_standin_rounds_per_decision":1},"schedule":{"default_duration_hours":8,"default_end_local":null,"end_behavior":"auto_exit","auto_exit_on_captain_chat":false}}' \
     > "$case_dir/home/config/standin.json"
   printf '%s\n' '{"roles":{"standin":[{"harness":"codex","model":"gpt-5","effort":"medium"}]}}' \
@@ -5554,9 +5658,11 @@ test_allow_red_is_refused_while_away
 test_quiet_record_keeps_merges_attended
 test_allow_red_requires_one_separate_name
 test_away_record_permits_any_green_merge_under_away_authority
+test_non_yolo_merge_while_away_needs_the_recorded_yes
 test_away_branch_actor_merges_green_under_the_record
 test_away_branch_refuses_when_record_archived_during_preflight
 test_away_posture_refuses_asynchronous_merge_paths
+test_standin_yolo_gate
 test_standin_refuses_github_merge_queue
 test_away_plan_gated_403_does_not_block_the_merge
 test_away_record_does_not_bypass_red_or_identity

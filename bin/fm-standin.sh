@@ -13,6 +13,7 @@
 #   fm-standin.sh spawn-gate [--standin-scout]
 #   fm-standin.sh record-verdict --task-id <id> --repo <repo> --class <cls> --question <q>
 #                                --verdict <APPROVE|FIX|REJECT|ESCALATE|ESCALATED_BY_POLICY> [...]
+#   APPROVE, FIX and REJECT also require --standin-scout-id and an existing --report-path.
 #   fm-standin.sh ledger [--json|--markdown] [--session <id>]
 #   fm-standin.sh exit
 set -u
@@ -477,6 +478,13 @@ cmd_record_verdict() {
   elif ! fm_standin_known_class "$cls"; then
     die 2 "unknown --class '$cls'"
   fi
+  case "$verdict" in
+    APPROVE|FIX|REJECT)
+      [ -n "$scout_id" ] || die 2 "--standin-scout-id is required for verdict $verdict"
+      [ -n "$report_path" ] && [ -f "$report_path" ] \
+        || die 2 "--report-path must name an existing arbiter report file for verdict $verdict"
+      ;;
+  esac
 
   local path="$STATE/.standin" sid ledger_abs now_ep now_iso row
   now_ep=$(fm_standin_now_epoch) || die 1 "cannot read clock"

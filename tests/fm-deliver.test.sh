@@ -2687,6 +2687,160 @@ EOF2
   pass "PR registration retries once then logs refusal without losing done line"
 }
 
+_setup_park_gate_stub() {
+  local tdir="$1"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  cat > "$tdir/bin/no-mistakes" <<'EOF2'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "axi run") exit 0 ;;
+  "axi status")
+    printf 'run:\n  id: "01S"\n  status: awaiting_approval\ngate:\n  step: review\n  summary: check\n'
+    ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+}
+
+_seed_fix_rounds() {
+  local sfile="$1" rounds="$2" i t1 t2
+  for ((i = 1; i <= rounds; i++)); do
+    t1=$((1000 + i * 10))
+    t2=$((t1 + 1))
+    printf 'needs-decision [at=%d] [key=gate-review]: old\n' "$t1" >> "$sfile"
+    printf 'resolved [at=%d] [key=gate-review]: firstmate responded fix findings=f1\n' "$t2" >> "$sfile"
+  done
+}
+
+test_park_note_has_no_prefix_before_any_fix_round() {
+  local tdir stat_line rc=0
+  setup_fixture task_park_0 >/dev/null
+  tdir="$TMP_ROOT/task_park_0"
+  _setup_park_gate_stub "$tdir"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_park_0 run >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "run must exit 0, got $rc"
+  stat_line=$(tail -n 1 "$tdir/state/task_park_0.status")
+  printf '%s\n' "$stat_line" | grep -qE '^needs-decision \[at=[0-9]+\] \[key=gate-review\]: check$' \
+    || fail "expected unprefixed gate park line, got: $stat_line"
+  if [ -f "$tdir/state/.wake-queue" ] && grep -q 'fix-ladder' "$tdir/state/.wake-queue"; then
+    fail "expected no fix-ladder wake before any fix round"
+  fi
+  pass "park note has no prefix before any fix round"
+}
+
+test_park_note_carries_rounds_below_threshold() {
+  local tdir stat_line rc=0
+  setup_fixture task_park_1 >/dev/null
+  tdir="$TMP_ROOT/task_park_1"
+  _setup_park_gate_stub "$tdir"
+  _seed_fix_rounds "$tdir/state/task_park_1.status" 1
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_park_1 run >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "run must exit 0, got $rc"
+  stat_line=$(tail -n 1 "$tdir/state/task_park_1.status")
+  printf '%s\n' "$stat_line" | grep -qE '\[key=gate-review\]: rounds=1; check$' \
+    || fail "expected rounds=1 prefix, got: $stat_line"
+  if [ -f "$tdir/state/.wake-queue" ] && grep -q 'fix-ladder' "$tdir/state/.wake-queue"; then
+    fail "expected no fix-ladder wake below threshold"
+  fi
+  pass "park note carries rounds=1 below threshold without wake"
+}
+
+test_park_at_threshold_marks_fix_ladder_and_queues_one_wake() {
+  local tdir stat_line dlog park_count wake_count rc=0
+  setup_fixture task_park_2 >/dev/null
+  tdir="$TMP_ROOT/task_park_2"
+  dlog="$tdir/data/task_park_2/drive.log"
+  _setup_park_gate_stub "$tdir"
+  _seed_fix_rounds "$tdir/state/task_park_2.status" 2
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_park_2 run >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "first run must exit 0, got $rc"
+  rc=0
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_park_2 run >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "second run must exit 0, got $rc"
+  park_count=$(grep -c 'Parked at gate' "$dlog" 2>/dev/null || echo 0)
+  [ "$park_count" -eq 2 ] || fail "expected 2 Parked at gate lines in drive.log, got $park_count"
+  stat_line=$(tail -n 1 "$tdir/state/task_park_2.status")
+  printf '%s\n' "$stat_line" | grep -qE ': rounds=2 fix-ladder due; check$' \
+    || fail "expected fix-ladder due prefix, got: $stat_line"
+  wake_count=$(grep -c 'check: fix-ladder task_park_2 gate=review rounds=2' "$tdir/state/.wake-queue" 2>/dev/null || echo 0)
+  [ "$wake_count" -eq 1 ] || fail "expected exactly 1 fix-ladder wake, got $wake_count"
+  pass "park at threshold marks fix-ladder due and deduplicates wake"
+}
+
+test_fix_ladder_threshold_is_local_config() {
+  local tdir dlog stat_line out lines_before lines_after rc=0
+  setup_fixture task_park_cfg >/dev/null
+  tdir="$TMP_ROOT/task_park_cfg"
+  dlog="$tdir/data/task_park_cfg/drive.log"
+  _setup_park_gate_stub "$tdir"
+  cp "$tdir/state/task_park_cfg.status" "$tdir/status.init"
+  printf '1\n' > "$tdir/config/fix-ladder-rounds"
+  _seed_fix_rounds "$tdir/state/task_park_cfg.status" 1
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_park_cfg run >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "run with threshold=1 must exit 0, got $rc"
+  stat_line=$(tail -n 1 "$tdir/state/task_park_cfg.status")
+  assert_contains "$stat_line" "rounds=1 fix-ladder due;" "threshold=1 triggers fix-ladder due: $stat_line"
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_park_cfg status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status with threshold=1 must exit 0, got $rc: $out"
+  assert_contains "$out" "hint:" "status emits hint at threshold=1: $out"
+
+  printf 'abc\n' > "$tdir/config/fix-ladder-rounds"
+  cp "$tdir/status.init" "$tdir/state/task_park_cfg.status"
+  _seed_fix_rounds "$tdir/state/task_park_cfg.status" 1
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_park_cfg run >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "run with invalid threshold must exit 0, got $rc"
+  stat_line=$(tail -n 1 "$tdir/state/task_park_cfg.status")
+  printf '%s\n' "$stat_line" | grep -qE 'rounds=1; check$' \
+    || fail "invalid threshold falls back to 2 (rounds=1; check), got: $stat_line"
+  assert_contains "$(cat "$dlog")" "fix-ladder-rounds: ignoring invalid value 'abc'" \
+    "drive.log warns about invalid fix-ladder-rounds"
+  lines_before=$(wc -l < "$dlog" | tr -d ' ')
+  out=$(env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_park_cfg status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "status with invalid threshold must exit 0, got $rc: $out"
+  assert_contains "$out" "fix-ladder-rounds: ignoring invalid value 'abc'" \
+    "status warns on stderr for invalid fix-ladder-rounds: $out"
+  lines_after=$(wc -l < "$dlog" | tr -d ' ')
+  [ "$lines_before" -eq "$lines_after" ] || fail "status must not write to drive.log ($lines_before -> $lines_after)"
+  pass "fix-ladder threshold is local config with safe fallback"
+}
+
+test_fix_ladder_wake_failure_does_not_block_park() {
+  local tdir dlog stat_line rc=0
+  setup_fixture task_park_wfail >/dev/null
+  tdir="$TMP_ROOT/task_park_wfail"
+  dlog="$tdir/data/task_park_wfail/drive.log"
+  _setup_park_gate_stub "$tdir"
+  _seed_fix_rounds "$tdir/state/task_park_wfail.status" 2
+  mkdir -p "$tdir/state/.wake-queue"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_park_wfail run >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "run must exit 0 even if wake queue fails, got $rc"
+  stat_line=$(tail -n 1 "$tdir/state/task_park_wfail.status")
+  printf '%s\n' "$stat_line" | grep -qE 'rounds=2 fix-ladder due; check$' \
+    || fail "expected park line despite wake failure, got: $stat_line"
+  assert_contains "$(cat "$dlog")" "fix-ladder wake not queued" \
+    "drive.log notes wake failure"
+  pass "fix-ladder wake failure does not block gate park"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -2750,4 +2904,9 @@ fm_test_run \
   test_pr_not_opened_blocks_blind_rerun_on_same_head \
   test_code_step_failure_still_writes_outcome_failed \
   test_done_with_pr_registers_through_pr_check \
-  test_pr_registration_retries_once_then_logs_refusal
+  test_pr_registration_retries_once_then_logs_refusal \
+  test_park_note_has_no_prefix_before_any_fix_round \
+  test_park_note_carries_rounds_below_threshold \
+  test_park_at_threshold_marks_fix_ladder_and_queues_one_wake \
+  test_fix_ladder_threshold_is_local_config \
+  test_fix_ladder_wake_failure_does_not_block_park

@@ -635,3 +635,76 @@ test_recorded_line_stays_recorded_across_a_resolve() {
 }
 
 test_recorded_line_stays_recorded_across_a_resolve
+
+test_decision_episodes_rows() {
+  local dir f out expected
+  dir=$(case_dir episodes-rows)
+
+  f="$dir/c1.status"
+  printf 'kind=ship\n' > "$dir/c1.meta"
+  printf 'needs-decision [at=1000] [key=k]: a\nresolved [at=1500] [key=k]: ok\nneeds-decision [at=1500] [key=k]: b\n' > "$f"
+  out=$(status_decision_episodes "$f")
+  expected=$(printf 'k\tneeds-decision\t1000\t1500\nk\tneeds-decision\t1500\topen')
+  [ "$out" = "$expected" ] || fail "case 1 mismatch: got '$out'"
+
+  f="$dir/c2.status"
+  printf 'kind=ship\n' > "$dir/c2.meta"
+  printf 'needs-decision [at=1000] [key=k]: a\nneeds-decision [at=2000] [key=k]: a\n' > "$f"
+  out=$(status_decision_episodes "$f")
+  expected=$(printf 'k\tneeds-decision\t1000\topen')
+  [ "$out" = "$expected" ] || fail "case 2 mismatch: got '$out'"
+
+  f="$dir/c3.status"
+  printf 'kind=ship\n' > "$dir/c3.meta"
+  printf 'needs-decision [at=1000] [key=k]: a\nblocked [at=1300] [key=k]: other\n' > "$f"
+  out=$(status_decision_episodes "$f")
+  expected=$(printf 'k\tneeds-decision\t1000\t1300\nk\tblocked\t1300\topen')
+  [ "$out" = "$expected" ] || fail "case 3 mismatch: got '$out'"
+
+  f="$dir/c4.status"
+  printf 'kind=ship\n' > "$dir/c4.meta"
+  printf 'needs-decision [at=1000] [key=k]: a\nworking [at=1700]: x\nresolved [key=k]: ok\n' > "$f"
+  out=$(status_decision_episodes "$f")
+  expected=$(printf 'k\tneeds-decision\t1000\t1700')
+  [ "$out" = "$expected" ] || fail "case 4 mismatch: got '$out'"
+
+  f="$dir/c5.status"
+  printf 'kind=ship\n' > "$dir/c5.meta"
+  printf 'needs-decision [key=k]: a\nneeds-decision [at=1000]: a\n' > "$f"
+  out=$(status_decision_episodes "$f")
+  [ -z "$out" ] || fail "case 5 expected empty output, got '$out'"
+
+  pass "status_decision_episodes emits exact episode rows"
+}
+
+test_decision_episodes_open_rows_match_the_fold() {
+  local dir f timed_out ep_out open_keys ep_open_keys k _v e _u _n ep_e
+  dir=$(case_dir episodes-match)
+  f="$dir/mixed.status"
+  printf 'kind=ship\n' > "$dir/mixed.meta"
+  cat > "$f" <<'EOF'
+needs-decision [at=1000] [key=k1]: first
+needs-decision [at=1100] [key=k2]: second
+resolved [at=1200] [key=k2]: done
+needs-decision [at=1300] [key=k3]: third
+needs-decision [key=k4]: unstamped
+EOF
+  ep_out=$(status_decision_episodes "$f")
+  timed_out=$(FM_OPEN_DECISIONS_READ_PROBE='' status_open_decisions_incremental "$f" '' timed)
+  ep_open_keys=$(printf '%s\n' "$ep_out" | awk -F'\t' '$4 == "open" { print $1 }' | sort)
+  open_keys=$(printf '%s\n' "$timed_out" | awk -F'\t' '$3 ~ /^[0-9]+$/ { print $1 }' | sort)
+  [ "$ep_open_keys" = "$open_keys" ] || fail "open keys mismatch: ep='$ep_open_keys' fold='$open_keys'"
+  while IFS=$'\t' read -r k _v e _u _n; do
+    case "$e" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    ep_e=$(printf '%s\n' "$ep_out" | awk -F'\t' -v k="$k" '$1 == k && $4 == "open" { print $3 }')
+    [ "$ep_e" = "$e" ] || fail "opened epoch mismatch for $k: ep='$ep_e' timed='$e'"
+  done <<EOF
+$timed_out
+EOF
+  pass "status_decision_episodes open rows match the timed fold"
+}
+
+test_decision_episodes_rows
+test_decision_episodes_open_rows_match_the_fold

@@ -200,6 +200,10 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
+export FM_HOME
+[ -z "${FM_ROOT_OVERRIDE:-}" ] || export FM_ROOT_OVERRIDE
+[ -z "${FM_STATE_OVERRIDE:-}" ] || export FM_STATE_OVERRIDE
+[ -z "${FM_CONFIG_OVERRIDE:-}" ] || export FM_CONFIG_OVERRIDE
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
@@ -743,7 +747,7 @@ exit_to_main() {  # <why> [further lines]
 acknowledged_handback() {  # [extra output lines]; returns only when disabled
   [ "$PRIMARY" = claude ] && [ -e "$CONFIG/supervision-handoff-ack" ] || return 1
   host_still_owner || stand_down "this session no longer owns supervision"
-  local predecessor=${SUCCESSOR_PID:-${ARM_PID:-${CLOSED_ARM_PID:-$HOST_PID}}} pid out deadline tmp
+  local predecessor=${SUCCESSOR_PID:-${ARM_PID:-${CLOSED_ARM_PID:-$HOST_PID}}} pid out deadline tmp handoff_err
   retire_arm "$ARM_PID" "$ARM_OUT"
   ARM_PID=''
   ARM_OUT=''
@@ -758,7 +762,7 @@ acknowledged_handback() {  # [extra output lines]; returns only when disabled
   fi
   out=$(mktemp "$STATE/.supervision-handoff-start.XXXXXX") || exit 1
   set -m
-  FM_SUPERVISION_HOST_READY_TIMEOUT="$READY_TIMEOUT" \
+  FM_HOME="$FM_HOME" FM_SUPERVISION_HOST_READY_TIMEOUT="$READY_TIMEOUT" \
     nohup "$SCRIPT_DIR/fm-supervision-handoff.sh" "$GEN" "$predecessor" > "$out" 2>&1 </dev/null &
   pid=$!
   set +m
@@ -777,7 +781,9 @@ acknowledged_handback() {  # [extra output lines]; returns only when disabled
     sleep 0.2
   done
   kill -TERM "$pid" 2>/dev/null || true
+  handoff_err=$(head -c 500 "$out" 2>/dev/null | tr '\t\n' '  ' || true)
   rm -f "$out"
+  log_line "handoff-failed	$GEN	${handoff_err:-no-output}"
   emit "$@" 'supervision-host: the acknowledged hand-back successor could not be verified'
   exit 1
 }

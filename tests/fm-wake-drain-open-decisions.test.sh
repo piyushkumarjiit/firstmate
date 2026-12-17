@@ -215,6 +215,117 @@ test_over_long_decision_note_is_capped_with_a_marker() {
   pass "an over-long open decision is cut to its per-item budget with the shared truncation marker"
 }
 
+test_stamped_decision_shows_its_age() {
+  local dir state out now
+  dir=$(make_case age-basic)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  printf 'needs-decision [at=%d] [key=api]: pick\n' "$((now - 7530))" > "$state/task-age.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on stamped decision"
+  grep -Fx '(open 2h05m) task-age [key=api] needs-decision: pick' "$out" >/dev/null \
+    || fail "expected (open 2h05m) prefix, got: $(cat "$out")"
+  pass "stamped keyed decision shows its age"
+}
+
+test_unstamped_or_keyless_decision_has_no_age() {
+  local dir state out
+  dir=$(make_case age-none)
+  state="$dir/state"
+  out="$dir/drain.out"
+  printf 'needs-decision [key=api]: pick\n' > "$state/t1.status"
+  printf 'needs-decision: pick\n' > "$state/t2.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on unstamped/keyless decisions"
+  grep -Fx 't1 [key=api] needs-decision: pick' "$out" >/dev/null || fail "missing unstamped row: $(cat "$out")"
+  grep -Fx 't2 [key=default] needs-decision: pick' "$out" >/dev/null || fail "missing keyless row: $(cat "$out")"
+  if grep -F '(open ' "$out" >/dev/null; then
+    fail "unstamped/keyless decisions must not have (open ...) prefix: $(cat "$out")"
+  fi
+  pass "unstamped or keyless decision has no age prefix"
+}
+
+test_age_tracks_the_reopen_not_the_first_open() {
+  local dir state out now
+  dir=$(make_case age-reopen)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  {
+    printf 'needs-decision [at=%d] [key=api]: first\n' "$((now - 9000))"
+    printf 'resolved [at=%d] [key=api]: ok\n' "$((now - 630))"
+    printf 'needs-decision [at=%d] [key=api]: again\n' "$((now - 630))"
+  } > "$state/t-reopen.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on reopened decision"
+  grep -Fx '(open 10m) t-reopen [key=api] needs-decision: again' "$out" >/dev/null \
+    || fail "expected (open 10m) for reopen, got: $(cat "$out")"
+  pass "age tracks the reopen rather than the first open"
+}
+
+test_age_survives_unchanged_republish() {
+  local dir state out now
+  dir=$(make_case age-repub)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  {
+    printf 'needs-decision [at=%d] [key=api]: same\n' "$((now - 7230))"
+    printf 'needs-decision [at=%d] [key=api]: same\n' "$((now - 90))"
+  } > "$state/t-repub.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on republished decision"
+  grep -Fx '(open 2h00m) t-repub [key=api] needs-decision: same' "$out" >/dev/null \
+    || fail "expected (open 2h00m) on unchanged republish, got: $(cat "$out")"
+  pass "age survives unchanged republish"
+}
+
+test_long_open_decision_uses_days() {
+  local dir state out now
+  dir=$(make_case age-days)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  printf 'needs-decision [at=%d] [key=api]: old\n' "$((now - 180030))" > "$state/t-days.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on multi-day decision"
+  grep -Fx '(open 2d02h) t-days [key=api] needs-decision: old' "$out" >/dev/null \
+    || fail "expected (open 2d02h) prefix, got: $(cat "$out")"
+  pass "long open decision uses days format"
+}
+
+test_gate_rounds_prefix_is_visible() {
+  local dir state out now
+  dir=$(make_case age-rounds)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  printf 'needs-decision [at=%d] [key=gate-review]: rounds=3 fix-ladder due; f1, f2\n' "$((now - 150))" > "$state/t.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain failed on gate rounds note"
+  grep -Fx '(open 2m) t [key=gate-review] needs-decision: rounds=3 fix-ladder due; f1, f2' "$out" >/dev/null \
+    || fail "expected age + rounds prefix, got: $(cat "$out")"
+  pass "gate rounds prefix is visible alongside open age"
+}
+
+test_age_decoration_failure_still_prints_the_row() {
+  if [ "$(id -u)" -eq 0 ]; then
+    pass "skipped: running as root"
+    return
+  fi
+  local dir state out now
+  dir=$(make_case age-fail)
+  state="$dir/state"
+  out="$dir/drain.out"
+  now=$(date +%s)
+  printf 'needs-decision [at=%d] [key=api]: pick\n' "$((now - 630))" > "$state/t-fail.status"
+  mkdir "$state/.t-fail.open-decisions-cursor.timed"
+  chmod 500 "$state/.t-fail.open-decisions-cursor.timed"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || {
+    chmod 700 "$state/.t-fail.open-decisions-cursor.timed"
+    fail "drain must exit 0 even when timed cursor fails"
+  }
+  chmod 700 "$state/.t-fail.open-decisions-cursor.timed"
+  grep -Fx 't-fail [key=api] needs-decision: pick' "$out" >/dev/null \
+    || fail "expected undecorated row when timed cursor fails, got: $(cat "$out")"
+  pass "age decoration failure still prints the undecorated row"
+}
+
 test_buried_decision_still_surfaces
 test_over_long_decision_note_is_capped_with_a_marker
 test_explicit_resolution_closes_it
@@ -224,3 +335,10 @@ test_no_open_decisions_prints_nothing
 test_open_decision_surfaces_even_with_an_unrelated_queued_wake
 test_buried_decision_surfaces_on_the_empty_queue_fast_path
 test_status_symlink_is_not_followed
+test_stamped_decision_shows_its_age
+test_unstamped_or_keyless_decision_has_no_age
+test_age_tracks_the_reopen_not_the_first_open
+test_age_survives_unchanged_republish
+test_long_open_decision_uses_days
+test_gate_rounds_prefix_is_visible
+test_age_decoration_failure_still_prints_the_row
