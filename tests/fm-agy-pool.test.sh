@@ -21,6 +21,8 @@ set -u
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 unset FM_AGY_USER FM_AGY_MIN_PCT
+export FM_AGY_QUOTA_SOURCE=live
+export FM_AGY_FQD_URL=off
 
 POOL="$ROOT/bin/fm-agy-pool.sh"
 LINK="$ROOT/bin/agy-pool/agy"
@@ -2531,6 +2533,386 @@ PY
   pass "pool launch falls back to direct argv when setfacl fails"
 }
 
+make_fqd_pool_fixture() {  # <name> <accounts_csv>
+  local name="$1" accounts_csv="$2"
+  local fdir="$TMP_ROOT/$name"
+  rm -rf "$fdir"
+  mkdir -p "$fdir/bin" "$fdir/state" "$fdir/tmp"
+  local -a accts=()
+  IFS=',' read -r -a accts <<<"$accounts_csv"
+  printf '%s\n' "${accts[@]}" > "$fdir/pool.conf"
+  : > "$fdir/models.conf"
+
+  cat > "$fdir/bin/id" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$fdir/bin/pgrep" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n "${FM_TEST_PGREP_ACTIVE_USERS:-}" ]]; then
+  for u in ${FM_TEST_PGREP_ACTIVE_USERS//,/ }; do
+    if [[ "$*" == *"-u $u"* ]]; then
+      echo 99999
+      exit 0
+    fi
+  done
+fi
+if [[ -n "${FM_TEST_PID_DIR:-}" ]]; then
+  for f in "$FM_TEST_PID_DIR"/*.pid; do
+    [[ -f "$f" ]] || continue
+    u=$(basename "$f" .pid)
+    if [[ "$*" == *"-u $u"* ]]; then
+      cat "$f"
+      exit 0
+    fi
+  done
+fi
+exit 1
+EOF
+  cat > "$fdir/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+user=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -u) user="$2"; shift 2 ;;
+    -n|-H) shift ;;
+    *) break ;;
+  esac
+done
+if [[ "${1:-}" == "test" && "${2:-}" == "-s" ]]; then
+  exit 0
+fi
+if [[ "${1:-}" == "/usr/bin/env" ]]; then
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -u) shift 2 ;;
+      *=*) shift ;;
+      *) break ;;
+    esac
+  done
+fi
+FM_TEST_SUDO_USER="$user" exec "$@"
+EOF
+  cat > "$fdir/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n "${FM_TEST_CURL_LOG:-}" ]]; then
+  printf '%s\n' "$*" >> "$FM_TEST_CURL_LOG"
+fi
+if [[ "${FM_TEST_CURL_FAIL:-0}" -eq 1 ]]; then
+  exit 28
+fi
+cat "${FM_TEST_FQD_JSON:?}"
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+user="${FM_TEST_SUDO_USER:-unknown}"
+if [[ "${1:-}" == "models" ]]; then
+  if [[ -n "${FM_TEST_MODELS_LOG:-}" ]]; then
+    printf '%s\n' "$user" >> "$FM_TEST_MODELS_LOG"
+  fi
+  printf 'gemini-4-hydrogen-high\ngemini-4-hydrogen-medium\ngemini-3.8-flash-high\ngpt-5\n'
+  exit 0
+fi
+if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
+  if [[ -n "${FM_TEST_USAGE_LOG:-}" ]]; then
+    printf '%s\n' "$user" >> "$FM_TEST_USAGE_LOG"
+  fi
+  printf 'Gemini Models\tWeekly\t80%%\t%s\nGemini Models\tFive-Hour\t85%%\t%s\n' "${FM_TEST_FUTURE_WEEKLY:-2030-01-01T00:00:00Z}" "${FM_TEST_FUTURE_5H:-2030-01-01T05:00:00Z}"
+  exit 0
+fi
+if [[ -n "${FM_TEST_AGY_LOG:-}" ]]; then
+  printf '%s\t%s\n' "$user" "$*" >> "$FM_TEST_AGY_LOG"
+fi
+if [[ -n "${FM_TEST_PID_DIR:-}" ]]; then
+  printf '%s\n' "$$" > "$FM_TEST_PID_DIR/${user}.pid"
+  if [[ -n "${FM_TEST_HOLD_SEC:-}" ]]; then
+    sleep "$FM_TEST_HOLD_SEC"
+  fi
+  rm -f "$FM_TEST_PID_DIR/${user}.pid"
+fi
+exit 0
+EOF
+  chmod +x "$fdir/bin/id" "$fdir/bin/pgrep" "$fdir/bin/sudo" "$fdir/bin/curl" "$fdir/bin/agy"
+  printf '%s\n' "$fdir"
+}
+
+run_fqd_pool() {  # <fdir> <fqd_json> <args...>
+  local fdir="$1" fqd_json="$2"
+  shift 2
+  FQD_ERR=$(TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf" \
+    AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" \
+    FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE="${FQD_SOURCE_OVERRIDE:-auto}" \
+    FM_AGY_FQD_URL="https://fqd.test.invalid" \
+    FM_AGY_FQD_HOST="192.168.2.162" \
+    FM_AGY_FQD_CONF="/nonexistent" \
+    FM_AGY_FQD_CACERT="/nonexistent" \
+    FM_TEST_FQD_JSON="$fqd_json" \
+    FM_TEST_USAGE_LOG="$fdir/usage_calls.log" \
+    FM_TEST_MODELS_LOG="$fdir/models_calls.log" \
+    FM_TEST_AGY_LOG="$fdir/agy_calls.log" \
+    FM_TEST_CURL_LOG="$fdir/curl_calls.log" \
+    FM_TEST_FUTURE_WEEKLY="$FUTURE_WEEKLY" \
+    FM_TEST_FUTURE_5H="$FUTURE_5H" \
+    bash "$POOL" "$@" 2>&1 >/dev/null </dev/null)
+  FQD_RC=$?
+}
+
+test_fqd_happy_path_zero_live_calls() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_happy "gpro1,gpro2")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 60, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 45, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "gemini_5h", "remainingPct": 80, "resetsAt": "$FUTURE_5H", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high", "remainingPct": null, "resetsAt": null}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 60, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 82, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "gemini_5h", "remainingPct": 90, "resetsAt": "$FUTURE_5H", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high", "remainingPct": null, "resetsAt": null}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD happy path failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro2 (82%) to be picked: $(cat "$fdir/agy_calls.log")"
+  [ ! -s "$fdir/usage_calls.log" ] || fail "expected 0 live /usage calls, got: $(cat "$fdir/usage_calls.log")"
+  [ ! -e "$fdir/state/live-query.lock" ] || fail "live-query.lock must not be touched on FQD path"
+  ! grep -q '"quota_end"' "$fdir/usage.jsonl" 2>/dev/null || fail "quota_end must not be recorded on FQD path"
+  pass "FQD happy-path selects highest quota with zero live /usage calls and no live-query.lock"
+}
+
+test_fqd_pool_list_and_host_filtering() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_filter "gpro1,gpro2")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "agentic", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 100, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.999", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 100, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 55, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD filter test failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro2 (ignoring agentic and other linuxHost): $(cat "$fdir/agy_calls.log")"
+  pass "FQD filters to pool.conf accounts and matching linuxHost (ignoring agentic)"
+}
+
+test_fqd_model_group_mapping_and_neon_reservation() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_groups "gpro1,gpro2")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 80, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "gemini_5h", "remainingPct": 70, "resetsAt": "$FUTURE_5H", "exhausted": false}, {"id": "3p_weekly", "remainingPct": 20, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "3p_5h", "remainingPct": 90, "resetsAt": "$FUTURE_5H", "exhausted": false}], "availableModels": [{"id": "gemini-4-neon-medium"}, {"id": "gemini-4-hydrogen-medium"}, {"id": "gpt-5"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 60, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "gemini_5h", "remainingPct": 65, "resetsAt": "$FUTURE_5H", "exhausted": false}, {"id": "3p_weekly", "remainingPct": 85, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "3p_5h", "remainingPct": 80, "resetsAt": "$FUTURE_5H", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-medium"}, {"id": "gpt-5"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-medium -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "Hydrogen run failed: $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "Hydrogen must prefer non-reserved gpro2"
+
+  : > "$fdir/agy_calls.log"
+  rm -f "$fdir/state/last-active"
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gpt-5 -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "GPT run failed: $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "GPT must pick gpro2 (80% 3p)"
+  printf '%s\n' "$FQD_ERR" | grep -q "(80% remaining" || fail "expected 80% 3p remaining in stderr: $FQD_ERR"
+
+  : > "$fdir/agy_calls.log"
+  rm -f "$fdir/state/last-active"
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-neon-medium -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "Neon run failed: $FQD_ERR"
+  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "Neon must pick gpro1"
+  printf '%s\n' "$FQD_ERR" | grep -q "(70% remaining" || fail "expected 70% gemini_5h remaining in stderr: $FQD_ERR"
+  pass "FQD maps Gemini vs 3P windows and preserves Neon reservation"
+}
+
+test_fqd_floor_and_expired_reset_handling() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_floor "gpro1,gpro2")
+  printf 'gpro1\n' > "$fdir/state/last-active"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 15, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 65, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "gemini_5h", "remainingPct": 5, "resetsAt": "$PAST_CHECK_1", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD floor/expired test failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro2 (expired 5h ignored, 65% weekly): $(cat "$fdir/agy_calls.log")"
+  printf '%s\n' "$FQD_ERR" | grep -q "(65% remaining" || fail "expected 65% remaining for gpro2: $FQD_ERR"
+  jq -e '.exhausted == true' "$fdir/state/gpro1.state.json" >/dev/null || fail "expected gpro1 marked exhausted at <= 15%"
+  pass "FQD enforces 15% floor and ignores windows with past resetsAt"
+}
+
+test_fqd_non_operational_hold_cooldown_exclusion() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_inelig "gpro1,gpro2,gpro3,gpro4,gpro5")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": false, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 90, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "error", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 90, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro3", "status": "ok", "operational": true, "hold": "manual", "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 90, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro4", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": "$FUTURE_5H", "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 90, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro5", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 50, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD exclusion test failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro5[[:space:]]' "$fdir/agy_calls.log" || fail "expected only gpro5 to be picked: $(cat "$fdir/agy_calls.log")"
+  pass "FQD excludes non-operational, non-ok, hold, and advisoryCooldown accounts"
+}
+
+test_fqd_stale_and_missing_accounts() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_stale_missing "gpro1,gpro2")
+  jq -n --argjson ts "$(date +%s)" '{user: "gpro1", fetched_at: $ts, models: ["gemini-4-hydrogen-high"]}' > "$fdir/state/gpro1.models.json"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 720000, "fetchedAt": "2026-12-01T00:00:00Z", "windows": [{"id": "gemini_weekly", "remainingPct": 75, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD stale account test failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "expected stale gpro2 (75%) to rank above unknown gpro1"
+  [ ! -s "$fdir/usage_calls.log" ] || fail "stale/missing must not call live /usage"
+
+  : > "$fdir/agy_calls.log"
+  rm -f "$fdir/state/last-active"
+  cat > "$fdir/fqd_only_missing.json" <<'EOF'
+{"accounts": []}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd_only_missing.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD-missing account test failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected FQD-missing gpro1 to be eligible as unknown"
+  [ ! -s "$fdir/usage_calls.log" ] || fail "FQD-missing must not call live /usage"
+  pass "FQD handles high-ageSeconds and FQD-missing accounts without live /usage calls"
+}
+
+test_fqd_local_exhaustion_overrides_lagging_fqd() {
+  local fdir future_ep
+  fdir=$(make_fqd_pool_fixture fqd_local_exh "gpro1,gpro2")
+  future_ep=$(( $(date +%s) + 3600 ))
+  jq -n --argjson ra "$future_ep" '{user: "gpro1", window_start: 1000, reset_at: $ra, used_sec: 100, budget_sec: 5400, exhausted: true}' > "$fdir/state/gpro1.state.json"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 80, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 40, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD local exhaustion override failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro2 when gpro1 is locally exhausted"
+  pass "local state.json exhausted=true overrides lagging FQD reading"
+}
+
+test_fqd_antiloop_checked_at_preservation() {
+  local fdir ca
+  fdir=$(make_fqd_pool_fixture fqd_antiloop "gpro1")
+  jq -n --arg mr "$FUTURE_WEEKLY" --argjson ra "$(( $(date +%s) + 3600 ))" \
+    '{user: "gpro1", window_start: 1000, reset_at: 0, used_sec: 100, budget_sec: 5400, exhausted: false, quota: {"Gemini Models": {min_pct: 60, reset: $mr, reset_at: $ra, checked_at: 1000}}}' \
+    > "$fdir/state/gpro1.state.json"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 85, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD antiloop test failed ($FQD_RC): $FQD_ERR"
+  ca=$(jq -r '.quota["Gemini Models"].checked_at // 0' "$fdir/state/gpro1.state.json")
+  [ "$ca" -eq 1000 ] || fail "FQD selection must not bump checked_at to now (got $ca)"
+  pass "FQD selection preserves state.json checked_at (anti-loop)"
+}
+
+test_fqd_available_models_catalog_seeding() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_catalog "gpro1")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 85, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high", "remainingPct": null, "resetsAt": null}, {"id": "gemini-3.8-flash-high", "remainingPct": null, "resetsAt": null}]}
+  ]
+}
+EOF
+  [ ! -e "$fdir/state/gpro1.models.json" ] || fail "precondition: models.json must be absent"
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD catalog seeding failed ($FQD_RC): $FQD_ERR"
+  [ -f "$fdir/state/gpro1.models.json" ] || fail "expected gpro1.models.json to be seeded from FQD"
+  jq -e '.models | index("gemini-4-hydrogen-high") != null' "$fdir/state/gpro1.models.json" >/dev/null || fail "seeded models.json missing model"
+  [ ! -s "$fdir/models_calls.log" ] || fail "agy models must not be called when FQD provides availableModels"
+  pass "FQD availableModels seeds missing models.json without calling agy models"
+}
+
+test_fqd_unreachable_fallback() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_unreachable "gpro1")
+  FM_TEST_CURL_FAIL=1 run_fqd_pool "$fdir" "/dev/null" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD unreachable fallback failed ($FQD_RC): $FQD_ERR"
+  printf '%s\n' "$FQD_ERR" | grep -q "Notice: FQD unavailable; falling back to paced live /usage checks." || fail "expected FQD fallback notice: $FQD_ERR"
+  [ -s "$fdir/usage_calls.log" ] || fail "expected live /usage fallback calls"
+  grep -q '"quota_end"' "$fdir/usage.jsonl" || fail "expected quota_end in fallback mode"
+  pass "FQD unreachable emits notice and falls back to live /usage start and end"
+}
+
+test_fqd_concurrent_launches() {
+  local fdir rc1=0 rc2=0
+  fdir=$(make_fqd_pool_fixture fqd_concurrent "gpro1,gpro2")
+  mkdir -p "$fdir/pids"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 75, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 10, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  (
+    TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+      POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf" \
+      AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" \
+      FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+      FM_AGY_QUOTA_SOURCE=auto FM_AGY_AGENTS_PER_ACCOUNT=1 \
+      FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162" \
+      FM_AGY_FQD_CONF="/nonexistent" FM_AGY_FQD_CACERT="/nonexistent" \
+      FM_TEST_FQD_JSON="$fdir/fqd.json" FM_TEST_PID_DIR="$fdir/pids" FM_TEST_HOLD_SEC=2 \
+      FM_TEST_AGY_LOG="$fdir/agy_calls.log" \
+      bash "$POOL" --model gemini-4-hydrogen-high -p hello >/dev/null 2>&1
+  ) &
+  local p1=$!
+  sleep 0.4
+  (
+    TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+      POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf" \
+      AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" \
+      FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+      FM_AGY_QUOTA_SOURCE=auto FM_AGY_AGENTS_PER_ACCOUNT=1 \
+      FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162" \
+      FM_AGY_FQD_CONF="/nonexistent" FM_AGY_FQD_CACERT="/nonexistent" \
+      FM_TEST_FQD_JSON="$fdir/fqd.json" FM_TEST_PID_DIR="$fdir/pids" FM_TEST_HOLD_SEC=2 \
+      FM_TEST_AGY_LOG="$fdir/agy_calls.log" \
+      bash "$POOL" --model gemini-4-hydrogen-high -p hello >/dev/null 2>&1
+  ) &
+  local p2=$!
+  wait "$p1" || rc1=$?
+  wait "$p2" || rc2=$?
+  if ! { (( rc1 == 0 && rc2 == 75 )) || (( rc2 == 0 && rc1 == 75 )); }; then
+    fail "expected one 0 and one 75 for concurrent FQD launches, got rc1=$rc1 rc2=$rc2"
+  fi
+  pass "concurrent FQD launches serialize via select.lock hand-off without overfilling"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -2575,4 +2957,15 @@ fm_test_run \
   test_pool_launch_keeps_long_args_off_sudo_argv \
   test_pool_launch_retry_after_quota_reuses_argv_files \
   test_pool_launch_short_args_unchanged \
-  test_pool_launch_falls_back_when_setfacl_fails
+  test_pool_launch_falls_back_when_setfacl_fails \
+  test_fqd_happy_path_zero_live_calls \
+  test_fqd_pool_list_and_host_filtering \
+  test_fqd_model_group_mapping_and_neon_reservation \
+  test_fqd_floor_and_expired_reset_handling \
+  test_fqd_non_operational_hold_cooldown_exclusion \
+  test_fqd_stale_and_missing_accounts \
+  test_fqd_local_exhaustion_overrides_lagging_fqd \
+  test_fqd_antiloop_checked_at_preservation \
+  test_fqd_available_models_catalog_seeding \
+  test_fqd_unreachable_fallback \
+  test_fqd_concurrent_launches

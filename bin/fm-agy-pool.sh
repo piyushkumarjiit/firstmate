@@ -19,6 +19,12 @@ set -euo pipefail
 #   FM_AGY_STATE_DIR      Shared pool state dir (default /tmp/fm-agy-pool)
 #   FM_AGY_USAGE_LOG      JSONL usage log (default /var/log/firstmate/agy-usage.jsonl)
 #   FM_AGY_MIN_PCT        Minimum remaining pct floor (default 15)
+#   FM_AGY_QUOTA_SOURCE   Quota source mode: auto|fqd|live (default auto)
+#   FM_AGY_FQD_CONF       FQD reporter env file (default /etc/fqd/reporter.env)
+#   FM_AGY_FQD_URL        FQD base URL override (or "off" to disable)
+#   FM_AGY_FQD_HOST       FQD linuxHost filter override
+#   FM_AGY_FQD_CACERT     FQD TLS CA cert path (default /etc/fqd/caddy-root.crt)
+#   FM_AGY_FQD_TIMEOUT    FQD GET timeout seconds (default 3)
 #   FM_AGY_WINDOW_SEC     Fallback reset window seconds (default 18000)
 #   FM_AGY_BUDGET_SEC     Fallback budget seconds (default 5400)
 #   FM_AGY_MODELS_TTL     Model catalog cache TTL seconds (default 86400)
@@ -56,6 +62,12 @@ DEFAULT_BUDGET_SEC="${FM_AGY_BUDGET_SEC:-5400}"    # Fallback budget
 MODELS_TTL="${FM_AGY_MODELS_TTL:-86400}"           # 24h catalog cache TTL
 PACING_SECONDS="${FM_AGY_PACING_SEC:-60}"          # Min gap across different accounts
 LIVE_TIMEOUT="${FM_AGY_LIVE_TIMEOUT:-30}"          # Per-query timeout seconds
+FQD_QUOTA_SOURCE="${FM_AGY_QUOTA_SOURCE:-auto}"
+FQD_CONF="${FM_AGY_FQD_CONF:-/etc/fqd/reporter.env}"
+FQD_URL="${FM_AGY_FQD_URL:-}"
+FQD_HOST="${FM_AGY_FQD_HOST:-}"
+FQD_CACERT="${FM_AGY_FQD_CACERT:-/etc/fqd/caddy-root.crt}"
+FQD_TIMEOUT="${FM_AGY_FQD_TIMEOUT:-3}"
 LIMITS_CONF="${FM_AGY_LIMITS_CONF:-$(dirname "$POOL_CONF")/gpro-limits.conf}"
 HYDROGEN_ACCOUNTS=2
 NEON_ACCOUNTS=2
@@ -86,6 +98,11 @@ fi
 [[ "$MODELS_TTL" =~ ^[0-9]+$ ]] || MODELS_TTL=86400
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
+[[ "$FQD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || FQD_TIMEOUT=3
+case "$FQD_QUOTA_SOURCE" in
+  auto|fqd|live) ;;
+  *) FQD_QUOTA_SOURCE="auto" ;;
+esac
 TASK_LABEL="${FM_TASK_ID:-${PWD##*/}}"
 
 # The --check-* spawn gates are read-only: they never create or touch pool state.
@@ -338,6 +355,213 @@ get_last_quota_reading() {
   printf '%s|%s|%s\n' "$pct" "$rst_at" "$exh"
 }
 
+# Read-only lookup of local state.json quota for (user, group) without USAGE_LOG.
+# Prints "<pct>|<reset_at>|<exhausted>|<checked_at>|<reset_str>".
+get_local_state_quota_detail() {
+  local user="$1" group="${2:-Gemini Models}" qfile="$STATE_DIR/${1}.state.json"
+  local now pct="" rst_at=0 exh=false checked_at=0 rst_str=""
+  now=$(now_epoch)
+  if [[ -f "$qfile" ]]; then
+    local qline top_ra=0
+    qline=$(jq -r --arg g "$group" \
+      '(.exhausted // false) as $ex | (.reset_at // 0) as $sra | (.quota[$g] // null) as $q |
+       if $q != null then [($q.min_pct // ""), ($q.reset_at // 0), $ex, $sra, ($q.checked_at // 0), ($q.reset // "")]
+       else ["", 0, $ex, $sra, 0, ""] end | map(tostring) | join("|")' \
+      "$qfile" 2>/dev/null || true)
+    if [[ -n "$qline" ]]; then
+      IFS='|' read -r pct rst_at exh top_ra checked_at rst_str <<<"$qline" || true
+    fi
+    [[ "$rst_at" =~ ^[0-9]+$ ]] || rst_at=0
+    [[ "$top_ra" =~ ^[0-9]+$ ]] || top_ra=0
+    [[ "$checked_at" =~ ^[0-9]+$ ]] || checked_at=0
+    if (( top_ra > 0 && now >= top_ra )); then
+      exh=false
+    fi
+    if (( rst_at > 0 && now >= rst_at )); then
+      pct=""; rst_at=0; checked_at=0; rst_str=""
+    fi
+  fi
+  printf '%s|%s|%s|%s|%s\n' "$pct" "$rst_at" "$exh" "$checked_at" "$rst_str"
+}
+
+# --- FQD snapshot loader (read-only GET /api/quota) ---
+
+FQD_ACTIVE=0
+FQD_SNAPSHOT_LOADED=0
+FQD_FALLBACK_NOTICED=0
+FQD_FALLBACK_MARKER_EMITTED=0
+declare -A FQD_USER_PRESENT=() FQD_USER_ELIGIBLE=() FQD_USER_FETCHED_EPOCH=() FQD_GROUP_DATA=() FQD_USER_MODELS=()
+
+fqd_read_conf_var() {
+  local key="$1" file="$2"
+  [[ -r "$file" ]] || return 0
+  awk -F= -v k="$key" '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      lhs = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", lhs)
+      if (lhs == k) {
+        rhs = substr($0, index($0, "=") + 1)
+        sub(/[[:space:]]+#.*$/, "", rhs)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", rhs)
+        if ((rhs ~ /^".*"$/) || (rhs ~ /^'\''.*'\''$/)) {
+          rhs = substr(rhs, 2, length(rhs) - 2)
+        }
+        val = rhs
+      }
+    }
+    END { if (val != "") print val }
+  ' "$file" 2>/dev/null || true
+}
+
+fqd_emit_fallback_notice() {
+  if (( FQD_FALLBACK_NOTICED == 0 )); then
+    FQD_FALLBACK_NOTICED=1
+    echo "[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks." >&2
+  fi
+  if (( FQD_FALLBACK_MARKER_EMITTED == 0 )) && [[ -t 2 ]]; then
+    FQD_FALLBACK_MARKER_EMITTED=1
+    echo "[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)..." >&2
+  fi
+}
+
+load_fqd_snapshot() {
+  FQD_ACTIVE=0
+  FQD_SNAPSHOT_LOADED=1
+  FQD_USER_PRESENT=()
+  FQD_USER_ELIGIBLE=()
+  FQD_USER_FETCHED_EPOCH=()
+  FQD_GROUP_DATA=()
+  FQD_USER_MODELS=()
+
+  [[ "$FQD_QUOTA_SOURCE" == "live" ]] && return 0
+
+  local url="$FQD_URL" host="$FQD_HOST"
+  if [[ -z "$url" && -r "$FQD_CONF" ]]; then
+    url=$(fqd_read_conf_var FQD_URL "$FQD_CONF")
+  fi
+  if [[ -z "$host" && -r "$FQD_CONF" ]]; then
+    host=$(fqd_read_conf_var LINUX_HOST "$FQD_CONF")
+  fi
+  if [[ "$url" == "off" || -z "$url" ]]; then
+    if [[ "$FQD_QUOTA_SOURCE" == "fqd" ]]; then
+      fqd_emit_fallback_notice
+    fi
+    return 0
+  fi
+  if [[ "$url" =~ ^(https?://[^/]+) ]]; then
+    url="${BASH_REMATCH[1]}"
+  else
+    url="${url%/}"
+  fi
+  if [[ -z "$host" ]]; then
+    host=$(hostname -f 2>/dev/null || hostname 2>/dev/null || true)
+  fi
+
+  local -a curl_args=(-fsS --connect-timeout 2 --max-time "$FQD_TIMEOUT")
+  if [[ -n "$FQD_CACERT" && -f "$FQD_CACERT" ]]; then
+    curl_args+=(--cacert "$FQD_CACERT")
+  fi
+
+  local resp=""
+  resp=$(curl "${curl_args[@]}" "${url}/api/quota" 2>/dev/null) || resp=""
+  if [[ -z "$resp" ]] || ! jq -e '(.accounts | type == "array")' <<<"$resp" >/dev/null 2>&1; then
+    fqd_emit_fallback_notice
+    return 0
+  fi
+
+  local now parsed_lines
+  now=$(now_epoch)
+  parsed_lines=$(jq -r --arg host "$host" --argjson now "$now" '
+    def to_ep:
+      if . == null or . == "" then 0
+      else ((tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0) end;
+    def grp_summary($wins; $ids):
+      ([$wins[]? | select(.id as $id | $ids | index($id) != null)] ) as $gw |
+      (if ([ $gw[]? | select(.exhausted == true and ((.resetsAt | to_ep) == 0 or (.resetsAt | to_ep) > $now)) ] | length) > 0 then 1 else 0 end) as $exh |
+      ([$gw[]? | select(.remainingPct != null and ((.resetsAt | to_ep) == 0 or (.resetsAt | to_ep) > $now))]) as $act |
+      (if ($act | length) > 0 then ($act | min_by(.remainingPct)) else null end) as $minw |
+      ([$gw[]? | select((.id | endswith("_weekly")) and .remainingPct != null and ((.resetsAt | to_ep) == 0 or (.resetsAt | to_ep) > $now))] | first // null) as $wkw |
+      ([$gw[]? | select((.id | endswith("_5h")) and .remainingPct != null and ((.resetsAt | to_ep) == 0 or (.resetsAt | to_ep) > $now))] | first // null) as $fhw |
+      [
+        $exh,
+        (if $minw != null then ($minw.remainingPct | floor) else "" end),
+        (if $minw != null then ($minw.resetsAt // "") else "" end),
+        (if $wkw != null then ($wkw.remainingPct | floor) else "" end),
+        (if $wkw != null then ($wkw.resetsAt // "") else "" end),
+        (if $fhw != null then ($fhw.remainingPct | floor) else "" end),
+        (if $fhw != null then ($fhw.resetsAt // "") else "" end)
+      ] | map(tostring) | join("|");
+    .accounts[]
+    | select(.provider == "antigravity" and .source == "local_linux" and ($host == "" or .linuxHost == $host))
+    | .linuxUser as $u
+    | (if (.operational == true and .status == "ok" and .hold == null and .advisoryCooldown == null) then 1 else 0 end) as $elig
+    | (.fetchedAt | to_ep) as $fep
+    | ([.availableModels[]? | if type == "string" then . else (.id // .modelId // .name // empty) end] | join(",")) as $mods
+    | [
+        $u,
+        ($elig | tostring),
+        ($fep | tostring),
+        grp_summary(.windows; ["gemini_weekly", "gemini_5h"]),
+        grp_summary(.windows; ["3p_weekly", "3p_5h"]),
+        $mods
+      ] | @tsv
+  ' <<<"$resp" 2>/dev/null || true)
+
+  local u elig fetched_ep gem_info tp_info models_csv
+  while IFS=$'\t' read -r u elig fetched_ep gem_info tp_info models_csv; do
+    [[ -n "$u" ]] || continue
+    list_contains "$u" ${GPRO_USERS[@]+"${GPRO_USERS[@]}"} || continue
+    FQD_USER_PRESENT["$u"]=1
+    FQD_USER_ELIGIBLE["$u"]="$elig"
+    FQD_USER_FETCHED_EPOCH["$u"]="${fetched_ep:-0}"
+    FQD_GROUP_DATA["$u|Gemini Models"]="$gem_info"
+    FQD_GROUP_DATA["$u|Claude and GPT models"]="$tp_info"
+    FQD_USER_MODELS["$u"]="$models_csv"
+  done <<<"$parsed_lines"
+
+  FQD_ACTIVE=1
+  return 0
+}
+
+get_effective_quota_reading() {
+  local user="$1" group="${2:-Gemini Models}"
+  if (( FQD_ACTIVE == 0 )); then
+    get_last_quota_reading "$user" "$group"
+    return 0
+  fi
+
+  local l_pct="" l_rst_at=0 l_exh=false l_ca=0 l_rst=""
+  IFS='|' read -r l_pct l_rst_at l_exh l_ca l_rst < <(get_local_state_quota_detail "$user" "$group") || true
+  if [[ "$l_exh" == "true" ]]; then
+    printf '0|%s|true\n' "$l_rst_at"
+    return 0
+  fi
+
+  if [[ -n "${FQD_USER_PRESENT[$user]+set}" ]]; then
+    local f_info="${FQD_GROUP_DATA["$user|$group"]:-}"
+    local f_exh=0 f_min="" f_mr="" f_ca="${FQD_USER_FETCHED_EPOCH[$user]:-0}"
+    IFS='|' read -r f_exh f_min f_mr _ _ _ _ <<<"$f_info" || true
+    if [[ "$l_pct" =~ ^[0-9]+$ ]] && (( l_ca > f_ca )); then
+      printf '%s|%s|false\n' "$l_pct" "$l_rst_at"
+      return 0
+    fi
+    local f_rst_ep=0
+    [[ -n "$f_mr" ]] && f_rst_ep=$(reset_to_epoch "$f_mr")
+    if [[ "${FQD_USER_ELIGIBLE[$user]:-0}" != "1" || "$f_exh" == "1" ]]; then
+      printf '%s|%s|true\n' "${f_min:-0}" "$f_rst_ep"
+      return 0
+    fi
+    printf '%s|%s|false\n' "$f_min" "$f_rst_ep"
+    return 0
+  fi
+
+  if [[ "$l_pct" =~ ^[0-9]+$ ]]; then
+    printf '%s|%s|false\n' "$l_pct" "$l_rst_at"
+  else
+    printf '|0|false\n'
+  fi
+}
+
 # --- Machine-wide locked and paced live agy query ---
 
 # Serialize every live agy query (models and /usage) across all homes and tasks
@@ -421,6 +645,26 @@ ensure_account_catalog() {
   local user="$1"
   [[ "$(catalog_cache_status "$user")" == "fresh" ]] && return 0
 
+  local cfile="$STATE_DIR/${user}.models.json" tmp json
+  if (( FQD_ACTIVE == 1 )) && [[ -n "${FQD_USER_MODELS[$user]:-}" ]]; then
+    local -a fqd_parsed=()
+    local _m
+    IFS=',' read -r -a fqd_parsed <<<"${FQD_USER_MODELS[$user]}" || true
+    if (( ${#fqd_parsed[@]} > 0 )); then
+      json=$(printf '%s\n' "${fqd_parsed[@]}" | grep -v '^$' | jq -R . | jq -s --arg u "$user" --argjson ts "$(now_epoch)" '{user: $u, fetched_at: $ts, models: .}')
+      tmp=$(mktemp "$STATE_DIR/.${user}.models.XXXXXX" 2>/dev/null || true)
+      if [[ -n "$tmp" ]]; then
+        printf '%s\n' "$json" > "$tmp"
+        chmod 0666 "$tmp" 2>/dev/null || true
+        mv -f "$tmp" "$cfile" 2>/dev/null || { cat "$tmp" > "$cfile"; rm -f "$tmp"; }
+      else
+        printf '%s\n' "$json" > "$cfile"
+      fi
+      chmod 0666 "$cfile" 2>/dev/null || true
+      return 0
+    fi
+  fi
+
   local raw_models rc=0
   raw_models=$(run_live_agy_query "$user" models) || rc=$?
   local -a parsed=()
@@ -428,7 +672,6 @@ ensure_account_catalog() {
     mapfile -t parsed < <(parse_agy_models_output <<<"$raw_models")
   fi
   if (( rc == 0 && ${#parsed[@]} > 0 )); then
-    local cfile="$STATE_DIR/${user}.models.json" tmp json
     json=$(printf '%s\n' "${parsed[@]}" | jq -R . | jq -s --arg u "$user" --argjson ts "$(now_epoch)" '{user: $u, fetched_at: $ts, models: .}')
     tmp=$(mktemp "$STATE_DIR/.${user}.models.XXXXXX" 2>/dev/null || true)
     if [[ -n "$tmp" ]]; then
@@ -491,22 +734,37 @@ query_live_usage_detail() {
   printf '%s\n' "$parsed"
 }
 
-log_usage_event() {
-  local event="$1" account="$2" group="$3" min_pct="$4" reset="$5" wk_pct="$6" wk_reset="$7" fh_pct="$8" fh_reset="$9" decision="${10:-}"
+append_usage_log() {
+  local line="$1"
   [[ -d "$(dirname "$USAGE_LOG")" ]] || return 0
-  local pct_val="null" wk_val="null" fh_val="null"
+  local lockfile="${USAGE_LOG}.lock"
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x 9
+      printf '%s\n' "$line" >> "$USAGE_LOG"
+    ) 9>>"$lockfile" 2>/dev/null || printf '%s\n' "$line" >> "$USAGE_LOG" 2>/dev/null || true
+  else
+    printf '%s\n' "$line" >> "$USAGE_LOG" 2>/dev/null || true
+  fi
+}
+
+log_usage_event() {
+  local event="$1" account="$2" group="$3" min_pct="$4" reset="$5" wk_pct="$6" wk_reset="$7" fh_pct="$8" fh_reset="$9" decision="${10:-}" source="${11:-}"
+  [[ -d "$(dirname "$USAGE_LOG")" ]] || return 0
+  local pct_val="null" wk_val="null" fh_val="null" line
   [[ "$min_pct" =~ ^[0-9]+$ ]] && pct_val="$min_pct"
   [[ "$wk_pct" =~ ^[0-9]+$ ]] && wk_val="$wk_pct"
   [[ "$fh_pct" =~ ^[0-9]+$ ]] && fh_val="$fh_pct"
-  jq -nc \
+  line=$(jq -nc \
     --arg ts "$(date -Iseconds)" --arg user "$account" \
     --arg model "${ROUTE_MODEL:-default}" --arg task "${FM_TASK_ID:-}" \
-    --arg ev "$event" --arg grp "$group" --arg dec "$decision" \
+    --arg ev "$event" --arg grp "$group" --arg dec "$decision" --arg src "$source" \
     --arg reset "${reset:-}" --arg wr "${wk_reset:-}" --arg fr "${fh_reset:-}" \
     --argjson pct "$pct_val" --argjson wp "$wk_val" --argjson fp "$fh_val" \
     '{ts: $ts, provider: "google-ai-pro-direct", user: $user, model: $model, task: $task, event: $ev, group: $grp, gemini_min_pct: $pct, reset: $reset, weekly_pct: $wp, weekly_reset: $wr, five_hour_pct: $fp, five_hour_reset: $fr}
-     + (if $dec != "" then {decision: $dec} else {} end)' \
-    >> "$USAGE_LOG" 2>/dev/null || true
+     + (if $dec != "" then {decision: $dec} else {} end)
+     + (if $src != "" then {source: $src} else {} end)' 2>/dev/null || true)
+  [[ -n "$line" ]] && append_usage_log "$line"
 }
 
 # Single owner for querying live /usage, persisting quota state, marking low
@@ -572,7 +830,57 @@ record_live_quota() {
   return 0
 }
 
-# --- Account selection ---
+# Check quota for (mode, user, group) using FQD snapshot when active, else live.
+# Never stamps state.json checked_at=now from an FQD reading.
+check_account_quota() {
+  local mode="$1" user="$2" group="${3:-Gemini Models}"
+  if (( FQD_ACTIVE == 0 )) || [[ "$mode" != "gate" && "$mode" != "start" ]]; then
+    record_live_quota "$mode" "$user" "$group"
+    return $?
+  fi
+
+  _LIVE_PCT="" _LIVE_RESET=""
+  if account_marked_exhausted "$user"; then
+    log_usage_event "usage_check" "$user" "$group" "" "" "" "" "" "" "skip" "fqd"
+    return 2
+  fi
+
+  if [[ -n "${FQD_USER_PRESENT[$user]+set}" ]]; then
+    local f_info="${FQD_GROUP_DATA["$user|$group"]:-}"
+    local f_exh=0 f_min="" f_mr="" f_wk="" f_wr="" f_fh="" f_fr=""
+    IFS='|' read -r f_exh f_min f_mr f_wk f_wr f_fh f_fr <<<"$f_info" || true
+    local f_elig="${FQD_USER_ELIGIBLE[$user]:-0}"
+    local f_ca="${FQD_USER_FETCHED_EPOCH[$user]:-0}"
+
+    local min_pct="$f_min" min_reset="$f_mr"
+    local l_pct="" l_rst_at=0 l_exh=false l_ca=0 l_rst=""
+    IFS='|' read -r l_pct l_rst_at l_exh l_ca l_rst < <(get_local_state_quota_detail "$user" "$group") || true
+    if [[ "$l_pct" =~ ^[0-9]+$ ]] && (( l_ca > f_ca )); then
+      min_pct="$l_pct"
+      min_reset="$l_rst"
+    fi
+
+    if [[ "$f_elig" != "1" || "$f_exh" == "1" ]] || { [[ "$min_pct" =~ ^[0-9]+$ ]] && (( min_pct <= MIN_REMAINING_PCT )); }; then
+      local rst_epoch
+      rst_epoch=$(reset_to_epoch "$min_reset")
+      mark_account_exhausted "$user" "$rst_epoch"
+      _LIVE_PCT="${min_pct:-0}"
+      _LIVE_RESET="${min_reset:-}"
+      log_usage_event "usage_check" "$user" "$group" "$min_pct" "$min_reset" "$f_wk" "$f_wr" "$f_fh" "$f_fr" "skip" "fqd"
+      return 2
+    fi
+
+    _LIVE_PCT="$min_pct"
+    _LIVE_RESET="$min_reset"
+    log_usage_event "usage_check" "$user" "$group" "$min_pct" "$min_reset" "$f_wk" "$f_wr" "$f_fh" "$f_fr" "start" "fqd"
+    return 0
+  fi
+
+  _LIVE_PCT=""
+  _LIVE_RESET=""
+  log_usage_event "usage_check" "$user" "$group" "" "" "" "" "" "" "unknown" "fqd_missing"
+  return 0
+}
 
 # Evaluate one candidate account for model support (refreshing stale/missing
 # catalog once) and live /usage check (once). Returns 0 on accept, 2 if deferred
@@ -590,9 +898,9 @@ evaluate_candidate_account() {
   is_user_exhausted "$u" && return 1
 
   local last_pct="" last_exh=false
-  IFS='|' read -r last_pct _ last_exh < <(get_last_quota_reading "$u" "$group") || true
+  IFS='|' read -r last_pct _ last_exh < <(get_effective_quota_reading "$u" "$group") || true
   [[ "$last_exh" == "true" ]] && return 1
-  if [[ "$last_pct" =~ ^[0-9]+$ ]] && (( last_pct <= MIN_REMAINING_PCT )); then
+  if (( FQD_ACTIVE == 0 )) && [[ "$last_pct" =~ ^[0-9]+$ ]] && (( last_pct <= MIN_REMAINING_PCT )); then
     return 1
   fi
 
@@ -617,7 +925,7 @@ evaluate_candidate_account() {
 
   _CHECKED_USAGE="$_CHECKED_USAGE $u"
   local lrc=0
-  record_live_quota gate "$u" "$group" || lrc=$?
+  check_account_quota gate "$u" "$group" || lrc=$?
   if (( lrc == 2 )); then
     echo "[fm-agy-pool] Account '$u' live quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}; skipping to next account." >&2
     return 1
@@ -637,7 +945,7 @@ sort_candidates_by_quota() {
   for u in "$@"; do
     idx=$(( idx + 1 ))
     load=$(account_load "$u")
-    IFS='|' read -r pct _ _ < <(get_last_quota_reading "$u" "$group") || true
+    IFS='|' read -r pct _ _ < <(get_effective_quota_reading "$u" "$group") || true
     if (( load >= 1 )); then
       if [[ "$pct" =~ ^[0-9]+$ ]]; then
         key=$(( 1000 + pct ))
@@ -700,7 +1008,7 @@ pick_sticky_user() {
       fi
     fi
     local lrc=0
-    record_live_quota gate "$explicit_user" "$group" || lrc=$?
+    check_account_quota gate "$explicit_user" "$group" || lrc=$?
     if (( lrc == 2 )); then
       echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' quota is ${_LIVE_PCT}% (floor=${MIN_REMAINING_PCT}%), exhausted until ${_LIVE_RESET}." >&2
       return 1
@@ -1282,6 +1590,7 @@ parse_reset_epoch_from_log() {
 
 select_pool_user() {
   selection_snapshot_begin
+  (( FQD_SNAPSHOT_LOADED == 1 )) || load_fqd_snapshot
   local fam limit active_user picked="" picked_pct="" active_low=0
   local -a active_users=()
   if [[ -n "$EXPLICIT_USER" ]]; then
@@ -1303,7 +1612,7 @@ select_pool_user() {
       fi
       if is_user_allowed_for_model "$EXPLICIT_USER" "$ROUTE_MODEL" && ! is_user_exhausted "$EXPLICIT_USER"; then
         local rrc=0
-        record_live_quota start "$EXPLICIT_USER" "$(model_usage_group "$ROUTE_MODEL")" || rrc=$?
+        check_account_quota start "$EXPLICIT_USER" "$(model_usage_group "$ROUTE_MODEL")" || rrc=$?
         if (( rrc == 2 )); then
           active_low=1
         else
@@ -1339,7 +1648,7 @@ select_pool_user() {
       local u rrc
       for u in ${ordered[@]+"${ordered[@]}"}; do
         rrc=0
-        record_live_quota start "$u" "$group" || rrc=$?
+        check_account_quota start "$u" "$group" || rrc=$?
         if (( rrc == 2 )); then
           active_low=1
           continue
@@ -1863,10 +2172,12 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   SELECTED_USER=""
   SELECTED_PCT=""
   select_rc=0
+  FQD_SNAPSHOT_LOADED=0
   if [[ "${AGY_ARGS[0]:-}" != models ]]; then
     exec 8>"$STATE_DIR/select.lock"
     chmod 0666 "$STATE_DIR/select.lock" 2>/dev/null || true
     flock -x 8
+    load_fqd_snapshot
   fi
   selection=$(select_pool_user 8>&-) || select_rc=$?
   if [[ -n "$selection" ]]; then
@@ -1988,7 +2299,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   fi
 
   record_run "$SELECTED_USER" "$DURATION" "$HIT_QUOTA"
-  if [[ "${AGY_ARGS[0]:-}" != models ]]; then
+  if [[ "${AGY_ARGS[0]:-}" != models ]] && (( FQD_ACTIVE == 0 )); then
     record_live_quota end "$SELECTED_USER" "$(model_usage_group "${ROUTE_MODEL:-}")"
   fi
   if (( EXIT_CODE == 0 )) && [[ "${AGY_ARGS[0]:-}" != models ]]; then
@@ -1997,13 +2308,13 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   AFTER_PCT=$(get_remaining_pct "$SELECTED_USER")
 
   if [[ -d "$(dirname "$USAGE_LOG")" ]]; then
-    jq -nc \
+    summary_line=$(jq -nc \
       --arg ts "$(date -Iseconds)" --arg user "$SELECTED_USER" \
       --arg model "${ROUTE_MODEL:-default}" --arg task "$TASK_LABEL" \
       --argjson dur "$DURATION" --argjson rc "$EXIT_CODE" \
       --argjson pct "$AFTER_PCT" --argjson quota "$HIT_QUOTA" \
-      '{ts: $ts, provider: "google-ai-pro-direct", user: $user, model: $model, task: $task, duration_sec: $dur, exit_code: $rc, est_remaining_pct: $pct, quota_hit: $quota}' \
-      >> "$USAGE_LOG" 2>/dev/null || true
+      '{ts: $ts, provider: "google-ai-pro-direct", user: $user, model: $model, task: $task, duration_sec: $dur, exit_code: $rc, est_remaining_pct: $pct, quota_hit: $quota}' 2>/dev/null || true)
+    [[ -n "$summary_line" ]] && append_usage_log "$summary_line"
   fi
 
   if [[ "$QUOTA_LOG_MATCH" == "true" && "$IS_INTERACTIVE" -eq 0 && -z "$EXPLICIT_USER" && "${AGY_ARGS[0]:-}" != models ]]; then
