@@ -2931,9 +2931,9 @@ EOF
   rm -f "$fdir/state/gpro1.state.json"
   FM_AGY_USER=gpro1 run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
   [ "$FQD_RC" -eq 0 ] || fail "FQD-missing account with no cached reading must get a live check and route ($FQD_RC): $FQD_ERR"
-  [ "$(cat "$fdir/usage_calls.log")" = gpro1 ] || fail "expected exactly one live /usage check, for gpro1 only: $(cat "$fdir/usage_calls.log")"
+  [ -s "$fdir/usage_calls.log" ] && ! grep -qvx gpro1 "$fdir/usage_calls.log" || fail "expected live /usage checks for gpro1 only: $(cat "$fdir/usage_calls.log")"
   grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro1 routed after live check above floor"
-  pass "FQD-missing account is floor-checked from cache, else by a live check for that account only"
+  pass "FQD-missing account is floor-checked from cache, else checked live before routing"
 }
 
 test_fqd_missing_account_ranks_after_known_quota() {
@@ -3002,6 +3002,44 @@ EOF
   wait "$pool_pid" 2>/dev/null || true
   [ "$seen" -eq 1 ] || fail "fallback marker must appear while waiting on select.lock: $(cat "$fdir/pane.txt" 2>/dev/null)"
   pass "FQD fallback marker is printed before blocking on select.lock"
+}
+
+test_fqd_present_without_group_reading_is_not_routed_unchecked() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_no_group_window "gpro1,gpro2")
+  printf 'gpro1\n' > "$fdir/state/last-active"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "3p_weekly", "remainingPct": 90, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}, {"id": "gemini_weekly", "remainingPct": null, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]},
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 40, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD no-group-window test failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "account with no Gemini reading must not be routed unchecked ahead of FQD-known gpro2: $(cat "$fdir/agy_calls.log")"
+  [ ! -s "$fdir/usage_calls.log" ] || fail "FQD-known gpro2 must be picked without live /usage calls"
+  pass "FQD-listed account without a usable reading for the group is treated as missing"
+}
+
+test_fqd_missing_without_cache_uses_whole_selection_live_fallback() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_missing_nocache "gpro1,gpro2")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 3, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "whole-selection live fallback must route gpro1 ($FQD_RC): $FQD_ERR"
+  printf '%s\n' "$FQD_ERR" | grep -q "Notice: FQD unavailable; falling back to paced live /usage checks." || fail "missing-without-cache account must trigger the whole-selection live fallback: $FQD_ERR"
+  grep -qx gpro1 "$fdir/usage_calls.log" || fail "expected a live /usage check for gpro1 in the fallback: $(cat "$fdir/usage_calls.log" 2>/dev/null)"
+  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro1 routed after live fallback: $(cat "$fdir/agy_calls.log" 2>/dev/null)"
+  ! grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "gpro2 at 3% must not be routed"
+  pass "FQD-missing account without cache is not eligible; empty FQD selection falls back to live for the whole selection"
 }
 
 test_fqd_concurrent_launches() {
@@ -3112,4 +3150,6 @@ fm_test_run \
   test_fqd_missing_account_ranks_after_known_quota \
   test_quota_source_fqd_mode_is_not_special \
   test_fqd_fallback_marker_printed_before_select_lock_wait \
+  test_fqd_present_without_group_reading_is_not_routed_unchecked \
+  test_fqd_missing_without_cache_uses_whole_selection_live_fallback \
   test_fqd_concurrent_launches

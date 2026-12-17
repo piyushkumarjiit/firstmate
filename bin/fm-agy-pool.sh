@@ -390,6 +390,9 @@ FQD_ACTIVE=0
 FQD_SNAPSHOT_LOADED=0
 FQD_FALLBACK_NOTICED=0
 FQD_FALLBACK_MARKER_EMITTED=0
+FQD_UNKNOWN_SKIPPED=0
+_LIVE_INELIGIBLE=0
+_LIVE_UNKNOWN=0
 declare -A FQD_USER_PRESENT=() FQD_USER_ELIGIBLE=() FQD_USER_FETCHED_EPOCH=() FQD_GROUP_DATA=() FQD_USER_MODELS=()
 
 fqd_read_conf_var() {
@@ -413,15 +416,30 @@ fqd_read_conf_var() {
   ' "$file" 2>/dev/null || true
 }
 
+fqd_covers() {
+  local user="$1" group="$2" f_exh=0 f_has=0
+  [[ -n "${FQD_USER_PRESENT[$user]+set}" ]] || return 1
+  [[ "${FQD_USER_ELIGIBLE[$user]:-0}" == "1" ]] || return 0
+  IFS='|' read -r f_exh _ _ _ _ _ _ f_has <<<"${FQD_GROUP_DATA["$user|$group"]:-}" || true
+  [[ "$f_exh" == "1" || "$f_has" == "1" ]]
+}
+
+fqd_fall_back_to_live() {
+  FQD_ACTIVE=0
+  FQD_SNAPSHOT_LOADED=1
+  FQD_USER_PRESENT=()
+  FQD_USER_ELIGIBLE=()
+  FQD_USER_FETCHED_EPOCH=()
+  FQD_GROUP_DATA=()
+  FQD_USER_MODELS=()
+  fqd_emit_fallback_notice
+}
+
 fqd_emit_fallback_notice() {
   if (( FQD_FALLBACK_NOTICED == 0 )); then
     FQD_FALLBACK_NOTICED=1
     echo "[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks." >&2
   fi
-  fqd_emit_waiting_marker
-}
-
-fqd_emit_waiting_marker() {
   if (( FQD_FALLBACK_MARKER_EMITTED == 0 )) && [[ -t 2 ]]; then
     FQD_FALLBACK_MARKER_EMITTED=1
     echo "[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)..." >&2
@@ -490,7 +508,8 @@ load_fqd_snapshot() {
         (if $wkw != null then ($wkw.remainingPct | floor) else "" end),
         (if $wkw != null then ($wkw.resetsAt // "") else "" end),
         (if $fhw != null then ($fhw.remainingPct | floor) else "" end),
-        (if $fhw != null then ($fhw.resetsAt // "") else "" end)
+        (if $fhw != null then ($fhw.resetsAt // "") else "" end),
+        (if ([$gw[]? | select(.remainingPct != null)] | length) > 0 then 1 else 0 end)
       ] | map(tostring) | join("|");
     .accounts[]
     | select(.provider == "antigravity" and .source == "local_linux" and ($host == "" or .linuxHost == $host))
@@ -543,10 +562,10 @@ get_effective_quota_reading() {
     return 0
   fi
 
-  if [[ -n "${FQD_USER_PRESENT[$user]+set}" ]]; then
+  if fqd_covers "$user" "$group"; then
     local f_info="${FQD_GROUP_DATA["$user|$group"]:-}"
     local f_exh=0 f_min="" f_mr="" f_ca="${FQD_USER_FETCHED_EPOCH[$user]:-0}"
-    IFS='|' read -r f_exh f_min f_mr _ _ _ _ <<<"$f_info" || true
+    IFS='|' read -r f_exh f_min f_mr _ _ _ _ _ <<<"$f_info" || true
     if [[ "$l_pct" =~ ^[0-9]+$ ]] && (( l_ca > f_ca )); then
       printf '%s|%s|false\n' "$l_pct" "$l_rst_at"
       return 0
@@ -827,6 +846,7 @@ record_live_quota() {
 check_account_quota() {
   local mode="$1" user="$2" group="${3:-Gemini Models}"
   _LIVE_INELIGIBLE=0
+  _LIVE_UNKNOWN=0
   if (( FQD_ACTIVE == 0 )) || [[ "$mode" != "gate" && "$mode" != "start" ]]; then
     record_live_quota "$mode" "$user" "$group"
     return $?
@@ -838,10 +858,10 @@ check_account_quota() {
     return 2
   fi
 
-  if [[ -n "${FQD_USER_PRESENT[$user]+set}" ]]; then
+  if fqd_covers "$user" "$group"; then
     local f_info="${FQD_GROUP_DATA["$user|$group"]:-}"
     local f_exh=0 f_min="" f_mr="" f_wk="" f_wr="" f_fh="" f_fr=""
-    IFS='|' read -r f_exh f_min f_mr f_wk f_wr f_fh f_fr <<<"$f_info" || true
+    IFS='|' read -r f_exh f_min f_mr f_wk f_wr f_fh f_fr _ <<<"$f_info" || true
     local f_elig="${FQD_USER_ELIGIBLE[$user]:-0}"
     local f_ca="${FQD_USER_FETCHED_EPOCH[$user]:-0}"
 
@@ -888,13 +908,19 @@ check_account_quota() {
     log_usage_event "usage_check" "$user" "$group" "$c_pct" "$c_rst" "" "" "" "" "start" "fqd_missing"
     return 0
   fi
-  fqd_emit_waiting_marker
-  record_live_quota "$mode" "$user" "$group"
+  _LIVE_UNKNOWN=1
+  FQD_UNKNOWN_SKIPPED=1
+  _LIVE_PCT=""
+  _LIVE_RESET=""
+  log_usage_event "usage_check" "$user" "$group" "" "" "" "" "" "" "skip" "fqd_missing"
+  return 2
 }
 
 quota_skip_detail() {
   if (( ${_LIVE_INELIGIBLE:-0} == 1 )); then
     printf 'is ineligible per FQD (status/hold/cooldown)'
+  elif (( ${_LIVE_UNKNOWN:-0} == 1 )); then
+    printf 'has no FQD or cached quota reading'
   else
     printf '%squota is %s%% (floor=%s%%), exhausted until %s' "${1:-}" "$_LIVE_PCT" "$MIN_REMAINING_PCT" "$_LIVE_RESET"
   fi
@@ -964,7 +990,7 @@ sort_candidates_by_quota() {
     idx=$(( idx + 1 ))
     load=$(account_load "$u")
     IFS='|' read -r pct _ _ < <(get_effective_quota_reading "$u" "$group") || true
-    if (( FQD_ACTIVE == 1 )) && [[ -z "${FQD_USER_PRESENT[$u]+set}" ]]; then
+    if (( FQD_ACTIVE == 1 )) && ! fqd_covers "$u" "$group"; then
       [[ "$pct" =~ ^[0-9]+$ ]] || pct=0
       if (( load >= 1 )); then key=$(( 500 + pct )); else key=$(( 5000 + pct )); fi
     elif (( load >= 1 )); then
@@ -1031,6 +1057,7 @@ pick_sticky_user() {
     local lrc=0
     check_account_quota gate "$explicit_user" "$group" || lrc=$?
     if (( lrc == 2 )); then
+      (( _LIVE_UNKNOWN == 1 )) && return 76
       echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' $(quota_skip_detail)." >&2
       return 1
     fi
@@ -1078,6 +1105,7 @@ pick_sticky_user() {
     fi
   fi
 
+  (( FQD_UNKNOWN_SKIPPED == 1 )) && return 76
   return 1
 }
 
@@ -1612,6 +1640,7 @@ parse_reset_epoch_from_log() {
 note_active_skip() {
   local reason="at or below the quota floor"
   (( _LIVE_INELIGIBLE == 1 )) && reason="ineligible per FQD (status/hold/cooldown)"
+  (( _LIVE_UNKNOWN == 1 )) && reason="without an FQD or cached quota reading"
   active_low=1
   [[ "$active_skip" == *"$reason"* ]] || active_skip="${active_skip:+$active_skip or }$reason"
 }
@@ -1689,6 +1718,7 @@ select_pool_user() {
   fi
 
   if [[ -z "$picked" ]]; then
+    (( FQD_UNKNOWN_SKIPPED == 1 )) && return 76
     if [[ -n "$EXPLICIT_USER" ]] && (( active_low == 1 )) && (( ${#active_users[@]} < limit )); then
       echo "[fm-agy-pool] ERROR: Requested user '$EXPLICIT_USER' $(quota_skip_detail)." >&2
       return 1
@@ -1703,8 +1733,9 @@ select_pool_user() {
       fi
       return 75
     fi
-    local selection
-    selection=$(pick_sticky_user "$ROUTE_MODEL" "$EXPLICIT_USER" || true)
+    local selection psrc=0
+    selection=$(pick_sticky_user "$ROUTE_MODEL" "$EXPLICIT_USER") || psrc=$?
+    (( psrc == 76 )) && return 76
     if [[ -n "$selection" ]]; then
       picked="${selection%%|*}"
       picked_pct="${selection#*|}"
@@ -2208,6 +2239,16 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     flock -x 8
   fi
   selection=$(select_pool_user 8>&-) || select_rc=$?
+  if (( select_rc == 76 )); then
+    [[ "${AGY_ARGS[0]:-}" == models ]] || exec 8>&-
+    fqd_fall_back_to_live
+    if [[ "${AGY_ARGS[0]:-}" != models ]]; then
+      exec 8>"$STATE_DIR/select.lock"
+      flock -x 8
+    fi
+    select_rc=0
+    selection=$(select_pool_user 8>&-) || select_rc=$?
+  fi
   if [[ -n "$selection" ]]; then
     SELECTED_USER="${selection%%|*}"
     SELECTED_PCT="${selection#*|}"
