@@ -25,6 +25,8 @@ set -euo pipefail
 #   FM_AGY_FQD_HOST       FQD linuxHost filter override
 #   FM_AGY_FQD_CACERT     FQD TLS CA cert path (default /etc/fqd/caddy-root.crt)
 #   FM_AGY_FQD_TIMEOUT    FQD GET timeout seconds (default 3)
+#   FM_AGY_LOCK_MARKER_WAIT Seconds to wait on select.lock before printing the
+#                         selection waiting marker (default 10)
 #   FM_AGY_WINDOW_SEC     Fallback reset window seconds (default 18000)
 #   FM_AGY_BUDGET_SEC     Fallback budget seconds (default 5400)
 #   FM_AGY_MODELS_TTL     Model catalog cache TTL seconds (default 86400)
@@ -68,6 +70,7 @@ FQD_URL="${FM_AGY_FQD_URL:-}"
 FQD_HOST="${FM_AGY_FQD_HOST:-}"
 FQD_CACERT="${FM_AGY_FQD_CACERT:-/etc/fqd/caddy-root.crt}"
 FQD_TIMEOUT="${FM_AGY_FQD_TIMEOUT:-3}"
+SELECT_LOCK_MARKER_WAIT="${FM_AGY_LOCK_MARKER_WAIT:-10}"
 LIMITS_CONF="${FM_AGY_LIMITS_CONF:-$(dirname "$POOL_CONF")/gpro-limits.conf}"
 HYDROGEN_ACCOUNTS=2
 NEON_ACCOUNTS=2
@@ -99,6 +102,7 @@ fi
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
 [[ "$FQD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || FQD_TIMEOUT=3
+[[ "$SELECT_LOCK_MARKER_WAIT" =~ ^[1-9][0-9]*$ ]] || SELECT_LOCK_MARKER_WAIT=10
 case "$FQD_QUOTA_SOURCE" in
   auto|live) ;;
   *) FQD_QUOTA_SOURCE="auto" ;;
@@ -440,9 +444,26 @@ fqd_emit_fallback_notice() {
     FQD_FALLBACK_NOTICED=1
     echo "[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks." >&2
   fi
+  fqd_emit_waiting_marker
+}
+
+fqd_emit_waiting_marker() {
   if (( FQD_FALLBACK_MARKER_EMITTED == 0 )) && [[ -t 2 ]]; then
     FQD_FALLBACK_MARKER_EMITTED=1
     echo "[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)..." >&2
+  fi
+}
+
+acquire_select_lock() {
+  exec 8>"$STATE_DIR/select.lock"
+  chmod 0666 "$STATE_DIR/select.lock" 2>/dev/null || true
+  if (( FQD_FALLBACK_MARKER_EMITTED == 0 )) && [[ -t 2 ]]; then
+    if ! flock -x -w "$SELECT_LOCK_MARKER_WAIT" 8; then
+      fqd_emit_waiting_marker
+      flock -x 8
+    fi
+  else
+    flock -x 8
   fi
 }
 
@@ -1089,6 +1110,7 @@ pick_sticky_user() {
   if try_candidate_pool "$model" "$group" "$sticky" "$want_neon" ${tier1_pool[@]+"${tier1_pool[@]}"}; then
     return 0
   fi
+  (( FQD_UNKNOWN_SKIPPED == 1 )) && return 76
 
   # Neon accounts take other models only when no other account can serve the
   # call, never because Hydrogen accounts hit a capacity limit.
@@ -2234,17 +2256,14 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   FQD_SNAPSHOT_LOADED=0
   if [[ "${AGY_ARGS[0]:-}" != models ]]; then
     load_fqd_snapshot
-    exec 8>"$STATE_DIR/select.lock"
-    chmod 0666 "$STATE_DIR/select.lock" 2>/dev/null || true
-    flock -x 8
+    acquire_select_lock
   fi
   selection=$(select_pool_user 8>&-) || select_rc=$?
   if (( select_rc == 76 )); then
     [[ "${AGY_ARGS[0]:-}" == models ]] || exec 8>&-
     fqd_fall_back_to_live
     if [[ "${AGY_ARGS[0]:-}" != models ]]; then
-      exec 8>"$STATE_DIR/select.lock"
-      flock -x 8
+      acquire_select_lock
     fi
     select_rc=0
     selection=$(select_pool_user 8>&-) || select_rc=$?

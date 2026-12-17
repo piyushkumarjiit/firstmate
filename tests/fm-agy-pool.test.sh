@@ -2618,7 +2618,9 @@ if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
   if [[ -n "${FM_TEST_USAGE_LOG:-}" ]]; then
     printf '%s\n' "$user" >> "$FM_TEST_USAGE_LOG"
   fi
-  printf 'Gemini Models\tWeekly\t80%%\t%s\nGemini Models\tFive-Hour\t85%%\t%s\n' "${FM_TEST_FUTURE_WEEKLY:-2030-01-01T00:00:00Z}" "${FM_TEST_FUTURE_5H:-2030-01-01T05:00:00Z}"
+  pct_var="FM_TEST_USAGE_PCT_${user}"
+  pct="${!pct_var:-80}"
+  printf 'Gemini Models\tWeekly\t%s%%\t%s\nGemini Models\tFive-Hour\t85%%\t%s\n' "$pct" "${FM_TEST_FUTURE_WEEKLY:-2030-01-01T00:00:00Z}" "${FM_TEST_FUTURE_5H:-2030-01-01T05:00:00Z}"
   exit 0
 fi
 if [[ -n "${FM_TEST_AGY_LOG:-}" ]]; then
@@ -3042,6 +3044,83 @@ EOF
   pass "FQD-missing account without cache is not eligible; empty FQD selection falls back to live for the whole selection"
 }
 
+write_neon_reserved_fqd() {  # <path>: gpro2 Neon-reserved at 80%, gpro1 absent
+  cat > "$1" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 80, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-neon-high"}, {"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+}
+
+test_fqd_unknown_non_reserved_account_keeps_neon_reservation() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_neon_resv_ok "gpro1,gpro2")
+  write_neon_reserved_fqd "$fdir/fqd.json"
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "Hydrogen run with unknown gpro1 failed ($FQD_RC): $FQD_ERR"
+  printf '%s\n' "$FQD_ERR" | grep -q "Notice: FQD unavailable; falling back to paced live /usage checks." || fail "unknown non-reserved account must trigger the live fallback before using a Neon-reserved account: $FQD_ERR"
+  grep -qx gpro1 "$fdir/usage_calls.log" || fail "expected live /usage check for gpro1: $(cat "$fdir/usage_calls.log" 2>/dev/null)"
+  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected Hydrogen routed to non-reserved gpro1: $(cat "$fdir/agy_calls.log" 2>/dev/null)"
+  ! grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "Neon-reserved gpro2 must not take Hydrogen work while gpro1 can serve it"
+
+  fdir=$(make_fqd_pool_fixture fqd_neon_resv_last "gpro1,gpro2")
+  write_neon_reserved_fqd "$fdir/fqd.json"
+  FM_TEST_USAGE_PCT_gpro1=10 run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "Hydrogen run with gpro1 below floor failed ($FQD_RC): $FQD_ERR"
+  grep -qx gpro1 "$fdir/usage_calls.log" || fail "expected live /usage check for gpro1: $(cat "$fdir/usage_calls.log" 2>/dev/null)"
+  ! grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "gpro1 at 10% must not be routed below the 15% floor"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "Neon-reserved gpro2 must be used as last resort: $(cat "$fdir/agy_calls.log" 2>/dev/null)"
+  pass "unknown non-reserved account triggers live fallback before Neon-reserved spill; Neon is last resort"
+}
+
+test_select_lock_waiter_prints_marker_with_fqd_reachable() {
+  local fdir holder pool_pid i seen=0 prc=0
+  command -v script >/dev/null 2>&1 || { pass "SKIP: script(1) unavailable for pty marker test"; return 0; }
+  fdir=$(make_fqd_pool_fixture fqd_lock_waiter "gpro1")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 80, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  cat > "$fdir/run.sh" <<EOF
+#!/usr/bin/env bash
+export TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH"
+export POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf"
+export AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl"
+export FM_AGY_QUOTA_SOURCE=auto FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162"
+export FM_AGY_FQD_CONF=/nonexistent FM_AGY_FQD_CACERT=/nonexistent FM_TEST_FQD_JSON="$fdir/fqd.json"
+export FM_AGY_LOCK_MARKER_WAIT=1 FM_TEST_AGY_LOG="$fdir/agy_calls.log"
+export FM_TEST_FUTURE_WEEKLY="$FUTURE_WEEKLY" FM_TEST_FUTURE_5H="$FUTURE_5H"
+exec bash "$POOL" --model gemini-4-hydrogen-high -p hello
+EOF
+  chmod +x "$fdir/run.sh"
+  : > "$fdir/state/select.lock"
+  flock -x "$fdir/state/select.lock" sleep 5 &
+  holder=$!
+  sleep 0.3
+  script -qefc "$fdir/run.sh" "$fdir/pane.txt" </dev/null >/dev/null 2>&1 &
+  pool_pid=$!
+  for i in $(seq 1 40); do
+    if grep -qF "Waiting for account selection (FQD fallback, paced live quota checks)" "$fdir/pane.txt" 2>/dev/null; then
+      seen=1
+      break
+    fi
+    sleep 0.1
+  done
+  kill -0 "$holder" 2>/dev/null || fail "select.lock holder ended before the marker check; test is not observing the lock wait"
+  [ ! -s "$fdir/agy_calls.log" ] || fail "pool must not run while select.lock is held"
+  wait "$holder" 2>/dev/null || true
+  wait "$pool_pid" || prc=$?
+  [ "$seen" -eq 1 ] || fail "waiting marker must appear while select.lock is held with FQD reachable: $(cat "$fdir/pane.txt" 2>/dev/null)"
+  [ "$prc" -eq 0 ] || fail "selection must complete cleanly after select.lock is released (rc=$prc): $(cat "$fdir/pane.txt" 2>/dev/null)"
+  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro1 routed after select.lock release"
+  pass "select.lock waiter prints the waiting marker even when FQD is reachable"
+}
+
 test_fqd_concurrent_launches() {
   local fdir rc1=0 rc2=0
   fdir=$(make_fqd_pool_fixture fqd_concurrent "gpro1,gpro2")
@@ -3152,4 +3231,6 @@ fm_test_run \
   test_fqd_fallback_marker_printed_before_select_lock_wait \
   test_fqd_present_without_group_reading_is_not_routed_unchecked \
   test_fqd_missing_without_cache_uses_whole_selection_live_fallback \
+  test_fqd_unknown_non_reserved_account_keeps_neon_reservation \
+  test_select_lock_waiter_prints_marker_with_fqd_reachable \
   test_fqd_concurrent_launches
