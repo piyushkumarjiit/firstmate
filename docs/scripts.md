@@ -75,7 +75,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | [`fm-project-origin-lib.sh`](../bin/fm-project-origin-lib.sh) | Accepted origin-form owner shared by both remote provisioning boundaries |
 | `fm-spawn.sh`            | Spawn crewmates, scouts, `id=repo` batches, and secondmates on the resolved harness and runtime backend |
 | [`fm-approval-failover.sh`](../bin/fm-approval-failover.sh) | Save a captain-approved managed-approval fallback and recover a worker after observed defeated bypass |
-| `fm-agy-pool.sh`         | Model-aware sticky account router behind `agy` calls: live quota, conversation affinity, account cap, and usage telemetry ([setup](agy-pool-setup.md)) |
+| `fm-agy-pool.sh`         | Model-aware sticky account router behind `agy` calls: FQD-first quota with live fallback, conversation affinity, account cap, and usage telemetry ([setup](agy-pool-setup.md)) |
 | `agy-pool/agy`           | The pool launcher symlink to `fm-agy-pool.sh`, keeping the live process named `agy` |
 | `agy-pool/nm-agy`        | no-mistakes antigravity entry point: maps the review and fix roles from `state/<task>.nm-roles`, then hands off to the pool |
 | `fm-agy-pool-provision.sh` | Root-only idempotent creation of the pool Linux users, shared group, system `agy` copy, ACLs, and sudoers rule ([setup](agy-pool-setup.md)) |

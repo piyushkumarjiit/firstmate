@@ -61,15 +61,19 @@ See `../../../../../docs/supervision-protocols/agy.md` for the complete supervis
 
 ## Account pool quota
 
+Account selection reads pool quota first from the local FQD snapshot (a read-only `GET /api/quota`; the pool never posts to FQD), which carries no provider-ban risk; `bin/fm-agy-pool.sh`'s header owns the `FM_AGY_QUOTA_SOURCE` and `FM_AGY_FQD_*` settings.
+An account FQD marks non-operational, errored, held, or cooling down is skipped without being recorded as exhausted.
+When FQD is unreachable, lists none of the pool's accounts, or leaves a needed account with neither an FQD nor a cached reading, selection falls back to paced live checks and the launch pane prints `Waiting for account selection (FQD fallback, paced live quota checks)`; the same marker appears after waiting `FM_AGY_LOCK_MARKER_WAIT` seconds (default 10) on the host-wide selection lock.
+While that marker shows, `bin/fm-spawn.sh` extends its 120s start wait (`FM_AGY_READY_TIMEOUT`) to `FM_AGY_SELECT_TIMEOUT` (default 900s), and a pool `ERROR:` line fails the spawn immediately.
 Live pool quota is read only via `bin/agy-pool/agy --usage <account>`; never call Google endpoints or other workarounds.
 Per-account model availability is cached under `FM_AGY_STATE_DIR` (`<account>.models.json`, TTL `FM_AGY_MODELS_TTL`, default 24h) and refreshed one account at a time via `agy models`; legacy `/etc/firstmate/gpro-models.conf` is ignored.
 An account whose catalog lists any Neon model is reserved; non-Neon models (Flash, Hydrogen, and others) prefer non-reserved accounts and fall back to reserved accounts only when no non-reserved account can serve, while Neon routes only to accounts whose catalog lists it, apart from the already-running reuse below.
 A launch fills idle accounts up to the model family's account limit, then reuses a running account that still has a free agent slot after one live start reading on that same account ([pool setup](../../../../../docs/agy-pool-setup.md)).
-Idle accounts outrank running ones: the sticky last-active account leads the idle ones, then candidates follow their last recorded quota reading for that model's usage group (`Gemini Models` or `Claude and GPT models`), and accounts at or below the quota floor (`FM_AGY_MIN_PCT`, default 15%) are skipped until their reset.
+Idle accounts outrank running ones: the sticky last-active account leads the idle ones, then candidates follow their newest FQD or recorded quota reading for that model's usage group (`Gemini Models` or `Claude and GPT models`), and accounts at or below the quota floor (`FM_AGY_MIN_PCT`, default 15%) are skipped until their reset.
 A reading at or below the floor removes it from reuse: another eligible account may still be chosen, and a launch left with none exits 75.
 A catalog that cannot be refreshed there counts as uncertainty rather than refusal, so that reuse can precede catalog confirmation.
 All live `agy models` and `agy -p /usage` calls serialize under one machine-wide flock in `FM_AGY_STATE_DIR` with a minimum cross-account gap (`FM_AGY_PACING_SEC`, default 60s; same-account calls are not gapped).
-At launch (`usage_check`) and at task end (`quota_end`), live group readings (weekly and five-hour pct and reset) are appended to `FM_AGY_USAGE_LOG`.
+At launch (`usage_check`, which also records FQD-sourced readings with a `source` field) and at task end (`quota_end`), group readings (weekly and five-hour pct and reset) are appended to `FM_AGY_USAGE_LOG`.
 Pool launches pass `queuedMessages=send-immediately` so steering doorbells land after the current step.
 On a home whose pool config (`POOL_CONF`, default `/etc/firstmate/gpro-pool.conf`) lists at least one account, an `agy` `no-mistakes` ship launches through `bin/agy-pool/agy` and its brief must be scaffolded with `fm-brief.sh --pool-build`; `bin/fm-spawn.sh` refuses either mismatch.
 Every other agy ship or scout (`direct-PR`, `local-only`, scouts) launches through the same launcher with its ordinary brief; a raw launch command keeps its own command line, and a secondmate is not routed through the pool, keeps the plain binary, and refuses `--account`.

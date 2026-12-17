@@ -44,7 +44,8 @@ set -euo pipefail
 # JSONL usage log records (FM_AGY_USAGE_LOG; for FQD ingest without live calls):
 #   1. event="usage_check" (selection start/skip/unknown and --usage manual):
 #      {ts, provider, user, model, task, event, group, gemini_min_pct, reset,
-#       weekly_pct, weekly_reset, five_hour_pct, five_hour_reset, decision}
+#       weekly_pct, weekly_reset, five_hour_pct, five_hour_reset, decision,
+#       source?} where source is "fqd" or "fqd_missing" when not a live reading
 #   2. event="quota_end" (live /usage reading after task completion):
 #      {ts, provider, user, model, task, event, group, gemini_min_pct, reset,
 #       weekly_pct, weekly_reset, five_hour_pct, five_hour_reset}
