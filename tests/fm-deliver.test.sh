@@ -1814,7 +1814,7 @@ test_checks_passed_with_pr_is_done_and_reattach_is_paced() {
 if [[ "\${1:-} \${2:-}" == "axi run" ]]; then
   echo "run-call" >> "$tdir/calls.log"
   if [[ -n "\${GREEN:-}" ]] && (( \$(wc -l < "$tdir/calls.log") >= 2 )); then
-    printf 'outcome: checks-passed\npr: https://example.test/o/r/pull/7\n'
+    printf 'outcome: checks-passed\nrun:\n  pr: https://example.test/o/r/pull/7\n'
   fi
 elif [[ "\${1:-} \${2:-}" == "axi status" ]]; then
   printf 'run:\n  id: "01R"\n  status: running\n'
@@ -1949,7 +1949,7 @@ case "\${1:-} \${2:-}" in
   "axi status")
     case "\$mode" in
       gate|respond-fail) printf 'run:\n  id: "01G"\n  status: running\ngate:\n  step: review\n  findings[1]{id}:\n    f1\n' ;;
-      passed) printf 'run:\n  id: "01P"\n  status: completed\noutcome: passed\npr: https://example.test/o/r/pull/9\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n' ;;
+      passed) printf 'run:\n  id: "01P"\n  status: completed\n  pr: https://example.test/o/r/pull/9\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n' ;;
     esac ;;
 esac
 exit 0
@@ -1998,7 +1998,7 @@ case "\${1:-} \${2:-}" in
     if [ "\$mode" = gate ]; then
       printf 'run:\n  id: "01G"\n  status: running\ngate:\n  step: review\n  findings[1]{id}:\n    f1\n'
     else
-      printf 'run:\n  id: "01P"\n  status: completed\noutcome: passed\npr: https://example.test/o/r/pull/9\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n'
+      printf 'run:\n  id: "01P"\n  status: completed\n  pr: https://example.test/o/r/pull/9\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n'
     fi ;;
 esac
 exit 0
@@ -2633,7 +2633,7 @@ test_done_with_pr_registers_through_pr_check() {
 case "\${1:-} \${2:-}" in
   "axi run") exit 0 ;;
   "axi status")
-    printf 'run:\n  id: "01OK"\n  status: completed\n  head_sha: %s\noutcome: passed\npr: https://github.com/o/r/pull/42\n' "$sha"
+    printf 'run:\n  id: "01OK"\n  status: completed\n  head_sha: %s\n  pr: https://github.com/o/r/pull/42\noutcome: passed\n' "$sha"
     ;;
 esac
 exit 0
@@ -2665,7 +2665,7 @@ test_pr_registration_retries_once_then_logs_refusal() {
 case "\${1:-} \${2:-}" in
   "axi run") exit 0 ;;
   "axi status")
-    printf 'run:\n  id: "01OK"\n  status: completed\n  head_sha: %s\noutcome: passed\npr: https://github.com/o/r/pull/43\n' "$sha"
+    printf 'run:\n  id: "01OK"\n  status: completed\n  head_sha: %s\n  pr: https://github.com/o/r/pull/43\noutcome: passed\n' "$sha"
     ;;
 esac
 exit 0
@@ -2685,6 +2685,46 @@ EOF2
   stat_line=$(tail -n 1 "$tdir/state/task_reg_retry.status")
   assert_contains "$stat_line" "done [at=" "refusal must leave done line intact: $stat_line"
   pass "PR registration retries once then logs refusal without losing done line"
+}
+
+test_checks_passed_ignores_stray_pr_url_outside_run_block() {
+  local sha tdir last pr_log
+  sha=$(setup_fixture task_green_stray)
+  tdir="$TMP_ROOT/task_green_stray"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run")
+    echo "run-call" >> "$tdir/calls.log"
+    (( \$(wc -l < "$tdir/calls.log") >= 2 )) || exit 0
+    printf 'run:\n  id: "01T"\n  status: running\n  head_sha: %s\n  outcome: checks-passed\n  pr: null\nwarning: retrying fetch\n  pr: https://github.com/stray/repo/pull/1\n' "$sha"
+    ;;
+  "axi status")
+    printf 'run:\n  id: "01T"\n  status: running\n  head_sha: %s\n' "$sha"
+    ;;
+esac
+exit 0
+EOF2
+  cat > "$tdir/bin/pr-check-stub" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/prcheck.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes" "$tdir/bin/pr-check-stub"
+
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_PR_CHECK="$tdir/bin/pr-check-stub" FM_DELIVER_PR_CHECK_RETRY_PAUSE=0 \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=2 \
+    "$DELIVER" task_green_stray run >/dev/null 2>&1 || true
+
+  last=$(tail -n 1 "$tdir/state/task_green_stray.status")
+  assert_not_contains "$last" "stray/repo" "a pr: URL outside the run block must be ignored: $last"
+  assert_not_contains "$last" "checks green" "no run-block URL means no green PR is recorded: $last"
+  pr_log=$(cat "$tdir/prcheck.log" 2>/dev/null || true)
+  assert_not_contains "$pr_log" "stray/repo" "the stray URL must not be registered"
+  pass "checks-passed ignores a stray pr: URL outside the run block"
 }
 
 test_passed_with_step_list_pr_records_run_url() {
@@ -3030,4 +3070,5 @@ fm_test_run \
   test_fix_ladder_wake_failure_does_not_block_park \
   test_checks_passed_with_step_list_pr_prefers_run_url \
   test_checks_passed_ignores_non_url_pr_and_uses_status_fallback \
-  test_passed_with_step_list_pr_records_run_url
+  test_passed_with_step_list_pr_records_run_url \
+  test_checks_passed_ignores_stray_pr_url_outside_run_block

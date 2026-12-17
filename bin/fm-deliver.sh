@@ -42,9 +42,9 @@ dnote() {  # <message>
   printf '%s [fm-deliver] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
 }
 
-# Extract an http(s) PR URL from captured no-mistakes TOON output $1, preferring
-# the `run:` block over step-list lines (where `pr: running|completed` appears)
-# and returning empty for non-URL values.
+# Extract the http(s) PR URL from the `run:` block of captured no-mistakes TOON
+# output $1; step-list lines (`pr: running|completed`) and any `pr:` outside
+# that block are ignored, and the result is empty when the block has no URL.
 nm_pr_url() {  # <toon-output>
   printf '%s\n' "$1" | awk '
     /^run:[ \t]*$/ { in_run=1; next }
@@ -53,12 +53,8 @@ nm_pr_url() {  # <toon-output>
       v = $0
       sub(/^[ \t]*pr:[ \t]*/, "", v)
       gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
-      if (v ~ /^https?:\/\/[^ \t]+$/) {
-        if (in_run) { print v; found=1; exit }
-        if (!fallback) fallback = v
-      }
+      if (in_run && v ~ /^https?:\/\/[^ \t]+$/) { print v; exit }
     }
-    END { if (!found && fallback) print fallback }
   '
 }
 
