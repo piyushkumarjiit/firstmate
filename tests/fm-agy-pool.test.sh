@@ -2792,9 +2792,9 @@ EOF
 EOF
   run_fqd_pool "$fdir" "$fdir/fqd_only_missing.json" --model gemini-4-hydrogen-high -p hello
   [ "$FQD_RC" -eq 0 ] || fail "FQD-missing account test failed ($FQD_RC): $FQD_ERR"
-  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected FQD-missing gpro1 to be eligible as unknown"
-  [ ! -s "$fdir/usage_calls.log" ] || fail "FQD-missing must not call live /usage"
-  pass "FQD handles high-ageSeconds and FQD-missing accounts without live /usage calls"
+  printf '%s\n' "$FQD_ERR" | grep -q "Notice: FQD unavailable; falling back to paced live /usage checks." || fail "empty FQD account list must count as FQD unavailable: $FQD_ERR"
+  [ -s "$fdir/usage_calls.log" ] || fail "empty FQD account list must fall back to live /usage checks"
+  pass "FQD ranks stale-but-known accounts first and treats an empty account list as unavailable"
 }
 
 test_fqd_local_exhaustion_overrides_lagging_fqd() {
@@ -2910,6 +2910,100 @@ EOF
   pass "FQD non-quota ineligibility skips the account without persisting exhaustion"
 }
 
+test_fqd_missing_account_uses_cached_floor_or_live_check() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_missing_floor "gpro1,gpro2")
+  jq -n --arg mr "$FUTURE_WEEKLY" --argjson ra "$(( $(date +%s) + 3600 ))" --argjson ca "$(date +%s)" \
+    '{user: "gpro1", window_start: 1000, reset_at: 0, used_sec: 0, budget_sec: 5400, exhausted: false, quota: {"Gemini Models": {min_pct: 5, reset: $mr, reset_at: $ra, checked_at: $ca}}}' \
+    > "$fdir/state/gpro1.state.json"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 3, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  FM_AGY_USER=gpro1 run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -ne 0 ] || fail "FQD-missing account with cached 5% must not be routed below the 15% floor: $FQD_ERR"
+  [ ! -s "$fdir/agy_calls.log" ] || fail "FQD-missing account below floor must not run agy: $(cat "$fdir/agy_calls.log")"
+  [ ! -s "$fdir/usage_calls.log" ] || fail "cached reading must be used before a live check"
+
+  rm -f "$fdir/state/gpro1.state.json"
+  FM_AGY_USER=gpro1 run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD-missing account with no cached reading must get a live check and route ($FQD_RC): $FQD_ERR"
+  [ "$(cat "$fdir/usage_calls.log")" = gpro1 ] || fail "expected exactly one live /usage check, for gpro1 only: $(cat "$fdir/usage_calls.log")"
+  grep -q '^gpro1[[:space:]]' "$fdir/agy_calls.log" || fail "expected gpro1 routed after live check above floor"
+  pass "FQD-missing account is floor-checked from cache, else by a live check for that account only"
+}
+
+test_fqd_missing_account_ranks_after_known_quota() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_missing_rank "gpro1,gpro2")
+  printf 'gpro1\n' > "$fdir/state/last-active"
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro2", "status": "ok", "operational": true, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 40, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "FQD ranking test failed ($FQD_RC): $FQD_ERR"
+  grep -q '^gpro2[[:space:]]' "$fdir/agy_calls.log" || fail "expected FQD-known gpro2 ahead of FQD-missing sticky gpro1: $(cat "$fdir/agy_calls.log")"
+  [ ! -s "$fdir/usage_calls.log" ] || fail "FQD-known account must be picked without a live check"
+  pass "FQD-missing account ranks after accounts with known FQD quota"
+}
+
+test_quota_source_fqd_mode_is_not_special() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_mode_removed "gpro1")
+  FQD_ERR=$(TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf" \
+    AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=fqd FM_AGY_FQD_URL=off FM_AGY_FQD_CONF=/nonexistent \
+    FM_TEST_USAGE_LOG="$fdir/usage_calls.log" FM_TEST_AGY_LOG="$fdir/agy_calls.log" \
+    FM_TEST_FUTURE_WEEKLY="$FUTURE_WEEKLY" FM_TEST_FUTURE_5H="$FUTURE_5H" \
+    bash "$POOL" --model gemini-4-hydrogen-high -p hello 2>&1 >/dev/null </dev/null) || fail "pool run failed: $FQD_ERR"
+  ! printf '%s\n' "$FQD_ERR" | grep -q "FQD unavailable" || fail "FQD_URL=off is a deliberate opt-out and must not print the unavailable notice: $FQD_ERR"
+  grep -q '"quota_end"' "$fdir/usage.jsonl" || fail "usage log must still record quota_end with direct appends"
+  pass "FM_AGY_QUOTA_SOURCE has only auto and live modes; FQD_URL=off opts out quietly"
+}
+
+test_fqd_fallback_marker_printed_before_select_lock_wait() {
+  local fdir holder pool_pid i seen=0
+  command -v script >/dev/null 2>&1 || { pass "SKIP: script(1) unavailable for pty marker test"; return 0; }
+  fdir=$(make_fqd_pool_fixture fqd_marker_lock "gpro1")
+  cat > "$fdir/run.sh" <<EOF
+#!/usr/bin/env bash
+export TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH"
+export POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf"
+export AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl"
+export FM_AGY_QUOTA_SOURCE=auto FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162"
+export FM_AGY_FQD_CONF=/nonexistent FM_AGY_FQD_CACERT=/nonexistent FM_TEST_CURL_FAIL=1
+export FM_TEST_FUTURE_WEEKLY="$FUTURE_WEEKLY" FM_TEST_FUTURE_5H="$FUTURE_5H"
+exec bash "$POOL" --model gemini-4-hydrogen-high -p hello
+EOF
+  chmod +x "$fdir/run.sh"
+  : > "$fdir/state/select.lock"
+  flock -x "$fdir/state/select.lock" sleep 4 &
+  holder=$!
+  sleep 0.3
+  script -qefc "$fdir/run.sh" "$fdir/pane.txt" </dev/null >/dev/null 2>&1 &
+  pool_pid=$!
+  for i in $(seq 1 25); do
+    if grep -qF "Waiting for account selection (FQD fallback, paced live quota checks)" "$fdir/pane.txt" 2>/dev/null; then
+      seen=1
+      break
+    fi
+    sleep 0.1
+  done
+  kill -0 "$holder" 2>/dev/null || fail "select.lock holder ended before the marker check; test is not observing the lock wait"
+  wait "$holder" 2>/dev/null || true
+  wait "$pool_pid" 2>/dev/null || true
+  [ "$seen" -eq 1 ] || fail "fallback marker must appear while waiting on select.lock: $(cat "$fdir/pane.txt" 2>/dev/null)"
+  pass "FQD fallback marker is printed before blocking on select.lock"
+}
+
 test_fqd_concurrent_launches() {
   local fdir rc1=0 rc2=0
   fdir=$(make_fqd_pool_fixture fqd_concurrent "gpro1,gpro2")
@@ -3014,4 +3108,8 @@ fm_test_run \
   test_fqd_unreachable_fallback \
   test_fqd_unmatched_host_snapshot_falls_back_to_live \
   test_fqd_ineligible_explicit_account_not_persisted_exhausted \
+  test_fqd_missing_account_uses_cached_floor_or_live_check \
+  test_fqd_missing_account_ranks_after_known_quota \
+  test_quota_source_fqd_mode_is_not_special \
+  test_fqd_fallback_marker_printed_before_select_lock_wait \
   test_fqd_concurrent_launches

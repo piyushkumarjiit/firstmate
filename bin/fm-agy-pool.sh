@@ -19,7 +19,7 @@ set -euo pipefail
 #   FM_AGY_STATE_DIR      Shared pool state dir (default /tmp/fm-agy-pool)
 #   FM_AGY_USAGE_LOG      JSONL usage log (default /var/log/firstmate/agy-usage.jsonl)
 #   FM_AGY_MIN_PCT        Minimum remaining pct floor (default 15)
-#   FM_AGY_QUOTA_SOURCE   Quota source mode: auto|fqd|live (default auto)
+#   FM_AGY_QUOTA_SOURCE   Quota source mode: auto|live (default auto)
 #   FM_AGY_FQD_CONF       FQD reporter env file (default /etc/fqd/reporter.env)
 #   FM_AGY_FQD_URL        FQD base URL override (or "off" to disable)
 #   FM_AGY_FQD_HOST       FQD linuxHost filter override
@@ -100,7 +100,7 @@ fi
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
 [[ "$FQD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || FQD_TIMEOUT=3
 case "$FQD_QUOTA_SOURCE" in
-  auto|fqd|live) ;;
+  auto|live) ;;
   *) FQD_QUOTA_SOURCE="auto" ;;
 esac
 TASK_LABEL="${FM_TASK_ID:-${PWD##*/}}"
@@ -418,6 +418,10 @@ fqd_emit_fallback_notice() {
     FQD_FALLBACK_NOTICED=1
     echo "[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks." >&2
   fi
+  fqd_emit_waiting_marker
+}
+
+fqd_emit_waiting_marker() {
   if (( FQD_FALLBACK_MARKER_EMITTED == 0 )) && [[ -t 2 ]]; then
     FQD_FALLBACK_MARKER_EMITTED=1
     echo "[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)..." >&2
@@ -443,9 +447,6 @@ load_fqd_snapshot() {
     host=$(fqd_read_conf_var LINUX_HOST "$FQD_CONF")
   fi
   if [[ "$url" == "off" || -z "$url" ]]; then
-    if [[ "$FQD_QUOTA_SOURCE" == "fqd" ]]; then
-      fqd_emit_fallback_notice
-    fi
     return 0
   fi
   if [[ "$url" =~ ^(https?://[^/]+) ]]; then
@@ -520,7 +521,7 @@ load_fqd_snapshot() {
     FQD_USER_MODELS["$u"]="$models_csv"
   done <<<"$parsed_lines"
 
-  if (( matched == 0 )) && jq -e '[.accounts[] | select(.provider == "antigravity" and .source == "local_linux")] | length > 0' <<<"$resp" >/dev/null 2>&1; then
+  if (( matched == 0 )); then
     fqd_emit_fallback_notice
     return 0
   fi
@@ -739,28 +740,14 @@ query_live_usage_detail() {
   printf '%s\n' "$parsed"
 }
 
-append_usage_log() {
-  local line="$1"
-  [[ -d "$(dirname "$USAGE_LOG")" ]] || return 0
-  local lockfile="${USAGE_LOG}.lock"
-  if command -v flock >/dev/null 2>&1; then
-    (
-      flock -x 9
-      printf '%s\n' "$line" >> "$USAGE_LOG"
-    ) 9>>"$lockfile" 2>/dev/null || printf '%s\n' "$line" >> "$USAGE_LOG" 2>/dev/null || true
-  else
-    printf '%s\n' "$line" >> "$USAGE_LOG" 2>/dev/null || true
-  fi
-}
-
 log_usage_event() {
   local event="$1" account="$2" group="$3" min_pct="$4" reset="$5" wk_pct="$6" wk_reset="$7" fh_pct="$8" fh_reset="$9" decision="${10:-}" source="${11:-}"
   [[ -d "$(dirname "$USAGE_LOG")" ]] || return 0
-  local pct_val="null" wk_val="null" fh_val="null" line
+  local pct_val="null" wk_val="null" fh_val="null"
   [[ "$min_pct" =~ ^[0-9]+$ ]] && pct_val="$min_pct"
   [[ "$wk_pct" =~ ^[0-9]+$ ]] && wk_val="$wk_pct"
   [[ "$fh_pct" =~ ^[0-9]+$ ]] && fh_val="$fh_pct"
-  line=$(jq -nc \
+  jq -nc \
     --arg ts "$(date -Iseconds)" --arg user "$account" \
     --arg model "${ROUTE_MODEL:-default}" --arg task "${FM_TASK_ID:-}" \
     --arg ev "$event" --arg grp "$group" --arg dec "$decision" --arg src "$source" \
@@ -768,8 +755,8 @@ log_usage_event() {
     --argjson pct "$pct_val" --argjson wp "$wk_val" --argjson fp "$fh_val" \
     '{ts: $ts, provider: "google-ai-pro-direct", user: $user, model: $model, task: $task, event: $ev, group: $grp, gemini_min_pct: $pct, reset: $reset, weekly_pct: $wp, weekly_reset: $wr, five_hour_pct: $fp, five_hour_reset: $fr}
      + (if $dec != "" then {decision: $dec} else {} end)
-     + (if $src != "" then {source: $src} else {} end)' 2>/dev/null || true)
-  [[ -n "$line" ]] && append_usage_log "$line"
+     + (if $src != "" then {source: $src} else {} end)' \
+    >> "$USAGE_LOG" 2>/dev/null || true
 }
 
 # Single owner for querying live /usage, persisting quota state, marking low
@@ -889,10 +876,20 @@ check_account_quota() {
     return 0
   fi
 
-  _LIVE_PCT=""
-  _LIVE_RESET=""
-  log_usage_event "usage_check" "$user" "$group" "" "" "" "" "" "" "unknown" "fqd_missing"
-  return 0
+  local c_pct="" c_rst_at=0 c_exh=false c_ca=0 c_rst=""
+  IFS='|' read -r c_pct c_rst_at c_exh c_ca c_rst < <(get_local_state_quota_detail "$user" "$group") || true
+  if [[ "$c_pct" =~ ^[0-9]+$ ]]; then
+    _LIVE_PCT="$c_pct"
+    _LIVE_RESET="$c_rst"
+    if (( c_pct <= MIN_REMAINING_PCT )); then
+      log_usage_event "usage_check" "$user" "$group" "$c_pct" "$c_rst" "" "" "" "" "skip" "fqd_missing"
+      return 2
+    fi
+    log_usage_event "usage_check" "$user" "$group" "$c_pct" "$c_rst" "" "" "" "" "start" "fqd_missing"
+    return 0
+  fi
+  fqd_emit_waiting_marker
+  record_live_quota "$mode" "$user" "$group"
 }
 
 quota_skip_detail() {
@@ -967,7 +964,10 @@ sort_candidates_by_quota() {
     idx=$(( idx + 1 ))
     load=$(account_load "$u")
     IFS='|' read -r pct _ _ < <(get_effective_quota_reading "$u" "$group") || true
-    if (( load >= 1 )); then
+    if (( FQD_ACTIVE == 1 )) && [[ -z "${FQD_USER_PRESENT[$u]+set}" ]]; then
+      [[ "$pct" =~ ^[0-9]+$ ]] || pct=0
+      if (( load >= 1 )); then key=$(( 500 + pct )); else key=$(( 5000 + pct )); fi
+    elif (( load >= 1 )); then
       if [[ "$pct" =~ ^[0-9]+$ ]]; then
         key=$(( 1000 + pct ))
       else
@@ -2202,10 +2202,10 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   select_rc=0
   FQD_SNAPSHOT_LOADED=0
   if [[ "${AGY_ARGS[0]:-}" != models ]]; then
+    load_fqd_snapshot
     exec 8>"$STATE_DIR/select.lock"
     chmod 0666 "$STATE_DIR/select.lock" 2>/dev/null || true
     flock -x 8
-    load_fqd_snapshot
   fi
   selection=$(select_pool_user 8>&-) || select_rc=$?
   if [[ -n "$selection" ]]; then
@@ -2336,13 +2336,13 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   AFTER_PCT=$(get_remaining_pct "$SELECTED_USER")
 
   if [[ -d "$(dirname "$USAGE_LOG")" ]]; then
-    summary_line=$(jq -nc \
+    jq -nc \
       --arg ts "$(date -Iseconds)" --arg user "$SELECTED_USER" \
       --arg model "${ROUTE_MODEL:-default}" --arg task "$TASK_LABEL" \
       --argjson dur "$DURATION" --argjson rc "$EXIT_CODE" \
       --argjson pct "$AFTER_PCT" --argjson quota "$HIT_QUOTA" \
-      '{ts: $ts, provider: "google-ai-pro-direct", user: $user, model: $model, task: $task, duration_sec: $dur, exit_code: $rc, est_remaining_pct: $pct, quota_hit: $quota}' 2>/dev/null || true)
-    [[ -n "$summary_line" ]] && append_usage_log "$summary_line"
+      '{ts: $ts, provider: "google-ai-pro-direct", user: $user, model: $model, task: $task, duration_sec: $dur, exit_code: $rc, est_remaining_pct: $pct, quota_hit: $quota}' \
+      >> "$USAGE_LOG" 2>/dev/null || true
   fi
 
   if [[ "$QUOTA_LOG_MATCH" == "true" && "$IS_INTERACTIVE" -eq 0 && -z "$EXPLICIT_USER" && "${AGY_ARGS[0]:-}" != models ]]; then
