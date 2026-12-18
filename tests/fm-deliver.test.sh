@@ -3010,10 +3010,16 @@ if [[ "\${1:-} \${2:-}" == "axi status" ]]; then
   cat <<'TOON'
 run:
   id: "01CI"
+  branch: fm/task_ci_open
   status: running
-  head_sha: "$sha"
+  head: "$sha"
   pr: "https://example.test/o/r/pull/88"
-  ci: running
+  findings: none
+  steps[4]{step,status,findings,duration_ms}:
+    intent,completed,0,0
+    review,completed,0,0
+    push,completed,0,0
+    ci,running,0,0
 TOON
 fi
 exit 0

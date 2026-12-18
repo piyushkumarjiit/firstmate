@@ -102,7 +102,7 @@ maybe_record_open_pr() {  # <wt> <status_toon>
   [[ -n "$status_toon" ]] || return 0
   open_pr=$(nm_pr_url "$status_toon")
   gate_step=$(awk '/^gate:/{flag=1;next}/^[^ ]/{flag=0}flag && /^[[:space:]]+step:/{print $2; exit}' <<<"$status_toon")
-  if [[ -n "$open_pr" ]] && { grep -Eq '^[[:space:]]*(ci:[[:space:]]*running|ci,[[:space:]]*"?running"?[[:space:]]*,|status:[[:space:]]*"?ci"?[[:space:]]*$)' <<<"$status_toon" || [[ "$gate_step" == "ci" ]]; }; then
+  if [[ -n "$open_pr" ]] && { grep -Eq '^[[:space:]]*(ci,[[:space:]]*"?running"?[[:space:]]*,|status:[[:space:]]*"?ci"?[[:space:]]*$)' <<<"$status_toon" || [[ "$gate_step" == "ci" ]]; }; then
     open_head=$(fm_nm_field "$status_toon" head_sha | tr -d '"'"'")
     [[ -n "$open_head" ]] || open_head=$(wt_git "$wt" rev-parse HEAD 2>/dev/null || true)
   else
