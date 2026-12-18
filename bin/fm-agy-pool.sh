@@ -918,8 +918,8 @@ check_account_quota() {
     return 0
   fi
 
-  local c_pct="" c_rst_at=0 c_exh=false c_ca=0 c_rst=""
-  IFS='|' read -r c_pct c_rst_at c_exh c_ca c_rst < <(get_local_state_quota_detail "$user" "$group") || true
+  local c_pct="" c_rst=""
+  IFS='|' read -r c_pct _ _ _ c_rst < <(get_local_state_quota_detail "$user" "$group") || true
   if [[ "$c_pct" =~ ^[0-9]+$ ]]; then
     _LIVE_PCT="$c_pct"
     _LIVE_RESET="$c_rst"
