@@ -6260,6 +6260,8 @@ opencode2_wait_for_delivery() {
 AGY_TRUST_DIALOG='Do you trust the contents of this project?'
 AGY_TRUST_ANSWERED=0
 AGY_WAIT_SECS=120
+AGY_FALLBACK_WAITED=0
+AGY_LAST_PANE=""
 
 agy_capture() {
   fm_backend_rendered_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
@@ -6276,35 +6278,74 @@ agy_pane_is_working() {  # <plain-pane-capture>
   return 1
 }
 
-# The default wait is 120s because pool launches are paced; FM_AGY_READY_POLLS
-# remains an optional poll-count cap when set.
+# Default wait is 120s (FM_AGY_READY_TIMEOUT); extends up to FM_AGY_SELECT_TIMEOUT
+# (default 900s) while a pool launch pane shows the FQD-fallback waiting marker.
+# FM_AGY_READY_POLLS remains an optional poll-count cap when set.
 agy_wait_for_working() {
   local pane i=0 max=${FM_AGY_READY_POLLS:-} interval=${FM_AGY_POLL_INTERVAL:-0.5}
-  local timeout=${FM_AGY_READY_TIMEOUT:-120} deadline
+  local timeout=${FM_AGY_READY_TIMEOUT:-120} select_timeout=${FM_AGY_SELECT_TIMEOUT:-900}
+  local deadline select_deadline in_fallback=0 was_fallback=0
   case "$timeout" in
     ''|0|*[!0-9]*) timeout=120 ;;
   esac
+  case "$select_timeout" in
+    ''|0|*[!0-9]*) select_timeout=900 ;;
+  esac
   AGY_WAIT_SECS=$timeout
+  AGY_FALLBACK_WAITED=0
+  AGY_LAST_PANE=""
+  AGY_POOL_ERROR=""
   deadline=$((SECONDS + timeout))
-  while [ "$SECONDS" -lt "$deadline" ]; do
+  select_deadline=$((SECONDS + select_timeout))
+  while :; do
+    if [ "$in_fallback" -eq 1 ]; then
+      [ "$SECONDS" -lt "$select_deadline" ] || break
+    else
+      [ "$SECONDS" -lt "$deadline" ] || break
+    fi
     if [ -n "$max" ] && [ "$i" -ge "$max" ]; then
       break
     fi
     pane=$(agy_capture)
-    if agy_pane_shows_trust_dialog "$pane"; then
-      if [ "$AGY_TRUST_ANSWERED" -eq 0 ]; then
-        spawn_send_key "$T" Enter
-        AGY_TRUST_ANSWERED=1
+    AGY_LAST_PANE=$pane
+    if ! printf '%s\n' "$pane" | grep -qF "Routing model"; then
+      AGY_POOL_ERROR=$(printf '%s\n' "$pane" | grep -F "[fm-agy-pool] ERROR:" | tail -n 1)
+      [ -z "$AGY_POOL_ERROR" ] || return 1
+    fi
+    if printf '%s\n' "$pane" | grep -qF "Waiting for account selection (FQD fallback, paced live quota checks)" \
+      && ! printf '%s\n' "$pane" | grep -qF "Routing model"; then
+      in_fallback=1
+      was_fallback=1
+      AGY_FALLBACK_WAITED=1
+      AGY_WAIT_SECS=$select_timeout
+    else
+      if [ "$in_fallback" -eq 1 ]; then
+        in_fallback=0
+        deadline=$((SECONDS + timeout))
+        AGY_WAIT_SECS=$timeout
       fi
-    elif [ "$AGY_TRUST_PREREGISTERED" -eq 1 ] || [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
-      agy_pane_is_working "$pane" && return 0
+      if agy_pane_shows_trust_dialog "$pane"; then
+        if [ "$AGY_TRUST_ANSWERED" -eq 0 ]; then
+          spawn_send_key "$T" Enter
+          AGY_TRUST_ANSWERED=1
+        fi
+      elif [ "$AGY_TRUST_PREREGISTERED" -eq 1 ] || [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
+        agy_pane_is_working "$pane" && return 0
+      fi
     fi
     i=$((i + 1))
     if [ -n "$max" ] && [ "$i" -ge "$max" ]; then
       break
     fi
-    [ "$SECONDS" -ge "$deadline" ] || sleep "$interval"
+    if [ "$in_fallback" -eq 1 ]; then
+      [ "$SECONDS" -ge "$select_deadline" ] || sleep "$interval"
+    else
+      [ "$SECONDS" -ge "$deadline" ] || sleep "$interval"
+    fi
   done
+  if [ "$was_fallback" -eq 1 ] && [ "$in_fallback" -eq 1 ]; then
+    AGY_WAIT_SECS=$select_timeout
+  fi
   return 1
 }
 
@@ -8611,7 +8652,13 @@ if [ "$HARNESS" = opencode ] && [ "$OPENCODE_MAJOR" -ge 2 ]; then
 fi
 if [ "$HARNESS" = agy ]; then
   if ! agy_wait_for_working; then
-    if [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
+    if [ -n "${AGY_POOL_ERROR:-}" ]; then
+      agy_spawn_fail "agy pool account selection failed in window $T: ${AGY_POOL_ERROR#*ERROR: }"
+    elif [ "${AGY_FALLBACK_WAITED:-0}" -eq 1 ] \
+      && printf '%s\n' "${AGY_LAST_PANE:-}" | grep -qF "Waiting for account selection (FQD fallback, paced live quota checks)" \
+      && ! printf '%s\n' "${AGY_LAST_PANE:-}" | grep -qF "Routing model"; then
+      agy_spawn_fail "agy pool account selection timed out in FQD-fallback live quota queue in window $T (waited ${AGY_WAIT_SECS}s)"
+    elif [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
       agy_spawn_fail "agy did not start processing its brief after the folder-trust dialog was answered in window $T (waited ${AGY_WAIT_SECS}s)"
     elif [ "$AGY_TRUST_PREREGISTERED" -eq 1 ]; then
       agy_spawn_fail "agy did not start processing its brief in the pre-trusted worktree in window $T (waited ${AGY_WAIT_SECS}s)"

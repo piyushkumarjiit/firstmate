@@ -37,6 +37,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+export FM_AGY_QUOTA_SOURCE=live
+export FM_AGY_FQD_URL=off
 
 # bin/fm-harness.sh checks verified ENV markers before ancestry. A suite run
 # from inside another harness inherits those markers, which outrank the fake
@@ -1462,6 +1464,120 @@ test_agy_start_wait_timeout_message_names_seconds() {
   pass "fm-spawn: agy start wait timeout message appends waited seconds"
 }
 
+test_agy_fqd_fallback_wait_extends_and_times_out_distinctly() {
+  local id rec out rc count_file real_tmux
+  id="agy-fqd-wait-ok-$$"
+  rec=$(make_agy_spawn_case fqdwaitok "$id")
+  read_agy_spawn_record "$rec"
+  count_file="$CASE_DIR/capture.count"
+  printf '0\n' > "$count_file"
+  real_tmux="$CASE_DIR/tmux-real"
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ]; then
+  n=\$(cat "$count_file")
+  n=\$((n + 1))
+  printf '%s\n' "\$n" > "$count_file"
+  if [ "\$n" -le 12 ]; then
+    printf '[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.\n[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...\n'
+  elif [ "\$n" -le 14 ]; then
+    printf '[fm-agy-pool] Routing model '\''gemini-3.8-flash-low'\'' to '\''gpro1'\'' (80%% remaining, floor=15%%)...\n'
+  else
+    printf 'Generating...\n└ Tip: press f to see the full diff.\n\nesc to cancel                                Gemini 3.8 Flash · low\n'
+  fi
+  exit 0
+fi
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  rc=0
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_POLL_INTERVAL=0.2 FM_AGY_READY_TIMEOUT=2 FM_AGY_SELECT_TIMEOUT=6 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  expect_code 0 "$rc" "FQD fallback wait must extend past FM_AGY_READY_TIMEOUT and succeed once routing starts ($out)"
+
+  id="agy-fqd-wait-fail-$$"
+  rec=$(make_agy_spawn_case fqdwaitfail "$id")
+  read_agy_spawn_record "$rec"
+  real_tmux="$CASE_DIR/tmux-real"
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ]; then
+  printf '[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...\n'
+  exit 0
+fi
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  rc=0
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_POLL_INTERVAL=0.1 FM_AGY_READY_TIMEOUT=1 FM_AGY_SELECT_TIMEOUT=2 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "stuck FQD fallback wait must fail on FM_AGY_SELECT_TIMEOUT"
+  assert_contains "$out" "agy pool account selection timed out in FQD-fallback live quota queue" \
+    "FQD fallback timeout must emit distinct message"
+  assert_contains "$out" "(waited 2s)" "FQD fallback timeout message must name FM_AGY_SELECT_TIMEOUT seconds"
+  pass "fm-spawn: FQD fallback waiting marker extends wait under FM_AGY_SELECT_TIMEOUT and fails distinctly"
+}
+
+test_agy_fqd_fallback_wait_stops_on_pool_selection_error() {
+  local id rec out rc real_tmux start elapsed
+  id="agy-fqd-wait-err-$$"
+  rec=$(make_agy_spawn_case fqdwaiterr "$id")
+  read_agy_spawn_record "$rec"
+  real_tmux="$CASE_DIR/tmux-real"
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ]; then
+  printf '[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...\n[fm-agy-pool] ERROR: No eligible account for model gemini-3.8-flash-low above 15%% remaining quota.\n'
+  exit 0
+fi
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  rc=0
+  start=$SECONDS
+  out=$(env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_POLL_INTERVAL=0.1 FM_AGY_READY_TIMEOUT=1 FM_AGY_SELECT_TIMEOUT=30 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low 2>&1) || rc=$?
+  elapsed=$((SECONDS - start))
+  [ "$rc" -ne 0 ] || fail "pool selection error must fail the spawn"
+  [ "$elapsed" -lt 20 ] || fail "pool selection error must not wait out FM_AGY_SELECT_TIMEOUT (took ${elapsed}s)"
+  assert_contains "$out" "agy pool account selection failed" "pool selection error must be reported"
+  assert_contains "$out" "No eligible account" "pool selection error detail must be surfaced"
+  pass "fm-spawn: pool selection ERROR ends the FQD-fallback wait with the real error"
+}
+
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring
 test_agy_pool_routes_scout_and_local_only_through_the_launcher
@@ -1471,3 +1587,5 @@ test_agy_spawn_beyond_pool_capacity_exits_75_before_any_pane
 test_agy_pool_home_keeps_plain_launcher_for_a_secondmate_and_refuses_account
 test_agy_start_wait_default_outlasts_old_30s_window
 test_agy_start_wait_timeout_message_names_seconds
+test_agy_fqd_fallback_wait_extends_and_times_out_distinctly
+test_agy_fqd_fallback_wait_stops_on_pool_selection_error
