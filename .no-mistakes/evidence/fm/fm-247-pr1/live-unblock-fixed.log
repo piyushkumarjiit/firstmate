@@ -1,0 +1,7 @@
+=== FIXED helper, live lab: before
+13:- [ ] missing-call - Call blocked by missing dep blocked-by: nonexistent-dep (repo: alpha) (kind: captain) (hold: decide later) (hold-kind: captain)
+18:- [ ] dep-three - Dep three blocked-by: gate-a blocked-by: gate-b (kind: ship) (since 2026-12-18)
+rc=0
+=== after (gate-a Done edge removed, open gate-b and unrelated missing-call kept)
+13:- [ ] missing-call - Call blocked by missing dep blocked-by: nonexistent-dep (repo: alpha) (kind: captain) (hold: decide later) (hold-kind: captain)
+18:- [ ] dep-three - Dep three blocked-by: gate-b (kind: ship) (since 2026-12-18)

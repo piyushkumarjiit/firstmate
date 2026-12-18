@@ -1,0 +1,34 @@
+{
+  "in_flight": [
+    {
+      "id": "ci-ship",
+      "state": "unknown"
+    },
+    {
+      "id": "held-work",
+      "state": "working"
+    }
+  ],
+  "decisions_open": [
+    "held-ci",
+    "held-work",
+    "fresh-newer",
+    "archived-call",
+    "fresh-older",
+    "due-a"
+  ],
+  "holds_summary": {
+    "total": 9,
+    "live": 6,
+    "blocked": 1,
+    "dated": 1,
+    "aged": 1
+  },
+  "recorded_prs": [
+    {
+      "id": "ci-ship",
+      "url": "https://github.com/example/repo/pull/99",
+      "state": "ci-pending"
+    }
+  ]
+}

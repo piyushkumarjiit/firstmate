@@ -1,0 +1,8 @@
+=== BEFORE FIX (HEAD bin/fm-teardown.sh)
+exit=1
+ok - teardown silently clears blocked-by on open dependent tasks after closing
+not ok - teardown must remove the closed task's blocked-by edge: - [ ] dep-two - Dependent with two blockers blocked-by: task-x1 blocked-by: other-gate (kind: ship) (since 2026-12-18)
+=== AFTER FIX
+exit=0
+ok - teardown silently clears blocked-by on open dependent tasks after closing
+ok - teardown removes only the closed task's blocked-by edge and keeps other blockers

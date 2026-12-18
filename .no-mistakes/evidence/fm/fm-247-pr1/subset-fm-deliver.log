@@ -1,0 +1,6 @@
+1..3
+ok - mid-CI pr_open= is recorded in meta without writing pr= or altering capacity
+ok - pr_open= is cleared once the run is no longer in CI
+ok - pr_open= stays recorded through a CI fix round
+FM_TEST_COMPLETE
+exit=0

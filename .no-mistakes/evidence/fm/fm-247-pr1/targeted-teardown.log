@@ -1,0 +1,10 @@
+released task-x1: 0 agy process(es)
+ok - force teardown on a merged PR preserves (merged ...)
+released task-x1: 0 agy process(es)
+ok - force teardown on a closed PR records discarded note with URL and excludes it from landed[]
+released task-x1: 0 agy process(es)
+ok - force teardown on unreadable forge records unverified discarded note and excludes from landed[]
+released task-x1: 0 agy process(es)
+DEP-ROW-AFTER-TEARDOWN: - [ ] dep-queued - Dependent queued task (kind: ship) (since 2026-12-18)
+TEARDOWN-STDOUT-UNBLOCK-MENTIONS: 3
+ok - teardown silently clears blocked-by on open dependent tasks after closing

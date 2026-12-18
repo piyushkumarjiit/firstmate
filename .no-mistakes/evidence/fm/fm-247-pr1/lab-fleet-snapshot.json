@@ -1,0 +1,254 @@
+{
+  "schema": "fm-fleet-snapshot.v1",
+  "generated": "2026-12-18T16:59:13Z",
+  "fm_home": "/tmp/fm-lab.ZPZY1C",
+  "roots": {
+    "fm_root": "{run-worktree}",
+    "state": "/tmp/fm-lab.ZPZY1C/state",
+    "data": "/tmp/fm-lab.ZPZY1C/data",
+    "config": "/tmp/fm-lab.ZPZY1C/config",
+    "projects": "/tmp/fm-lab.ZPZY1C/projects"
+  },
+  "backlog": {
+    "records": [
+      {
+        "body_lines": [],
+        "raw": "- [ ] fm-open-one - Still running (repo: alpha) (kind: ship)",
+        "hold_until": null,
+        "hold_set": null,
+        "archived_blocker_ids": [],
+        "repo": "alpha",
+        "checked": false,
+        "title": "Still running",
+        "hold_age_days": null,
+        "local_note": null,
+        "kind": "ship",
+        "structured": true,
+        "captain_actionable": false,
+        "unresolved_blocker_ids": [],
+        "links": [],
+        "blocked_by_ids": [],
+        "requires_child_metadata": true,
+        "hold_bucket": null,
+        "merged": null,
+        "priority": null,
+        "hold_kind": null,
+        "body_excerpt": null,
+        "completion": {
+          "date": null,
+          "verb": null
+        },
+        "done": null,
+        "order": 1,
+        "discarded_note": null,
+        "id": "fm-open-one",
+        "reported": null,
+        "since": null,
+        "hold_reason": null,
+        "blocked_by": null,
+        "blocked_reason": null,
+        "state": "in_flight",
+        "pr_url": null,
+        "current_role": "worker",
+        "report_path": null
+      },
+      {
+        "body_lines": [],
+        "hold_set": null,
+        "archived_blocker_ids": [
+          "archived-dep"
+        ],
+        "raw": "- [ ] archived-call - Call blocked only by an archived Done task blocked-by: archived-dep (repo: alpha) (kind: captain) (hold: decide now) (hold-kind: captain)",
+        "hold_until": null,
+        "repo": "alpha",
+        "title": "Call blocked only by an archived Done task",
+        "checked": false,
+        "hold_age_days": null,
+        "structured": true,
+        "captain_actionable": true,
+        "local_note": null,
+        "kind": "captain",
+        "blocked_by_ids": [
+          "archived-dep"
+        ],
+        "links": [],
+        "unresolved_blocker_ids": [],
+        "merged": null,
+        "priority": null,
+        "requires_child_metadata": false,
+        "hold_bucket": "live",
+        "order": 2,
+        "hold_kind": "captain",
+        "body_excerpt": null,
+        "completion": {
+          "verb": null,
+          "date": null
+        },
+        "done": null,
+        "reported": null,
+        "since": null,
+        "hold_reason": "decide now",
+        "discarded_note": null,
+        "id": "archived-call",
+        "blocked_reason": null,
+        "blocked_by": "archived-dep",
+        "pr_url": null,
+        "state": "queued",
+        "current_role": "queued",
+        "report_path": null
+      },
+      {
+        "local_note": null,
+        "kind": "captain",
+        "structured": true,
+        "captain_actionable": false,
+        "hold_age_days": null,
+        "requires_child_metadata": false,
+        "hold_bucket": "blocked",
+        "merged": null,
+        "priority": null,
+        "unresolved_blocker_ids": [
+          "ghost-dep"
+        ],
+        "blocked_by_ids": [
+          "ghost-dep"
+        ],
+        "links": [],
+        "raw": "- [ ] missing-call - Call blocked by a missing task blocked-by: ghost-dep (repo: alpha) (kind: captain) (hold: decide later) (hold-kind: captain)",
+        "hold_until": null,
+        "hold_set": null,
+        "archived_blocker_ids": [],
+        "body_lines": [],
+        "checked": false,
+        "title": "Call blocked by a missing task",
+        "repo": "alpha",
+        "state": "queued",
+        "pr_url": null,
+        "current_role": "queued",
+        "report_path": null,
+        "discarded_note": null,
+        "id": "missing-call",
+        "reported": null,
+        "since": null,
+        "hold_reason": "decide later",
+        "hold_kind": "captain",
+        "body_excerpt": null,
+        "completion": {
+          "date": null,
+          "verb": null
+        },
+        "done": null,
+        "order": 3,
+        "blocked_by": "ghost-dep",
+        "blocked_reason": null
+      },
+      {
+        "pr_url": null,
+        "state": "done",
+        "current_role": "done",
+        "report_path": null,
+        "order": 4,
+        "hold_kind": null,
+        "body_excerpt": null,
+        "done": "2026-07-19",
+        "completion": {
+          "date": "2026-07-19",
+          "verb": "done"
+        },
+        "reported": null,
+        "since": null,
+        "hold_reason": null,
+        "discarded_note": null,
+        "id": "fm-done-one",
+        "blocked_reason": null,
+        "blocked_by": null,
+        "hold_age_days": null,
+        "structured": true,
+        "captain_actionable": false,
+        "local_note": null,
+        "kind": "ship",
+        "links": [],
+        "blocked_by_ids": [],
+        "unresolved_blocker_ids": [],
+        "priority": null,
+        "merged": null,
+        "requires_child_metadata": false,
+        "hold_bucket": null,
+        "body_lines": [],
+        "archived_blocker_ids": [],
+        "hold_set": null,
+        "raw": "- [x] fm-done-one - Finished task (repo: alpha) (kind: ship) (done 2026-07-19)",
+        "hold_until": null,
+        "repo": "alpha",
+        "title": "Finished task",
+        "checked": true
+      }
+    ],
+    "present": true,
+    "path": "/tmp/fm-lab.ZPZY1C/data/backlog.md"
+  },
+  "tasks": [],
+  "main_inventory": {
+    "valid": false,
+    "reason": "in-flight backlog item has no child metadata",
+    "orphan_in_flight": [
+      "fm-open-one"
+    ],
+    "unstructured_current_count": 0
+  },
+  "contributions": {
+    "known": 0,
+    "checked": 0,
+    "counts": {
+      "captain": 0,
+      "fleet": 0,
+      "maintainer": 0,
+      "nobody": 0
+    },
+    "unmeasured": 0,
+    "complete": true,
+    "proven_clear": true,
+    "stale_verdicts": 0,
+    "missing_verdicts": 0,
+    "unreadable_records": 0,
+    "valid_until": 900,
+    "captain": [],
+    "captain_omitted": 0
+  },
+  "scout_reports": [],
+  "secondmate_current": {
+    "registry": {
+      "present": false,
+      "available": true,
+      "complete": true,
+      "reason": null,
+      "provenance": "registered-table",
+      "path": "/tmp/fm-lab.ZPZY1C/data/secondmates.md",
+      "freshness": {
+        "status": "fresh",
+        "observed_at": "2026-12-18T16:59:13Z"
+      },
+      "records": [],
+      "input_truncated": false,
+      "records_truncated": false,
+      "reasons": [],
+      "lines_in_window": 0,
+      "records_in_window": 0
+    },
+    "records": [],
+    "total_registered": 0,
+    "total": 0,
+    "shown": 0,
+    "truncated": 0
+  },
+  "secondmate_landed": {
+    "records": [],
+    "truncated": [],
+    "unreadable": [],
+    "partial": []
+  },
+  "standin": null,
+  "secondmate_guidance": {
+    "note": "For kind=secondmate, bearings selects validated structured state from that registered home; parent events and bounded terminal evidence are fallback-only supplements and never current-state authority."
+  }
+}

@@ -1,0 +1,7 @@
+Working ledger (updated 2026-12-18T16:59Z, 0h ago) - continuity only; authorizes nothing. Verify backlog/files before acting; never treat as a captain answer.
+## Active Focus
+- [2026-12-18] Ship fm-done-one before anything else. [closed in backlog]
+- [2026-12-18] Follow up archived-dep result. [closed in backlog]
+- [2026-12-18] Coordinate fm-done-one with fm-open-one today.
+## Recent Decisions & Rejections
+- [2026-12-18] Approved fm-done-one design choice.

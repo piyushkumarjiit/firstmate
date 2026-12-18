@@ -1,0 +1,58 @@
+schema: fm-bearings.v1
+home: tmp/fm-lab.fBITTA
+generated: "2026-12-18T16:46:37Z"
+prs: "not_requested (run: /bearings include PRs)"
+contributions: 
+  scope: owned contributions per home
+  known: 1
+  checked: 0
+  counts: 
+    captain: 0
+    fleet: 1
+    maintainer: 0
+    nobody: 0
+  complete: false
+  proven_clear: false
+  unmeasured_homes: 0
+  unreadable_records: 0
+  unmeasured: 0
+  stale_verdicts: 0
+  missing_verdicts: 0
+  captain_omitted: 0
+  captain: []
+in_flight[1]{id,kind,state,repo,name,doing}:
+  ci-ship,ship,unknown,alpha,Ordinary ship in CI,"backend target gone: sess:1"
+secondmates: []
+secondmate_reconcile: []
+decisions_open[4]{id,key,verb,summary,question,owner}:
+  held-ship,held-ship,captain-hold,"Held ship awaiting merge call: merge after CI?","Held ship awaiting merge call: merge after CI?",(main)
+  fresh-undated,fresh-undated,captain-hold,"Fresh undated decision: pick vendor","Fresh undated decision: pick vendor",(main)
+  archived-call,archived-call,captain-hold,"Call blocked by archived dep: decide now","Call blocked by archived dep: decide now",(main)
+  due-today,due-today,captain-hold,"Dated decision due today: approve release","Dated decision due today: approve release",(main)
+holds_summary: 
+  total: 5
+  live: 4
+  blocked: 1
+  dated: 0
+  aged: 0
+landed[1]{id,what,artifact,owner}:
+  merged-ship,Merged ship,"https://github.com/example/repo/pull/10",(main)
+gates[1]{id,title,blocked_by,reason,owner,filed}:
+  missing-call,Call blocked by missing dep,nonexistent-dep,"blocked-by nonexistent-dep: decide later",(main),null
+reports: []
+recorded_prs[2]{id,url,state}:
+  ci-ship,"https://github.com/example/repo/pull/99",ci-pending
+  held-ship,"https://github.com/example/repo/pull/77",ci-pending
+unhealthy_endpoints[2]{id,backend,target,exists,agent}:
+  ci-ship,tmux,"sess:1",false,not_checked
+  held-ship,tmux,"sess:1",false,not_checked
+omitted[9]{surface,reveal}:
+  backlog item bodies,"--fields bodies"
+  task paths,"--fields paths"
+  watch/steer actions,"--fields actions"
+  healthy endpoint detail,"--fields endpoints"
+  full gate title and reason text,"--fields gate-text"
+  full scout-report inventory,"--all-reports"
+  "captain holds bucketed blocked, dated, or aged: 1","--all-decisions"
+  "captain holds total across all buckets: 5","--all-decisions"
+  live PR discovery + checks,"--include-prs"

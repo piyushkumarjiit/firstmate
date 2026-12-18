@@ -1,0 +1,5 @@
+1..3
+ok - archived done blockers resolve via done-archive.md without weakening missing-blocker checks
+ok - unreadable contributions.json degrades gracefully with omitted[] disclosure
+ok - secondmate summary ranks captain holds before slicing and counts untruncated buckets
+FM_TEST_COMPLETE

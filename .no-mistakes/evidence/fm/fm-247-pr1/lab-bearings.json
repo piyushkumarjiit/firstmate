@@ -1,0 +1,206 @@
+{
+  "schema": "fm-bearings.v1",
+  "home": "tmp/fm-lab.ZPZY1C",
+  "generated": "2026-07-25T12:00:00Z",
+  "prs": "not_requested (run: /bearings include PRs)",
+  "contributions": {
+    "scope": "owned contributions per home",
+    "known": 0,
+    "checked": 0,
+    "counts": {
+      "captain": 0,
+      "fleet": 0,
+      "maintainer": 0,
+      "nobody": 0
+    },
+    "complete": true,
+    "proven_clear": true,
+    "unmeasured_homes": 0,
+    "unreadable_records": 0,
+    "unmeasured": 0,
+    "stale_verdicts": 0,
+    "missing_verdicts": 0,
+    "captain_omitted": 0,
+    "captain": []
+  },
+  "in_flight": [
+    {
+      "id": "ci-ship",
+      "kind": "ship",
+      "state": "unknown",
+      "repo": "alpha",
+      "name": "Ship mid CI",
+      "doing": "backend unreachable (tmux endpoint state: ambiguous)"
+    },
+    {
+      "id": "held-work",
+      "kind": "ship",
+      "state": "working",
+      "repo": "alpha",
+      "name": "Held ship still actively working",
+      "doing": "validating (running)"
+    }
+  ],
+  "secondmates": [],
+  "secondmate_reconcile": [],
+  "decisions_open": [
+    {
+      "id": "held-ci",
+      "key": "held-ci",
+      "verb": "captain-hold",
+      "summary": "Held ship whose PR is in CI: merge?",
+      "question": "Held ship whose PR is in CI: merge?",
+      "owner": "(main)"
+    },
+    {
+      "id": "held-work",
+      "key": "held-work",
+      "verb": "captain-hold",
+      "summary": "Held ship still actively working: review?",
+      "question": "Held ship still actively working: review?",
+      "owner": "(main)"
+    },
+    {
+      "id": "fresh-newer",
+      "key": "fresh-newer",
+      "verb": "captain-hold",
+      "summary": "Fresh undated newer: pick B",
+      "question": "Fresh undated newer: pick B",
+      "owner": "(main)"
+    },
+    {
+      "id": "archived-call",
+      "key": "archived-call",
+      "verb": "captain-hold",
+      "summary": "Hold blocked only by archived Done task: decide now",
+      "question": "Hold blocked only by archived Done task: decide now",
+      "owner": "(main)"
+    },
+    {
+      "id": "fresh-older",
+      "key": "fresh-older",
+      "verb": "captain-hold",
+      "summary": "Fresh undated older: pick A",
+      "question": "Fresh undated older: pick A",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-a",
+      "key": "due-a",
+      "verb": "captain-hold",
+      "summary": "Dated live hold due today: revisit",
+      "question": "Dated live hold due today: revisit",
+      "owner": "(main)"
+    }
+  ],
+  "holds_summary": {
+    "total": 9,
+    "live": 6,
+    "blocked": 1,
+    "dated": 1,
+    "aged": 1
+  },
+  "landed": [
+    {
+      "id": "fm-done-one",
+      "what": "Finished task",
+      "artifact": "-",
+      "owner": "(main)"
+    }
+  ],
+  "gates": [
+    {
+      "id": "blocked-one",
+      "title": "Blocked hold",
+      "blocked_by": "ghost-dep",
+      "reason": "blocked-by ghost-dep: choose",
+      "owner": "(main)",
+      "filed": null
+    },
+    {
+      "id": "dated-one",
+      "title": "Future dated hold",
+      "blocked_by": "-",
+      "reason": "until 2026-08-10: later",
+      "owner": "(main)",
+      "filed": null
+    },
+    {
+      "id": "aged-one",
+      "title": "Aged hold",
+      "blocked_by": "-",
+      "reason": "held 54d: old",
+      "owner": "(main)",
+      "filed": null
+    }
+  ],
+  "reports": [],
+  "recorded_prs": [
+    {
+      "id": "ci-ship",
+      "url": "https://github.com/example/repo/pull/99",
+      "state": "ci-pending"
+    }
+  ],
+  "unhealthy_endpoints": [
+    {
+      "id": "ci-ship",
+      "backend": "tmux",
+      "target": "lab:3",
+      "exists": false,
+      "agent": "not_checked"
+    },
+    {
+      "id": "held-ci",
+      "backend": "tmux",
+      "target": "lab:1",
+      "exists": false,
+      "agent": "not_checked"
+    },
+    {
+      "id": "held-work",
+      "backend": "tmux",
+      "target": "lab:2",
+      "exists": false,
+      "agent": "not_checked"
+    }
+  ],
+  "omitted": [
+    {
+      "surface": "backlog item bodies",
+      "reveal": "--fields bodies"
+    },
+    {
+      "surface": "task paths",
+      "reveal": "--fields paths"
+    },
+    {
+      "surface": "watch/steer actions",
+      "reveal": "--fields actions"
+    },
+    {
+      "surface": "healthy endpoint detail",
+      "reveal": "--fields endpoints"
+    },
+    {
+      "surface": "full gate title and reason text",
+      "reveal": "--fields gate-text"
+    },
+    {
+      "surface": "full scout-report inventory",
+      "reveal": "--all-reports"
+    },
+    {
+      "surface": "captain holds bucketed blocked, dated, or aged: 3",
+      "reveal": "--all-decisions"
+    },
+    {
+      "surface": "captain holds total across all buckets: 9",
+      "reveal": "--all-decisions"
+    },
+    {
+      "surface": "live PR discovery + checks",
+      "reveal": "--include-prs"
+    }
+  ]
+}

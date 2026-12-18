@@ -1,0 +1,44 @@
+{
+  "id": "fm-open-one",
+  "state": "in_flight",
+  "current_role": "worker",
+  "blocked_by_ids": [],
+  "unresolved_blocker_ids": [],
+  "archived_blocker_ids": [],
+  "hold_bucket": null
+}
+{
+  "id": "archived-call",
+  "state": "queued",
+  "current_role": "queued",
+  "blocked_by_ids": [
+    "archived-dep"
+  ],
+  "unresolved_blocker_ids": [],
+  "archived_blocker_ids": [
+    "archived-dep"
+  ],
+  "hold_bucket": "live"
+}
+{
+  "id": "missing-call",
+  "state": "queued",
+  "current_role": "queued",
+  "blocked_by_ids": [
+    "ghost-dep"
+  ],
+  "unresolved_blocker_ids": [
+    "ghost-dep"
+  ],
+  "archived_blocker_ids": [],
+  "hold_bucket": "blocked"
+}
+{
+  "id": "fm-done-one",
+  "state": "done",
+  "current_role": "done",
+  "blocked_by_ids": [],
+  "unresolved_blocker_ids": [],
+  "archived_blocker_ids": [],
+  "hold_bucket": null
+}

@@ -1,0 +1,3 @@
+DEP-ROW-AFTER-TEARDOWN: - [ ] dep-queued - Dependent queued task blocked-by: task-x1 (kind: ship) (since 2026-12-18)
+TEARDOWN-STDOUT-UNBLOCK-MENTIONS: 3
+ok - teardown silently clears blocked-by on open dependent tasks after closing

@@ -1,0 +1,13 @@
+1..5
+released task-x1: 0 agy process(es)
+ok - force teardown on a merged PR preserves (merged ...)
+released task-x1: 0 agy process(es)
+ok - force teardown on a closed PR records discarded note with URL and excludes it from landed[]
+released task-x1: 0 agy process(es)
+ok - force teardown on unreadable forge records unverified discarded note and excludes from landed[]
+released task-x1: 0 agy process(es)
+ok - teardown silently clears blocked-by on open dependent tasks after closing
+released task-x1: 0 agy process(es)
+ok - teardown removes only the closed task's blocked-by edge and keeps other blockers
+FM_TEST_COMPLETE
+exit=0
