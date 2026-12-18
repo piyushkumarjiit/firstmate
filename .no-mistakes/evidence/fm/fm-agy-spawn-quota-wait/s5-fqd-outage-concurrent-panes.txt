@@ -1,0 +1,29 @@
+FQD down; two pool launches started 0.3s apart; snapshot at t~2s:
+=== pane A ===
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...
+=== pane B ===
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...
+
+Final:
+=== pane A ===
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro1' (70% remaining, floor=15%)...
+Generating... (lab agy stub running as gpro1)
+[lab] exit=0 elapsed=6.694894923s
+=== pane B ===
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro1' (70% remaining, floor=15%)...
+Generating... (lab agy stub running as gpro1)
+[lab] exit=0 elapsed=20.194662440s
+--- live /usage calls:
+1797616582 gpro1
+1797616585 gpro1
+1797616595 gpro1
+1797616599 gpro1
+--- launches:
+1797616585 gpro1 --model gemini-4-hydrogen-high -p brief-A
+1797616599 gpro1 --model gemini-4-hydrogen-high -p brief-B

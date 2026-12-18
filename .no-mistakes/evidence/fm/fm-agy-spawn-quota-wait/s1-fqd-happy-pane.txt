@@ -1,0 +1,9 @@
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro2' (82% remaining, floor=15%)...
+Generating... (lab agy stub running as gpro2)
+[lab] exit=0 elapsed=.753723202s
+--- agy launches:
+1797616506 gpro2 --model gemini-4-hydrogen-high -p lab brief
+--- live /usage calls: 0
+--- live-query.lock exists: no
+--- FQD requests:
+GET /api/quota

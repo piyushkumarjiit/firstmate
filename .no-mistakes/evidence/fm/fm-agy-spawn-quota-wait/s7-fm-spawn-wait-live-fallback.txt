@@ -1,0 +1,15 @@
+### extended-cap: FQD down, pane B queued behind A; fm-spawn agy_wait_for_working on pane B with FM_AGY_READY_TIMEOUT=5 FM_AGY_SELECT_TIMEOUT=120
+[waiter] READY after 17s (AGY_FALLBACK_WAITED=1)
+--- pane B at waiter exit:
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro1' (70% remaining, floor=15%)...
+Generating... (lab agy stub as gpro1)
+esc to cancel   Gemini
+
+### select-cap-timeout: FQD down, pane B queued behind A; fm-spawn agy_wait_for_working on pane B with FM_AGY_READY_TIMEOUT=5 FM_AGY_SELECT_TIMEOUT=8
+[waiter] FAILED after 8s (waited 8s, AGY_FALLBACK_WAITED=1, pool_error='')
+--- pane B at waiter exit:
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...
+

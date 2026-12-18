@@ -1,0 +1,13 @@
+FQD server stopped (connect to port 33355 refused). Live /usage stub: gpro1=12%, gpro2=70%, 3s per query; FM_AGY_PACING_SEC=5; fresh pool state
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Waiting for account selection (FQD fallback, paced live quota checks)...
+[fm-agy-pool] Account 'gpro1' live quota is 12% (floor=15%), exhausted until 2030-01-01T00:00:00Z; skipping to next account.
+[fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro2' (70% remaining, floor=15%)...
+Generating... (lab agy stub running as gpro2)
+[lab] exit=0 elapsed=13.937412041s
+--- live /usage calls (epoch user):
+1797616558 gpro1
+1797616566 gpro2
+1797616569 gpro2
+--- agy launches:
+1797616569 gpro2 --model gemini-4-hydrogen-high -p lab brief

@@ -1,0 +1,7 @@
+FQD snapshot: [{"u":"gpro1","w":[10,90]},{"u":"gpro2","w":[10,70]}]
+[fm-agy-pool] Account 'gpro1' live quota is 10% (floor=15%), exhausted until 2026-12-21T17:53:12Z; skipping to next account.
+[fm-agy-pool] Account 'gpro2' live quota is 10% (floor=15%), exhausted until 2026-12-21T17:53:12Z; skipping to next account.
+[fm-agy-pool] ERROR: No eligible account in /tmp/fm-fqd-lab.3MqouR/pool.conf for model 'gemini-4-hydrogen-high' above 15% remaining quota.
+[lab] exit=75 elapsed=.594611149s
+--- agy launches: 0
+--- live /usage calls: 0

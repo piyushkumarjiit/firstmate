@@ -1,0 +1,3 @@
+ok - fm-spawn: agy start wait timeout message appends waited seconds
+ok - fm-spawn: FQD fallback waiting marker extends wait under FM_AGY_SELECT_TIMEOUT and fails distinctly
+ok - fm-spawn: pool selection ERROR ends the FQD-fallback wait with the real error
