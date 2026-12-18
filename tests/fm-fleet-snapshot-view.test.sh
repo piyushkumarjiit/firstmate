@@ -1216,6 +1216,33 @@ EOF
   pass "unreadable contributions.json degrades gracefully with omitted[] disclosure"
 }
 
+test_secondmate_summary_ranks_holds_before_slicing_and_counts_all_buckets() {
+  local home fakebin out i
+  home=$(make_home summary-hold-ranking)
+  mkdir -p "$home/data"
+  {
+    printf '## In flight\n\n## Queued\n'
+    for i in 1 2 3; do
+      printf -- '- [ ] due-%s - Due today %s (repo: alpha) (kind: captain) (hold: revisit) (hold-kind: captain) (hold-until: 2026-07-11)\n' "$i" "$i"
+      printf '  Captain hold set: 2026-07-05T00:0%s:00Z\n' "$i"
+    done
+    printf -- '- [ ] fresh - Fresh undated (repo: alpha) (kind: captain) (hold: pick) (hold-kind: captain)\n'
+    printf '  Captain hold set: 2026-07-20T00:00:00Z\n'
+    printf -- '- [ ] later - Deferred call (repo: alpha) (kind: captain) (hold: later) (hold-kind: captain) (hold-until: 2026-09-01)\n'
+    printf '  Captain hold set: 2026-07-20T00:00:00Z\n'
+    printf '\n## Done\n'
+  } > "$home/data/backlog.md"
+  fakebin=$(make_fakebin "$home")
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-25T00:00:00Z \
+    FM_SNAPSHOT_SECONDMATE_DECISIONS=2 "$SNAPSHOT" --secondmate-home-summary)
+  printf '%s' "$out" | jq -e '
+    (.decisions_open | map(.id)) == ["fresh", "due-3"]
+      and .counts.decisions_open == 4
+      and .counts.hold_buckets == {live:4,blocked:0,dated:1,aged:0}
+  ' >/dev/null || fail "secondmate summary must rank holds before slicing and count every bucket: $out"
+  pass "secondmate summary ranks captain holds before slicing and counts untruncated buckets"
+}
+
 fm_test_run \
   test_empty_fleet_json \
   test_fixture_snapshot_json \
@@ -1236,4 +1263,5 @@ fm_test_run \
   test_view_renders_snapshot \
   test_view_renders_dead_secondmate_agent_status \
   test_archived_done_blocker_resolves_and_preserves_missing_blocker_as_unresolved \
-  test_unreadable_contributions_degrades_with_omitted_disclosure
+  test_unreadable_contributions_degrades_with_omitted_disclosure \
+  test_secondmate_summary_ranks_holds_before_slicing_and_counts_all_buckets

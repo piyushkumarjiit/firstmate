@@ -3054,6 +3054,42 @@ EOF2
   pass "mid-CI pr_open= is recorded in meta without writing pr= or altering capacity"
 }
 
+test_deliver_clears_pr_open_when_run_leaves_ci_failed() {
+  local sha
+  sha=$(setup_fixture task_ci_failed)
+  local tdir="$TMP_ROOT/task_ci_failed"
+  printf 'pr_open=https://example.test/o/r/pull/89\npr_open_head=%s\n' "$sha" >> "$tdir/state/task_ci_failed.meta"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<'EOF2'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-}" == "axi status" ]]; then
+  cat <<'TOON'
+run:
+  id: "01CIFAIL"
+  status: failed
+  pr: "https://example.test/o/r/pull/89"
+outcome: failed
+TOON
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_REATTACH_MAX=1 FM_DELIVER_REATTACH_PAUSE=0 \
+    "$DELIVER" task_ci_failed run >/dev/null 2>&1 || true
+
+  local meta
+  meta=$(cat "$tdir/state/task_ci_failed.meta")
+  assert_not_contains "$meta" "pr_open=" \
+    "a run that ended failed must not leave pr_open= reporting its PR as ci-pending"
+  assert_not_contains "$meta" "pr_open_head=" \
+    "a run that ended failed must clear pr_open_head= with pr_open="
+  assert_contains "$meta" "worktree=$tdir/wt" "clearing pr_open= must keep the rest of the task record"
+  pass "pr_open= is cleared once the run is no longer in CI"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3127,4 +3163,5 @@ fm_test_run \
   test_checks_passed_ignores_non_url_pr_and_uses_status_fallback \
   test_passed_with_step_list_pr_records_run_url \
   test_checks_passed_ignores_stray_pr_url_outside_run_block \
-  test_deliver_records_pr_open_in_meta_while_ci_running_without_touching_pr
+  test_deliver_records_pr_open_in_meta_while_ci_running_without_touching_pr \
+  test_deliver_clears_pr_open_when_run_leaves_ci_failed

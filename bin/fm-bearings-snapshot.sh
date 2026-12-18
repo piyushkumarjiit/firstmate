@@ -390,7 +390,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --argjson pr_rows_capped "$PR_ROWS_CAPPED" \
   --argjson pr_rows_min_total "$PR_ROWS_MIN_TOTAL" \
   --argjson return_catchup "$RETURN_CATCHUP" \
-  --argjson candidate_prs "$CANDIDATE_PRS" "$FM_LANDED_JQ_DEFS"'
+  --argjson candidate_prs "$CANDIDATE_PRS" "$FM_LANDED_JQ_DEFS$FM_DECISION_ORDER_JQ_DEFS"'
   def oneline: if . == null then null else (tostring | gsub("\\s+"; " ")) end;
   def trunc($n): if . == null then null else
     (oneline | if (length > $n) then (.[:$n] + "…") else . end) end;
@@ -402,29 +402,11 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   def live_captain_call: .hold_bucket == "live";
   def projected_deferred_hold:
     .hold_bucket != null and .hold_bucket != "live";
-  def ts_neg_epoch($s):
-    if ($s | type) != "string" or $s == "" then 0
-    elif ($s | test("T")) then -((try ($s | fromdateiso8601) catch 0))
-    else -((try (($s + "T00:00:00Z") | fromdateiso8601) catch 0))
-    end;
-  def decision_tier:
-    (.hold_bucket // "live") as $b
-    | if $b == "live" then
-        if .state == "in_flight" then 0
-        elif (.hold_until // null) == null then 1
-        else 2 end
-      elif $b == "blocked" then 3
-      elif $b == "dated" then 4
-      else 5 end;
   def sort_decisions:
-    to_entries
-    | sort_by([
-        .value._tier,
-        (if .value._tier == 2 then ts_neg_epoch(.value._hold_until) else 0 end),
-        ts_neg_epoch(.value._hold_set),
-        .key
-      ])
-    | map(.value | del(._tier, ._hold_set, ._hold_until));
+    sort_by_decision_order(._order) | map(del(._order));
+  def hold_bucket_counts:
+    reduce .[] as $b ({live:0,blocked:0,dated:0,aged:0};
+      if has($b) then .[$b] += 1 else . end);
   def bounded_blocker_note($n):
     ((.unresolved_blocker_ids // []) | map(tostring)) as $ids
     | reduce range(0; $ids | length) as $i
@@ -549,7 +531,10 @@ MODEL=$(printf '%s' "$SNAP" | jq \
        | select(.backlog.current_role != "program")
        | select(.backlog.current_role != "held"
            or (.current_state.state == "working"
-               and (((.current_state.detail // "") | test("^ci:[[:space:]]*running$")) | not)))
+               and .pr_open == null
+               and ((.current_state.source == "run-step"
+                     and ((.current_state.detail // "") | test("^(ci running|no CI checks reported)")))
+                    | not)))
        | {id, kind,
         state: .current_state.state,
         repo:(.backlog.repo // .project // null),
@@ -575,7 +560,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | {id,key:.id,verb:"captain-hold",
             summary:hold_summary(.title; .hold_reason),
             question:(.title + ": " + .hold_reason),owner:"(main)",
-            _tier:decision_tier,_hold_set:(.hold_set // ""),_hold_until:(.hold_until // "")} ]
+            _order:decision_order_key} ]
       | sort_decisions)
      + [ (.secondmate_current.records // [])[] as $m
          | (([ $m.decisions_open[]?
@@ -585,7 +570,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                  summary:hold_summary((.summary // .id);
                                       (.reason // "captain decision pending")),
                  question:(.question // ((.summary // .id) + ": " + (.reason // "captain decision pending"))),owner:$m.id,
-                 _tier:decision_tier,_hold_set:(.hold_set // ""),_hold_until:(.hold_until // "")} ]
+                 _order:decision_order_key} ]
             + [ $m.queued[]?
                 | select($all_decisions == 1 and .hold_kind == "captain")
                 | select(.id as $id
@@ -597,25 +582,26 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                    summary:hold_summary((.title // .id);
                                         (.hold_reason // "captain decision pending")),
                    question:(.question // ((.title // .id) + ": " + (.hold_reason // "captain decision pending"))),owner:$m.id,
-                   _tier:((. + {state:"queued"}) | decision_tier),_hold_set:(.hold_set // ""),_hold_until:(.hold_until // "")} ])
+                   _order:((. + {state:"queued"}) | decision_order_key)} ])
             | sort_decisions)[] ]) as $decisions_all
-  | ([ .backlog.records[] | select(.structured and .hold_bucket != null) | .hold_bucket ]
+  | ([ ([ .backlog.records[] | select(.structured and .hold_bucket != null) | .hold_bucket ]
+        | hold_bucket_counts) ]
      + [ (.secondmate_current.records // [])[] as $m
-         | ([ $m.decisions_open[]? | select(.source == "backlog" and .verb == "captain-hold") | (.hold_bucket // "live") ]
-            + [ $m.queued[]?
-                | select(.hold_kind == "captain" and .hold_bucket != null)
-                | select(.id as $id
-                         | [$m.decisions_open[]?
-                            | select(.source == "backlog" and .verb == "captain-hold")
-                            | .id]
-                         | index($id) | not)
-                | .hold_bucket ])[] ]) as $all_hold_buckets
-  | ([$all_hold_buckets[] | select(. == "live")] | length) as $holds_live
-  | ([$all_hold_buckets[] | select(. == "blocked")] | length) as $holds_blocked
-  | ([$all_hold_buckets[] | select(. == "dated")] | length) as $holds_dated
-  | ([$all_hold_buckets[] | select(. == "aged")] | length) as $holds_aged
-  | {total:($holds_live + $holds_blocked + $holds_dated + $holds_aged),
-     live:$holds_live,blocked:$holds_blocked,dated:$holds_dated,aged:$holds_aged} as $holds_summary
+         | ($m.counts.hold_buckets
+            // ([ $m.decisions_open[]? | select(.source == "backlog" and .verb == "captain-hold") | (.hold_bucket // "live") ]
+                + [ $m.queued[]?
+                    | select(.hold_kind == "captain" and .hold_bucket != null)
+                    | select(.id as $id
+                             | [$m.decisions_open[]?
+                                | select(.source == "backlog" and .verb == "captain-hold")
+                                | .id]
+                             | index($id) | not)
+                    | .hold_bucket ]
+                | hold_bucket_counts)) ]
+     | reduce .[] as $c ({live:0,blocked:0,dated:0,aged:0};
+         .live += ($c.live // 0) | .blocked += ($c.blocked // 0)
+         | .dated += ($c.dated // 0) | .aged += ($c.aged // 0))
+     | {total:(.live + .blocked + .dated + .aged)} + .) as $holds_summary
   | ([ .backlog.records[]
          | . as $record
          | select(.structured and projected_deferred_hold) ]

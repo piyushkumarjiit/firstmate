@@ -63,56 +63,52 @@ register_pr() {  # <url> <dlog>
   for n in 1 2; do
     if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_STATE" FM_CONFIG_OVERRIDE="$FM_CONFIG" \
       "${FM_DELIVER_PR_CHECK:-$SCRIPT_DIR/fm-pr-check.sh}" "$TASK" "$1" >> "$2" 2>&1; then
-      clear_open_pr_meta
+      set_open_pr_meta "" ""
       return 0
     fi
     [ "$n" = 2 ] || sleep "$pause"
   done
+  set_open_pr_meta "" ""
   dlog_note "$2" "PR registration refused for $1; bin/fm-pr-check.sh scan or the supervisor must record it"
 }
 
-record_open_pr_meta() {  # <url> [<head>]
-  local url=$1 head=${2:-} tmp
-  [[ -n "$url" && -f "$META_FILE" ]] || return 0
-  tmp=$(mktemp "${META_FILE}.tmp.XXXXXX") || return 0
-  if awk -v u="$url" -v h="$head" '
-    BEGIN { wrote_u=0; wrote_h=0 }
-    /^pr_open=/ { if (!wrote_u) { print "pr_open=" u; wrote_u=1 }; next }
-    /^pr_open_head=/ { if (h != "" && !wrote_h) { print "pr_open_head=" h; wrote_h=1 }; next }
-    { print }
-    END {
-      if (!wrote_u) print "pr_open=" u
-      if (h != "" && !wrote_h) print "pr_open_head=" h
-    }
-  ' "$META_FILE" > "$tmp"; then
+set_open_pr_meta() (  # <url> <head>; an empty url clears pr_open=/pr_open_head=
+  url=$1 head=$2
+  [[ -n "$url" ]] || head=""
+  [[ -f "$META_FILE" ]] || exit 0
+  export FM_STATE_OVERRIDE="$FM_STATE" STATE="$FM_STATE"
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/fm-wake-lib.sh" || exit 0
+  lock=$(fm_meta_lock_path "$META_FILE") || exit 0
+  fm_lock_acquire_wait "$lock" || exit 0
+  trap 'fm_lock_release "$lock"' EXIT
+  [[ -f "$META_FILE" && ! -L "$META_FILE" ]] || exit 0
+  cur_url=$(grep '^pr_open=' "$META_FILE" | tail -1 | cut -d= -f2- || true)
+  cur_head=$(grep '^pr_open_head=' "$META_FILE" | tail -1 | cut -d= -f2- || true)
+  [[ "$cur_url" != "$url" || "$cur_head" != "$head" ]] || exit 0
+  tmp=$(mktemp "${META_FILE}.tmp.XXXXXX") || exit 0
+  if { grep -vE '^pr_open(_head)?=' "$META_FILE" || true
+       [[ -z "$url" ]] || printf 'pr_open=%s\n' "$url"
+       [[ -z "$head" ]] || printf 'pr_open_head=%s\n' "$head"
+     } > "$tmp"; then
     mv -f "$tmp" "$META_FILE" || rm -f "$tmp"
   else
     rm -f "$tmp"
   fi
-}
-
-clear_open_pr_meta() {
-  local tmp
-  [[ -f "$META_FILE" ]] || return 0
-  grep -qE '^pr_open(_head)?=' "$META_FILE" || return 0
-  tmp=$(mktemp "${META_FILE}.tmp.XXXXXX") || return 0
-  if grep -vE '^pr_open(_head)?=' "$META_FILE" > "$tmp"; then
-    mv -f "$tmp" "$META_FILE" || rm -f "$tmp"
-  else
-    rm -f "$tmp"
-  fi
-}
+)
 
 maybe_record_open_pr() {  # <wt> <status_toon>
-  local wt=$1 status_toon=$2 open_pr open_head gate_step
+  local wt=$1 status_toon=$2 open_pr open_head="" gate_step
+  [[ -n "$status_toon" ]] || return 0
   open_pr=$(nm_pr_url "$status_toon")
-  [[ -n "$open_pr" ]] || return 0
   gate_step=$(awk '/^gate:/{flag=1;next}/^[^ ]/{flag=0}flag && /^[[:space:]]+step:/{print $2; exit}' <<<"$status_toon")
-  if grep -Eq '^[[:space:]]*ci:[[:space:]]*running' <<<"$status_toon" || [[ "$gate_step" == "ci" ]]; then
+  if [[ -n "$open_pr" ]] && { grep -Eq '^[[:space:]]*(ci:[[:space:]]*running|ci,[[:space:]]*"?running"?[[:space:]]*,|status:[[:space:]]*"?ci"?[[:space:]]*$)' <<<"$status_toon" || [[ "$gate_step" == "ci" ]]; }; then
     open_head=$(fm_nm_field "$status_toon" head_sha | tr -d '"'"'")
     [[ -n "$open_head" ]] || open_head=$(wt_git "$wt" rev-parse HEAD 2>/dev/null || true)
-    record_open_pr_meta "$open_pr" "$open_head"
+  else
+    open_pr=""
   fi
+  set_open_pr_meta "$open_pr" "$open_head"
 }
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-herdr-task-lib.sh"

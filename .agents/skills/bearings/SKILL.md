@@ -221,6 +221,8 @@ On a later board wake, this read-only invocation rule yields to "Handling a boar
 ## Captain's Call ranking and hold disclosure
 
 `bin/fm-bearings-snapshot.sh` ranks Captain's Call holds within each home block before slicing, putting `in_flight` live holds first, then undated `live` holds newest-first, then due-today `live` holds newest-first.
+Each secondmate home summary (`bin/fm-fleet-snapshot.sh --secondmate-home-summary`) applies the same ranking before its own slice and reports untruncated `counts.hold_buckets`, which `holds_summary` sums.
+A captain-held task stays out of Underway while its run is in CI: a run-step `ci running` or `no CI checks reported` reading, or a recorded `pr_open=`.
 Its JSON output includes `holds_summary` (`total`, `live`, `blocked`, `dated`, `aged`) and discloses `live / total` counts in `omitted[]` when holds are truncated or bucketed.
 
 ## Evidence status

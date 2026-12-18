@@ -3573,9 +3573,13 @@ EOF
 }
 
 test_captain_held_task_in_ci_running_is_not_shown_underway() {
-  local home fakebin json
+  local home fakebin json wt head
   home=$(make_home held-ci-running)
-  mkdir -p "$home/data" "$home/state" "$home/projects/held-ci"
+  mkdir -p "$home/data" "$home/state"
+  wt="$home/projects/held-ci"
+  fm_git_init_commit "$wt"
+  git -C "$wt" checkout -q -b fm/held-ci
+  head=$(git -C "$wt" rev-parse HEAD)
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] held-ci - Held in CI (repo: alpha) (kind: captain) (hold: merge?) (hold-kind: captain)
@@ -3585,22 +3589,37 @@ test_captain_held_task_in_ci_running_is_not_shown_underway() {
 
 ## Done
 EOF
-  cat > "$home/state/held-ci.meta" <<EOF
-id=held-ci
-kind=ship
-project=$home/projects/held-ci
-worktree=$home/projects/held-ci
-backend=tmux
-window=sess:1
-EOF
-  printf 'working [at=1700000000]: ci: running\n' > "$home/state/held-ci.status"
+  fm_write_meta "$home/state/held-ci.meta" \
+    "window=sess:1" "worktree=$wt" "project=$wt" \
+    "harness=claude" "kind=ship" "mode=no-mistakes"
   fakebin=$(make_fakebin "$home")
+  cat > "$fakebin/no-mistakes" <<SH
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi "|"axi status")
+    cat <<'TOON'
+run:
+  id: "01HELDCI"
+  branch: fm/held-ci
+  status: ci
+  head: "$head"
+  pr: "https://github.com/example/repo/pull/77"
+  findings: none
+TOON
+    ;;
+esac
+exit 0
+SH
+  chmod +x "$fakebin/no-mistakes"
+  [ "$(PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+      "$ROOT/bin/fm-crew-state.sh" held-ci)" = "state: working · source: run-step · ci running" ] \
+    || fail "fixture must read as a run-step ci running crew state"
   json=$(FM_SNAPSHOT_NOW=2026-07-25T12:00:00Z run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
     (.decisions_open | any(.id == "held-ci"))
     and ([.in_flight[] | select(.id == "held-ci")] | length == 0)
-  ' >/dev/null || fail "captain-held task with ci: running must appear in decisions_open and not in_flight: $json"
-  pass "captain-held task in ci: running is suppressed from Underway"
+  ' >/dev/null || fail "captain-held task whose run is in CI must appear in decisions_open and not in_flight: $json"
+  pass "captain-held task whose no-mistakes run is in CI is suppressed from Underway"
 }
 
 test_pr_open_surfaces_as_ci_pending_in_snapshot() {
