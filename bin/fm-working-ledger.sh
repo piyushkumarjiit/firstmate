@@ -73,6 +73,9 @@
 # headings in section order (whole bullets only), and a pointer line for any
 # left out; the pointer's length is reserved inside the budget. Budget is
 # reemit-chars with --reemit, else cap-chars; --budget <chars> overrides.
+# An Active Focus or Open Threads bullet naming a task id that is Done in
+# data/backlog.md or data/done-archive.md, and naming no In Flight or Queued
+# id, is printed with a trailing " [closed in backlog]"; the file is unchanged.
 #
 # Usage:
 #   fm-working-ledger.sh hook claude

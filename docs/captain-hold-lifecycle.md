@@ -391,7 +391,7 @@ For a main-home call, the reconcile option is the recovery path for whatever sti
 ### Fleet snapshot buckets
 
 `bin/fm-fleet-snapshot.sh` parses canonical tasks-axi `(hold: ...)`, `(hold-kind: ...)`, and `(hold-until: ...)` metadata alongside existing backlog fields.
-It resolves every repeated `blocked-by:` edge against structured Done records and keeps missing blockers unresolved.
+It resolves every repeated `blocked-by:` edge against structured Done records and the sibling `done-archive.md` Done rows, reports archive-only resolutions in `archived_blocker_ids`, and keeps missing blockers unresolved.
 It then assigns every captain hold exactly one `hold_bucket`.
 The bucket is decided only from structured fields: `hold_kind`, `state`, `hold_until`, `unresolved_blocker_ids`, and the machine-written hold-set timestamp.
 Hold reason and body prose are never matched, so no wording can hide, reveal, or reclassify a decision.
@@ -427,7 +427,7 @@ It preserves every captain hold in the bounded queued inventory of the owning ho
 
 `--all-decisions` reveals every captain hold available within the remote-summary bound and drops its gate.
 An available hold is therefore never in both Captain's Call and Charted Next.
-An actively worked held task may also appear in Underway, which reports running work independently of those decision buckets.
+An actively worked held task may also appear in Underway, which reports running work independently of those decision buckets, except while its run is in CI or has a recorded `pr_open=`; `.agents/skills/bearings/SKILL.md` owns that rule and the Captain's Call ranking.
 
 Decision presentation uses the full-text field documented in [`bin/fm-bearings-snapshot.sh`](../bin/fm-bearings-snapshot.sh), preserving the recorded question and options while compact summaries remain overview-only.
 Older secondmate summaries without that field fall back to the title and reason text they retained.
