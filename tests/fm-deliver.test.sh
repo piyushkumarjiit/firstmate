@@ -2999,6 +2999,61 @@ EOF2
   pass "checks-passed ignores non-URL run_out pr and falls back to status_toon URL"
 }
 
+test_deliver_records_pr_open_in_meta_while_ci_running_without_touching_pr() {
+  local sha
+  sha=$(setup_fixture task_ci_open)
+  local tdir="$TMP_ROOT/task_ci_open"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+if [[ "\${1:-} \${2:-}" == "axi status" ]]; then
+  cat <<'TOON'
+run:
+  id: "01CI"
+  status: running
+  head_sha: "$sha"
+  pr: "https://example.test/o/r/pull/88"
+  ci: running
+TOON
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_REATTACH_MAX=1 FM_DELIVER_REATTACH_PAUSE=0 \
+    "$DELIVER" task_ci_open run >/dev/null 2>&1 || true
+
+  local meta last
+  meta=$(cat "$tdir/state/task_ci_open.meta")
+  assert_contains "$meta" "pr_open=https://example.test/o/r/pull/88" \
+    "mid-CI status with valid nm_pr_url must record pr_open= in meta"
+  assert_contains "$meta" "pr_open_head=$sha" \
+    "mid-CI status must record pr_open_head= in meta"
+  assert_not_contains "$meta" $'\npr=' \
+    "mid-CI status must NEVER write pr= before terminal checks-passed/passed"
+  last=$(tail -n 1 "$tdir/state/task_ci_open.status")
+  assert_not_contains "$last" "checks green" \
+    "mid-CI status must not emit premature done: ... checks green"
+
+  # Verify capacity helpers ignore pr_open= (occupancy & pr_ready remain unchanged).
+  git -C "$tdir/wt" remote add origin https://example.test/o/r.git >/dev/null 2>&1 || true
+  local cap_occ
+  cap_occ=$(FM_HOME="$tdir" FM_ROOT_OVERRIDE="$tdir" FM_STATE_OVERRIDE="$tdir/state" bash -c '
+    set -u
+    . "$1/fm-wake-lib.sh"
+    . "$1/fm-backend.sh"
+    . "$1/fm-project-capacity-lib.sh"
+    lock=$(fm_treehouse_project_lock_path "$2")
+    fm_project_capacity_occupants "$lock" "$2" "$3" "other_task"
+    printf "%s\n" "$FM_PROJECT_CAPACITY_OCCUPANTS"
+  ' _ "$ROOT/bin" "$tdir/wt" "$tdir/state")
+  [ "$cap_occ" = "1" ] || fail "pr_open= must not free project capacity (got occupied=$cap_occ, expected 1)"
+
+  pass "mid-CI pr_open= is recorded in meta without writing pr= or altering capacity"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3071,4 +3126,5 @@ fm_test_run \
   test_checks_passed_with_step_list_pr_prefers_run_url \
   test_checks_passed_ignores_non_url_pr_and_uses_status_fallback \
   test_passed_with_step_list_pr_records_run_url \
-  test_checks_passed_ignores_stray_pr_url_outside_run_block
+  test_checks_passed_ignores_stray_pr_url_outside_run_block \
+  test_deliver_records_pr_open_in_meta_while_ci_running_without_touching_pr

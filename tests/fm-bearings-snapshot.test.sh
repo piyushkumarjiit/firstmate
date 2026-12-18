@@ -3515,6 +3515,125 @@ test_supplied_secondmate_questions_and_legacy_optional_fields() {
   pass "supplied secondmate questions preserve text with missing optional fields"
 }
 
+test_decisions_open_ranks_in_flight_and_fresh_holds_ahead_of_due_today_wave() {
+  local home fakebin json
+  home=$(make_home decision-ranking)
+  mkdir -p "$home/data" "$home/state"
+  {
+    printf '## In flight\n'
+    printf -- '- [ ] hold-inflight - Active held task (repo: alpha) (kind: captain) (hold: decide now) (hold-kind: captain)\n'
+    printf '  Captain hold set: 2026-07-20T00:00:00Z\n'
+    printf '\n## Queued\n'
+    local i
+    for i in $(seq -w 1 25); do
+      printf -- '- [ ] due-today-%s - Due today %s (repo: alpha) (kind: captain) (hold: revisit) (hold-kind: captain) (hold-until: 2026-07-11)\n' "$i" "$i"
+      printf '  Captain hold set: 2026-07-05T00:%s:00Z\n' "$i"
+    done
+    printf -- '- [ ] fresh-older - Fresh undated 1 (repo: alpha) (kind: captain) (hold: pick A) (hold-kind: captain)\n'
+    printf '  Captain hold set: 2026-07-09T00:00:00Z\n'
+    printf -- '- [ ] fresh-newer - Fresh undated 2 (repo: alpha) (kind: captain) (hold: pick B) (hold-kind: captain)\n'
+    printf '  Captain hold set: 2026-07-10T00:00:00Z\n'
+    printf '\n## Done\n'
+  } > "$home/data/backlog.md"
+  fakebin=$(make_fakebin "$home")
+  json=$(FM_SNAPSHOT_NOW=2026-07-25T12:00:00Z run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    ([.decisions_open[0:3][].id] == ["hold-inflight", "fresh-newer", "fresh-older"])
+    and (.decisions_open | length == 20)
+  ' >/dev/null || fail "in_flight and fresh undated holds must rank ahead of due-today wave: $json"
+  pass "decisions_open ranks in_flight and fresh undated holds ahead of due-today wave"
+}
+
+test_holds_summary_reports_total_across_all_buckets() {
+  local home fakebin json
+  home=$(make_home holds-summary)
+  mkdir -p "$home/data" "$home/state"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] live-one - Live hold (repo: alpha) (kind: captain) (hold: choose) (hold-kind: captain)
+  Captain hold set: 2026-07-20T00:00:00Z
+- [ ] blocked-one - Blocked hold blocked-by: missing-dep (repo: alpha) (kind: captain) (hold: choose) (hold-kind: captain)
+  Captain hold set: 2026-07-20T00:00:00Z
+- [ ] dated-one - Dated hold (repo: alpha) (kind: captain) (hold: later) (hold-kind: captain) (hold-until: 2026-08-10)
+  Captain hold set: 2026-07-20T00:00:00Z
+- [ ] aged-one - Aged hold (repo: alpha) (kind: captain) (hold: old) (hold-kind: captain)
+  Captain hold set: 2026-06-01T00:00:00Z
+
+## Done
+EOF
+  fakebin=$(make_fakebin "$home")
+  json=$(FM_SNAPSHOT_NOW=2026-07-25T12:00:00Z run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    .holds_summary == {total: 4, live: 1, blocked: 1, dated: 1, aged: 1}
+    and (.holds_summary.total == (.holds_summary.live + .holds_summary.blocked + .holds_summary.dated + .holds_summary.aged))
+  ' >/dev/null || fail "holds_summary must report total across all buckets: $json"
+  pass "holds_summary reports total across live, blocked, dated, and aged buckets"
+}
+
+test_captain_held_task_in_ci_running_is_not_shown_underway() {
+  local home fakebin json
+  home=$(make_home held-ci-running)
+  mkdir -p "$home/data" "$home/state" "$home/projects/held-ci"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+- [ ] held-ci - Held in CI (repo: alpha) (kind: captain) (hold: merge?) (hold-kind: captain)
+  Captain hold set: 2026-07-24T00:00:00Z
+
+## Queued
+
+## Done
+EOF
+  cat > "$home/state/held-ci.meta" <<EOF
+id=held-ci
+kind=ship
+project=$home/projects/held-ci
+worktree=$home/projects/held-ci
+backend=tmux
+window=sess:1
+EOF
+  printf 'working [at=1700000000]: ci: running\n' > "$home/state/held-ci.status"
+  fakebin=$(make_fakebin "$home")
+  json=$(FM_SNAPSHOT_NOW=2026-07-25T12:00:00Z run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    (.decisions_open | any(.id == "held-ci"))
+    and ([.in_flight[] | select(.id == "held-ci")] | length == 0)
+  ' >/dev/null || fail "captain-held task with ci: running must appear in decisions_open and not in_flight: $json"
+  pass "captain-held task in ci: running is suppressed from Underway"
+}
+
+test_pr_open_surfaces_as_ci_pending_in_snapshot() {
+  local home fakebin json
+  home=$(make_home pr-open-surface)
+  mkdir -p "$home/data" "$home/state" "$home/projects/ci-ship"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+- [ ] ci-ship - Running CI (repo: alpha) (kind: ship)
+
+## Queued
+
+## Done
+EOF
+  cat > "$home/state/ci-ship.meta" <<EOF
+id=ci-ship
+kind=ship
+project=$home/projects/ci-ship
+worktree=$home/projects/ci-ship
+backend=tmux
+window=sess:1
+pr_open=https://github.com/example/repo/pull/99
+pr_open_head=abc123def456
+EOF
+  printf 'working [at=1700000000]: ci: running\n' > "$home/state/ci-ship.status"
+  fakebin=$(make_fakebin "$home")
+  json=$(FM_SNAPSHOT_NOW=2026-07-25T12:00:00Z run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    .recorded_prs | any(.id == "ci-ship" and .url == "https://github.com/example/repo/pull/99" and .state == "ci-pending")
+  ' >/dev/null || fail "pr_open= must surface in recorded_prs with state == ci-pending: $json"
+  pass "pr_open= surfaces as ci-pending in recorded_prs"
+}
+
 fm_test_run \
   test_full_captain_questions_survive_local_and_secondmate_projection \
   test_supplied_secondmate_questions_and_legacy_optional_fields \
@@ -3578,4 +3697,8 @@ fm_test_run \
   test_revealed_deferred_holds_show_their_deferral_reason \
   test_pr_repository_cap_and_expansion \
   test_per_repository_pr_cap_is_disclosed \
-  test_projection_and_toon_fail_closed
+  test_projection_and_toon_fail_closed \
+  test_decisions_open_ranks_in_flight_and_fresh_holds_ahead_of_due_today_wave \
+  test_holds_summary_reports_total_across_all_buckets \
+  test_captain_held_task_in_ci_running_is_not_shown_underway \
+  test_pr_open_surfaces_as_ci_pending_in_snapshot

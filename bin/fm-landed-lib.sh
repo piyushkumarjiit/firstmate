@@ -69,6 +69,7 @@ FM_LANDED_JQ_DEFS='
       and (.local_note // null) != null);
   def landed_record:
     .state == "done" and .structured
+    and (.discarded_note // null) == null
     and (landed_delivery
       or (.kind != "scout"
         and .kind != "captain"

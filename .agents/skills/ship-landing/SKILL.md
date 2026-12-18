@@ -34,3 +34,9 @@ After successful teardown, record completion, retain only the configured recent 
 
 A secondmate is persistent and an empty queue is healthy.
 Retire one only on an explicit captain or main-firstmate decision, after loading `secondmate-provisioning`; its home must contain no work under way, and forced discard still requires explicit captain authority.
+When `--force` tears down a non-scout ship with a recorded PR URL, `bin/fm-teardown.sh` performs a read-only forge merge-state check so a merged PR keeps its `--pr` stamp, an unmerged PR records `discarded: PR <url> not merged`, and an unreadable forge records `discarded (merge state unverified): PR <url>`.
+
+## Evidence status
+
+Measured: `tests/fm-teardown.test.sh` (`test_force_teardown_ship_merged_pr_keeps_merged_stamp`, `test_force_teardown_ship_closed_pr_records_discarded_with_url_and_excludes_landed`, `test_force_teardown_ship_unreadable_forge_records_unverified_not_merged`, `test_teardown_done_silently_unblocks_dependent_open_tasks`).
+Unproven: none.

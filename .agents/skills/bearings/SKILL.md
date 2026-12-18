@@ -217,3 +217,13 @@ During a digest/build invocation, this skill changes no fleet state beyond obser
 Do not tear down a task, merge a PR, dispatch queued work, steer a worker, answer a queued decision, clean up work, or mutate any other `state/` or `data/` file during that invocation.
 If the state gathered for the digest suggests an action, name it in its section and leave it to the normal lifecycle and configured authority.
 On a later board wake, this read-only invocation rule yields to "Handling a board wake" and its guarded authority for captain-selected dispatches and merges.
+
+## Captain's Call ranking and hold disclosure
+
+`bin/fm-bearings-snapshot.sh` ranks Captain's Call holds within each home block before slicing, putting `in_flight` live holds first, then undated `live` holds newest-first, then due-today `live` holds newest-first.
+Its JSON output includes `holds_summary` (`total`, `live`, `blocked`, `dated`, `aged`) and discloses `live / total` counts in `omitted[]` when holds are truncated or bucketed.
+
+## Evidence status
+
+Measured: `tests/fm-bearings-snapshot.test.sh` (`test_decisions_open_ranks_in_flight_and_fresh_holds_ahead_of_due_today_wave`, `test_holds_summary_reports_total_across_all_buckets`, `test_captain_held_task_in_ci_running_is_not_shown_underway`, `test_pr_open_surfaces_as_ci_pending_in_snapshot`).
+Unproven: none.

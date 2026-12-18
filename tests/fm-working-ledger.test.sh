@@ -514,6 +514,44 @@ test_w4_reload_budget_and_gates() {
   pass "W4: reload honors budget, pointer reserve, gates, and display-time TTL"
 }
 
+test_working_ledger_reload_annotates_done_only_bullets_and_preserves_mixed_and_decisions() {
+  local home now today out
+  home=$(make_home reload-annotate "enabled")
+  mkdir -p "$home/data"
+  now=$(date -u +%Y-%m-%dT%H:%MZ)
+  today=$(date -u +%Y-%m-%d)
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+- [ ] fm-open-one - Still running (repo: alpha) (kind: ship)
+
+## Queued
+
+## Done
+- [x] fm-done-one - Finished task (repo: alpha) (kind: ship) (done 2026-07-19)
+EOF
+  cat > "$home/state/working-ledger.md" <<EOF
+<!-- working-ledger: x -->
+<!-- updated: $now cursor: 1 reason: stop -->
+## Active Focus
+- [$today] Ship fm-done-one before anything else.
+- [$today] Coordinate fm-done-one with fm-open-one today.
+## Recent Decisions & Rejections
+- [$today] Approved fm-done-one design choice.
+EOF
+  out=$(FM_HOME="$home" "$LEDGER_BIN" reload --no-wait)
+  assert_contains "$out" "Ship fm-done-one before anything else. [closed in backlog]" \
+    "done-only bullet in Active Focus must be annotated [closed in backlog]"
+  assert_not_contains "$out" "Coordinate fm-done-one with fm-open-one today. [closed in backlog]" \
+    "mixed done+open bullet must survive unannotated"
+  assert_contains "$out" "Coordinate fm-done-one with fm-open-one today." \
+    "mixed done+open bullet must be preserved"
+  assert_not_contains "$out" "Approved fm-done-one design choice. [closed in backlog]" \
+    "Recent Decisions & Rejections must never be annotated"
+  assert_contains "$out" "Approved fm-done-one design choice." \
+    "Recent Decisions & Rejections must be preserved"
+  pass "W5: reload annotates done-only Active Focus/Open Threads bullets and preserves mixed and decision bullets"
+}
+
 test_t1_inert_when_config_absent
 test_t2_t3_t4_captain_cadence_and_detach
 test_t6_cross_session_read
@@ -524,3 +562,4 @@ test_t14_t15_cursor_reset_and_gap
 test_t16_and_claude_bin_precedence
 test_w1_w3_precompact_and_sessionend_events
 test_w4_reload_budget_and_gates
+test_working_ledger_reload_annotates_done_only_bullets_and_preserves_mixed_and_decisions

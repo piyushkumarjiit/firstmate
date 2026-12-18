@@ -1813,6 +1813,43 @@ pr_is_merged() {
   return 0
 }
 
+pr_forge_merge_state() {  # <pr-url>
+  local target=$1 state=""
+  if fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = forgejo ]; then
+    if fm_pr_forgejo_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" >/dev/null 2>&1; then
+      if [ "$FM_PR_RECORD_MERGED" = true ]; then
+        printf 'merged\n'
+      else
+        printf 'not-merged\n'
+      fi
+    else
+      printf 'unverified\n'
+    fi
+    return 0
+  fi
+  if gitlab_mr_landing_opted_in && fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = gitlab ]; then
+    if fm_pr_gitlab_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" >/dev/null 2>&1; then
+      if [ "$FM_PR_RECORD_MERGED" = true ]; then
+        printf 'merged\n'
+      else
+        printf 'not-merged\n'
+      fi
+    else
+      printf 'unverified\n'
+    fi
+    return 0
+  fi
+  if state=$(gh pr view "$target" --json state -q '.state' 2>/dev/null); then
+    case "$state" in
+      MERGED|merged) printf 'merged\n' ;;
+      OPEN|open|CLOSED|closed) printf 'not-merged\n' ;;
+      *) printf 'unverified\n' ;;
+    esac
+  else
+    printf 'unverified\n'
+  fi
+}
+
 # Is the branch's content already present in the up-to-date default branch? Fetches
 # first, then 3-way merges the default branch with HEAD: when HEAD introduces nothing
 # the default branch does not already contain (e.g. its change landed via squash) the
@@ -1886,10 +1923,46 @@ backlog_done_args() {
       if [ "$MODE" = local-only ]; then
         BACKLOG_DONE_ARGS=(--note "local main")
       elif [ -n "$PR_URL" ]; then
-        BACKLOG_DONE_ARGS=(--pr "$PR_URL")
+        if [ "$FORCE" = "--force" ]; then
+          case "$(pr_forge_merge_state "$PR_URL")" in
+            merged) BACKLOG_DONE_ARGS=(--pr "$PR_URL") ;;
+            not-merged) BACKLOG_DONE_ARGS=(--note "discarded: PR $PR_URL not merged") ;;
+            *) BACKLOG_DONE_ARGS=(--note "discarded (merge state unverified): PR $PR_URL") ;;
+          esac
+        else
+          BACKLOG_DONE_ARGS=(--pr "$PR_URL")
+        fi
       fi
       ;;
   esac
+}
+
+teardown_unblock_dependents() {  # <data-dir> <closed-id>
+  local data=$1 closed_id=$2 root deps dep
+  root=$(fm_backlog_root "$data" 2>/dev/null) || return 0
+  deps=$( ( cd "$root" 2>/dev/null && tasks-axi list --blocked --limit 1000 --fields blocked_by 2>/dev/null ) | python3 -c '
+import csv, sys
+by = sys.argv[1]
+in_tasks = False
+for line in sys.stdin:
+    s = line.rstrip("\n")
+    if s.startswith("tasks[") and s.endswith(":"):
+        in_tasks = True
+        continue
+    if in_tasks:
+        if not s.startswith("  "):
+            break
+        row = next(csv.reader([s[2:]]))
+        if len(row) >= 6 and row[1] in ("queued", "in_flight"):
+            blockers = [b.strip() for b in row[-1].split(",") if b.strip()]
+            if by in blockers:
+                print(row[0])
+' "$closed_id" 2>/dev/null || true )
+  for dep in $deps; do
+    [ -n "$dep" ] || continue
+    ( cd "$root" 2>/dev/null && tasks-axi unblock "$dep" --by "$closed_id" >/dev/null 2>&1 ) || true
+  done
+  return 0
 }
 
 # Closing the backlog item is this script's own last act on the record, not a
@@ -4404,6 +4477,9 @@ if [ "$BACKLOG_CLOSED" = 1 ]; then
       echo "error: $ID's endpoint and local copy are cleaned up, but its backlog item could not be closed atomically ($FM_BACKLOG_TRANSITION_ERROR); the pending close is recorded and the next session start retries it" >&2
     fi
     exit 1
+  fi
+  if [ "$BACKLOG_TRANSITION" = close ]; then
+    teardown_unblock_dependents "$DATA" "$ID"
   fi
 elif [ "$KIND" = secondmate ] && [ ! -e "$STATE" ] && [ ! -L "$STATE" ]; then
   # A nested remote retirement can keep its route record inside the home being
