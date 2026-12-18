@@ -3096,6 +3096,50 @@ EOF2
   pass "pr_open= is cleared once the run is no longer in CI"
 }
 
+test_deliver_keeps_pr_open_through_ci_fix_round() {
+  local sha
+  sha=$(setup_fixture task_ci_fixing)
+  local tdir="$TMP_ROOT/task_ci_fixing"
+  printf 'pr_open=https://example.test/o/r/pull/90\npr_open_head=%s\n' "$sha" >> "$tdir/state/task_ci_fixing.meta"
+  mkdir -p "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+if [[ "\${1:-} \${2:-}" == "axi status" ]]; then
+  cat <<'TOON'
+run:
+  id: "01CIFIX"
+  branch: fm/task_ci_fixing
+  status: fixing
+  head: "$sha"
+  pr: "https://example.test/o/r/pull/90"
+  findings: none
+  steps[4]{step,status,findings,duration_ms}:
+    intent,completed,0,0
+    review,completed,0,0
+    push,completed,0,0
+    ci,fixing,0,0
+TOON
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_REATTACH_MAX=1 FM_DELIVER_REATTACH_PAUSE=0 \
+    "$DELIVER" task_ci_fixing run >/dev/null 2>&1 || true
+
+  local meta
+  meta=$(cat "$tdir/state/task_ci_fixing.meta")
+  assert_contains "$meta" "pr_open=https://example.test/o/r/pull/90" \
+    "a CI fix round must keep pr_open= recorded while the PR is still open"
+  assert_contains "$meta" "pr_open_head=$sha" \
+    "a CI fix round must keep pr_open_head= recorded"
+  assert_not_contains "$meta" $'\npr=' \
+    "a CI fix round must never write pr="
+  pass "pr_open= stays recorded through a CI fix round"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3170,4 +3214,5 @@ fm_test_run \
   test_passed_with_step_list_pr_records_run_url \
   test_checks_passed_ignores_stray_pr_url_outside_run_block \
   test_deliver_records_pr_open_in_meta_while_ci_running_without_touching_pr \
-  test_deliver_clears_pr_open_when_run_leaves_ci_failed
+  test_deliver_clears_pr_open_when_run_leaves_ci_failed \
+  test_deliver_keeps_pr_open_through_ci_fix_round
