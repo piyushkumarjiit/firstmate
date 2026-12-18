@@ -1940,7 +1940,10 @@ backlog_done_args() {
 teardown_unblock_dependents() {  # <data-dir> <closed-id>
   local data=$1 closed_id=$2 root deps dep
   root=$(fm_backlog_root "$data" 2>/dev/null) || return 0
-  deps=$( ( cd "$root" 2>/dev/null && tasks-axi list --blocked --limit 1000 --fields blocked_by 2>/dev/null ) | python3 -c '
+  # Read the raw deps edges, not --blocked/blocked_by: once <closed-id> is Done
+  # tasks-axi already treats it as resolved and hides it from both, which would
+  # leave the stale "blocked-by: <closed-id>" text on the dependent row.
+  deps=$( ( cd "$root" 2>/dev/null && tasks-axi list --limit 1000 --fields deps 2>/dev/null ) | python3 -c '
 import csv, sys
 by = sys.argv[1]
 in_tasks = False
@@ -1953,8 +1956,10 @@ for line in sys.stdin:
         if not s.startswith("  "):
             break
         row = next(csv.reader([s[2:]]))
-        if len(row) >= 6 and row[1] in ("queued", "in_flight"):
-            blockers = [b.strip() for b in row[-1].split(",") if b.strip()]
+        if len(row) >= 6 and row[1] in ("queued", "in_flight", "held"):
+            blockers = [b.strip()[len("blocked-by:"):].strip()
+                        for b in row[-1].split(",")
+                        if b.strip().startswith("blocked-by:")]
             if by in blockers:
                 print(row[0])
 ' "$closed_id" 2>/dev/null || true )

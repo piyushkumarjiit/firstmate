@@ -6992,6 +6992,34 @@ test_teardown_done_silently_unblocks_dependent_open_tasks() {
   pass "teardown silently clears blocked-by on open dependent tasks after closing"
 }
 
+# Once the closed task is Done, tasks-axi already reports dependents as
+# unblocked, so "blocked: no" alone cannot prove the hygiene ran. The persisted
+# backlog row must lose exactly the closed task's edge and keep any other
+# still-open blocker, and teardown must not mention the dependent.
+test_teardown_removes_closed_blocked_by_edge_and_keeps_other_blockers() {
+  local case_dir out row
+  case_dir=$(make_case unblock-edge-removed)
+  write_meta "$case_dir" no-mistakes ship
+  printf '%s\n' 'pr=https://github.com/example/repo/pull/8' >> "$case_dir/state/task-x1.meta"
+  seed_backlog_in_flight "$case_dir"
+  tasks-axi add other-gate "Other open gate" --kind ship --file "$case_dir/data/backlog.md" >/dev/null
+  tasks-axi add dep-two "Dependent with two blockers" --kind ship --blocked-by task-x1 --file "$case_dir/data/backlog.md" >/dev/null
+  tasks-axi block dep-two --by other-gate --file "$case_dir/data/backlog.md" >/dev/null
+  out=$(run_teardown "$case_dir") || fail "teardown failed with a two-blocker dependent"
+  row=$(grep -E '^- \[ \] dep-two ' "$case_dir/data/backlog.md") || fail "dependent row missing after teardown"
+  case "$row" in
+    *"blocked-by: task-x1"*) fail "teardown must remove the closed task's blocked-by edge: $row" ;;
+  esac
+  case "$row" in
+    *"blocked-by: other-gate"*) ;;
+    *) fail "teardown must keep the still-open blocker edge: $row" ;;
+  esac
+  case "$out" in
+    *dep-two*) fail "blocked-by hygiene must be silent: $out" ;;
+  esac
+  pass "teardown removes only the closed task's blocked-by edge and keeps other blockers"
+}
+
 test_hidden_untracked_work_refuses_before_return
 test_content_fallback_git_capability_boundary
 test_work_written_at_reap_boundary_is_preserved
@@ -7167,3 +7195,4 @@ test_force_teardown_ship_merged_pr_keeps_merged_stamp
 test_force_teardown_ship_closed_pr_records_discarded_with_url_and_excludes_landed
 test_force_teardown_ship_unreadable_forge_records_unverified_not_merged
 test_teardown_done_silently_unblocks_dependent_open_tasks
+test_teardown_removes_closed_blocked_by_edge_and_keeps_other_blockers
