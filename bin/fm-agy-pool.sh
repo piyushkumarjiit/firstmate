@@ -46,7 +46,8 @@ set -euo pipefail
 #      {ts, provider, user, model, task, event, group, gemini_min_pct, reset,
 #       weekly_pct, weekly_reset, five_hour_pct, five_hour_reset, decision,
 #       source?} where source is "fqd" or "fqd_missing" when not a live reading
-#   2. event="quota_end" (live /usage reading after task completion):
+#   2. event="quota_end" (live /usage reading after task completion; written
+#      only when selection fell back to live checks, not while FQD is active):
 #      {ts, provider, user, model, task, event, group, gemini_min_pct, reset,
 #       weekly_pct, weekly_reset, five_hour_pct, five_hour_reset}
 #   3. Run summary (no event field; backward compatible):

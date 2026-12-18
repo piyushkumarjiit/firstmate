@@ -73,7 +73,7 @@ Idle accounts outrank running ones: the sticky last-active account leads the idl
 A reading at or below the floor removes it from reuse: another eligible account may still be chosen, and a launch left with none exits 75.
 A catalog that cannot be refreshed there counts as uncertainty rather than refusal, so that reuse can precede catalog confirmation.
 All live `agy models` and `agy -p /usage` calls serialize under one machine-wide flock in `FM_AGY_STATE_DIR` with a minimum cross-account gap (`FM_AGY_PACING_SEC`, default 60s; same-account calls are not gapped).
-At launch (`usage_check`, which also records FQD-sourced readings with a `source` field) and at task end (`quota_end`), group readings (weekly and five-hour pct and reset) are appended to `FM_AGY_USAGE_LOG`.
+At launch (`usage_check`, which also records FQD-sourced readings with a `source` field) and, only when selection fell back to live checks, at task end (`quota_end`), group readings (weekly and five-hour pct and reset) are appended to `FM_AGY_USAGE_LOG`; while FQD is active no `quota_end` record is written.
 Pool launches pass `queuedMessages=send-immediately` so steering doorbells land after the current step.
 On a home whose pool config (`POOL_CONF`, default `/etc/firstmate/gpro-pool.conf`) lists at least one account, an `agy` `no-mistakes` ship launches through `bin/agy-pool/agy` and its brief must be scaffolded with `fm-brief.sh --pool-build`; `bin/fm-spawn.sh` refuses either mismatch.
 Every other agy ship or scout (`direct-PR`, `local-only`, scouts) launches through the same launcher with its ordinary brief; a raw launch command keeps its own command line, and a secondmate is not routed through the pool, keeps the plain binary, and refuses `--account`.
