@@ -1,0 +1,8 @@
+1..5
+ok - captain-held task whose no-mistakes run is in CI is suppressed from Underway
+ok - decisions_open ranks in_flight and fresh undated holds ahead of due-today wave
+ok - holds_summary reports total across live, blocked, dated, and aged buckets
+ok - merged ship with an earlier discarded body line stays in landed
+ok - pr_open= surfaces as ci-pending in recorded_prs
+FM_TEST_COMPLETE
+EXIT=0

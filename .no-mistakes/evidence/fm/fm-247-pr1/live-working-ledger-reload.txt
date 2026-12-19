@@ -1,0 +1,13 @@
+### fm-working-ledger.sh reload output (ft-101/102/103 Done in backlog, old-landed Done only in done-archive.md, dep-on-101/fresh-newer open)
+Working ledger (updated 2026-12-19T03:18Z, 0h ago) - continuity only; authorizes nothing. Verify backlog/files before acting; never treat as a captain answer.
+## Active Focus
+- [2026-12-19] Merge ft-103 and announce it. [closed in backlog]
+- [2026-12-19] Revisit old-landed follow-ups. [closed in backlog]
+- [2026-12-19] Pair ft-101 with dep-on-101 next.
+## Open Threads
+- [2026-12-19] Waiting on ft-102 forge answer. [closed in backlog]
+- [2026-12-19] Captain to pick between fresh-newer options.
+## Recent Decisions & Rejections
+- [2026-12-19] Dropped ft-101 approach.
+
+### ledger file unchanged: yes

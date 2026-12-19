@@ -1,0 +1,22 @@
+[
+  {
+    "id": "dep-on-archived",
+    "blocked_by_ids": [
+      "old-landed"
+    ],
+    "unresolved_blocker_ids": [],
+    "archived_blocker_ids": [
+      "old-landed"
+    ]
+  },
+  {
+    "id": "dep-on-missing",
+    "blocked_by_ids": [
+      "never-existed"
+    ],
+    "unresolved_blocker_ids": [
+      "never-existed"
+    ],
+    "archived_blocker_ids": []
+  }
+]

@@ -1,0 +1,29 @@
+{
+  "decisions_first5": [
+    "hold-inflight",
+    "fresh-newer",
+    "fresh-older",
+    "due-22",
+    "due-21"
+  ],
+  "decisions_shown": 20,
+  "holds_summary": {
+    "total": 28,
+    "live": 25,
+    "blocked": 1,
+    "dated": 1,
+    "aged": 1
+  },
+  "omitted": [
+    "backlog item bodies",
+    "task paths",
+    "watch/steer actions",
+    "healthy endpoint detail",
+    "full gate title and reason text",
+    "full scout-report inventory",
+    "decisions_open showing 20 of 25",
+    "captain holds bucketed blocked, dated, or aged: 3",
+    "captain holds live / total across all buckets: 25 / 28",
+    "live PR discovery + checks"
+  ]
+}

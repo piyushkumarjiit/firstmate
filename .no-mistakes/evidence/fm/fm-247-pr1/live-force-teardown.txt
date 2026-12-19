@@ -1,0 +1,27 @@
+### backlog rows after real fm-teardown.sh --force (gh pr view stub: 101=CLOSED, 102=HTTP 500, 103=MERGED)
+68:- [ ] dep-on-101 - Depends on ft-101 and old-landed (kind: ship) (since 2026-12-18)
+69:- [ ] dep-on-101b - Depends on ft-101 and ft-103 (kind: ship) (since 2026-12-18)
+70-## Done
+71:- [x] ft-103 - Force teardown fixture 103 https://github.com/example/repo/pull/103 (kind: ship) (merged 2026-12-18)
+72:- [x] ft-102 - Force teardown fixture 102 (kind: ship) (done 2026-12-18)
+73-  discarded (merge state unverified): PR https://github.com/example/repo/pull/102
+74:- [x] ft-101 - Force teardown fixture 101 (kind: ship) (done 2026-12-18)
+75-  discarded: PR https://github.com/example/repo/pull/101 not merged
+
+### gh calls
+gh pr view https://github.com/example/repo/pull/101 --json state -q .state
+gh pr view https://github.com/example/repo/pull/102 --json state -q .state
+gh pr view https://github.com/example/repo/pull/103 --json state -q .state
+
+### dependents after teardown
+  id: dep-on-101
+  blocked: no
+  blocked_by: none
+  deps: none
+  id: dep-on-101b
+  blocked: no
+  blocked_by: none
+  deps: none
+
+### bearings landed[]
+[{"id":"ft-103","what":"Force teardown fixture 103","artifact":"https://github.com/example/repo/pull/103","owner":"(main)"}]

@@ -1,0 +1,12 @@
+A held, CI fix round, pr_open recorded:
+  crew-state held-ci: state: working · source: run-step · validating (fixing) | plain: state: working · source: run-step · validating (running)
+  {"in_flight":[{"id":"plain","state":"working","doing":"validating (running)"}],"recorded_prs":[{"id":"held-ci","url":"https://github.com/example/repo/pull/77","state":"ci-pending"}]}
+B held, CI fix round, no pr_open:
+  crew-state held-ci: state: working · source: run-step · validating (fixing) | plain: state: working · source: run-step · validating (running)
+  {"in_flight":[{"id":"held-ci","state":"working","doing":"validating (fixing)"},{"id":"plain","state":"working","doing":"validating (running)"}],"recorded_prs":[]}
+C held, CI running, no pr_open:
+  crew-state held-ci: state: working · source: run-step · ci running | plain: state: working · source: run-step · validating (running)
+  {"in_flight":[{"id":"plain","state":"working","doing":"validating (running)"}],"recorded_prs":[]}
+D control: held, review running (not CI):
+  crew-state held-ci: state: working · source: run-step · validating (running) | plain: state: working · source: run-step · validating (running)
+  {"in_flight":[{"id":"held-ci","state":"working","doing":"validating (running)"},{"id":"plain","state":"working","doing":"validating (running)"}],"recorded_prs":[]}
