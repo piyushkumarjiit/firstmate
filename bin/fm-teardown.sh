@@ -1814,7 +1814,7 @@ pr_is_merged() {
 }
 
 pr_forge_merge_state() {  # <pr-url>
-  local target=$1 state=""
+  local target=$1 state="" fields=""
   if fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = forgejo ]; then
     if fm_pr_forgejo_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" >/dev/null 2>&1; then
       if [ "$FM_PR_RECORD_MERGED" = true ]; then
@@ -1841,13 +1841,27 @@ pr_forge_merge_state() {  # <pr-url>
   fi
   if state=$(gh pr view "$target" --json state -q '.state' 2>/dev/null); then
     case "$state" in
-      MERGED|merged) printf 'merged\n' ;;
-      OPEN|open|CLOSED|closed) printf 'not-merged\n' ;;
-      *) printf 'unverified\n' ;;
+      MERGED|merged) printf 'merged\n'; return 0 ;;
+      OPEN|open|CLOSED|closed) printf 'not-merged\n'; return 0 ;;
     esac
-  else
-    printf 'unverified\n'
   fi
+  if fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = github ]; then
+    # shellcheck disable=SC2016  # GraphQL variables are literal query syntax.
+    if fields=$(gh api graphql \
+      -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){state merged}}}' \
+      -F "owner=$FM_PR_OWNER" -F "repo=$FM_PR_REPO" -F "number=$FM_PR_NUMBER" \
+      --jq '.data.repository.pullRequest | "state=" + (.state // ""), "merged=" + (.merged | tostring)' \
+      2>/dev/null) && [ -n "$fields" ]; then
+      if printf '%s\n' "$fields" | grep -qxE 'merged=true|state=(MERGED|merged)'; then
+        printf 'merged\n'
+        return 0
+      elif printf '%s\n' "$fields" | grep -qxE 'state=(OPEN|open|CLOSED|closed)'; then
+        printf 'not-merged\n'
+        return 0
+      fi
+    fi
+  fi
+  printf 'unverified\n'
 }
 
 # Is the branch's content already present in the up-to-date default branch? Fetches
