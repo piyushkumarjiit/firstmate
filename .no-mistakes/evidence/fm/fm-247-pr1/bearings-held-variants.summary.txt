@@ -1,0 +1,32 @@
+{
+  "in_flight": [
+    {
+      "id": "ci-ship",
+      "state": "unknown",
+      "doing": "harness state unavailable (unknown missing)"
+    },
+    {
+      "id": "plain",
+      "state": "working",
+      "doing": "validating (running)"
+    }
+  ],
+  "decisions_top4": [
+    "plain",
+    "held-ci",
+    "fresh-hold",
+    "due-today-22"
+  ],
+  "recorded_prs": [
+    {
+      "id": "ci-ship",
+      "url": "https://github.com/example/repo/pull/99",
+      "state": "ci-pending"
+    },
+    {
+      "id": "held-ci",
+      "url": "https://github.com/example/repo/pull/77",
+      "state": "ci-pending"
+    }
+  ]
+}

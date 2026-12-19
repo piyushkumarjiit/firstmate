@@ -1,0 +1,103 @@
+### target commit 411515b5
+{
+  "in_flight": [
+    "ci-ship",
+    "plain"
+  ],
+  "decisions_top5": [
+    "held-ci",
+    "fresh-hold",
+    "due-today-22",
+    "due-today-21",
+    "due-today-20"
+  ],
+  "holds_summary": {
+    "total": 27,
+    "live": 24,
+    "blocked": 1,
+    "dated": 1,
+    "aged": 1
+  },
+  "recorded_prs": [
+    {
+      "id": "ci-ship",
+      "url": "https://github.com/example/repo/pull/99",
+      "state": "ci-pending"
+    }
+  ],
+  "landed": [
+    "merged-ship"
+  ],
+  "gates": [
+    {
+      "id": "blocked-hold",
+      "blocked_by": "missing-dep"
+    },
+    {
+      "id": "later-hold",
+      "blocked_by": "-"
+    },
+    {
+      "id": "aged-hold",
+      "blocked_by": "-"
+    },
+    {
+      "id": "after-archived",
+      "blocked_by": "-"
+    },
+    {
+      "id": "after-live",
+      "blocked_by": "plain"
+    }
+  ],
+  "omitted_holds": [
+    "captain holds bucketed blocked, dated, or aged: 3",
+    "captain holds live / total across all buckets: 24 / 27"
+  ]
+}
+### base commit a666573e (same lab fixture)
+{
+  "in_flight": [
+    "ci-ship",
+    "held-ci",
+    "plain"
+  ],
+  "decisions_top5": [
+    "held-ci",
+    "due-today-01",
+    "due-today-02",
+    "due-today-03",
+    "due-today-04"
+  ],
+  "holds_summary": null,
+  "recorded_prs": [],
+  "landed": [
+    "merged-ship",
+    "closed-ship"
+  ],
+  "gates": [
+    {
+      "id": "blocked-hold",
+      "blocked_by": "missing-dep"
+    },
+    {
+      "id": "later-hold",
+      "blocked_by": "-"
+    },
+    {
+      "id": "aged-hold",
+      "blocked_by": "-"
+    },
+    {
+      "id": "after-archived",
+      "blocked_by": "old-done"
+    },
+    {
+      "id": "after-live",
+      "blocked_by": "plain"
+    }
+  ],
+  "omitted_holds": [
+    "captain holds bucketed blocked, dated, or aged: 3"
+  ]
+}

@@ -1,0 +1,64 @@
+$ fm-teardown.sh t-merged --force  (pr=cli/cli#15389, real gh: MERGED)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.dQIYMt
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  4 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+{run-worktree}/bin/agy-pool/agy: line 1452: /proc/3393471/environ: No such file or directory
+released t-merged: 0 agy process(es)
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+t-merged: skipped: not a git repo
+teardown t-merged complete (window lab:fm-t-merged, worktree /tmp/fm-lab.dQIYMt/projects/t-merged/wt)
+Backlog: t-merged is closed in /tmp/fm-lab.dQIYMt/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=0
+
+$ fm-teardown.sh t-closed --force  (pr=cli/cli#15381, real gh: CLOSED)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.dQIYMt
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+{run-worktree}/bin/agy-pool/agy: line 1452: /proc/3399782/environ: No such file or directory
+released t-closed: 0 agy process(es)
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+t-closed: skipped: not a git repo
+teardown t-closed complete (window lab:fm-t-closed, worktree /tmp/fm-lab.dQIYMt/projects/t-closed/wt)
+Backlog: t-closed is closed in /tmp/fm-lab.dQIYMt/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=
+
+$ fm-teardown.sh t-unver --force  (pr on nonexistent repo; gh lookup fails)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.dQIYMt
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+{run-worktree}/bin/agy-pool/agy: line 1452: /proc/3404477/environ: No such file or directory
+released t-unver: 0 agy process(es)
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+t-unver: skipped: not a git repo
+teardown t-unver complete (window lab:fm-t-unver, worktree /tmp/fm-lab.dQIYMt/projects/t-unver/wt)
+Backlog: t-unver is closed in /tmp/fm-lab.dQIYMt/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=
+
+$ fm-teardown.sh t-normal  (no --force)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.dQIYMt
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+{run-worktree}/bin/agy-pool/agy: line 1452: /proc/3409312/environ: No such file or directory
+released t-normal: 0 agy process(es)
+t-normal: skipped: not a git repo
+teardown t-normal complete (window lab:fm-t-normal, worktree /tmp/fm-lab.dQIYMt/projects/t-normal/wt)
+Backlog: t-normal is closed in /tmp/fm-lab.dQIYMt/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+exit=
+
+=== data/backlog.md after teardowns
+# Backlog
+
+## In flight
+## Queued
+- [ ] dep-a - Depends on closed (kind: ship) (since 2026-12-19)
+- [ ] other-gate - Other gate (kind: ship) (since 2026-12-19)
+- [ ] dep-b - Depends on normal + other blocked-by: other-gate (kind: ship) (since 2026-12-19)
+## Done
+- [x] t-normal - Teardown t-normal https://github.com/cli/cli/pull/15381 (kind: ship) (merged 2026-12-19)
+- [x] t-unver - Teardown t-unver (kind: ship) (done 2026-12-19)
+  discarded (merge state unverified): PR https://github.com/fm-lab-nonexistent-owner-zz/none/pull/1
+- [x] t-closed - Teardown t-closed (kind: ship) (done 2026-12-19)
+  discarded: PR https://github.com/cli/cli/pull/15381 not merged
+- [x] t-merged - Teardown t-merged https://github.com/cli/cli/pull/15389 (kind: ship) (merged 2026-12-19)

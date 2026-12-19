@@ -1,0 +1,12 @@
+{
+  "landed": [
+    {
+      "id": "t-normal",
+      "artifact": "https://github.com/cli/cli/pull/15381"
+    },
+    {
+      "id": "t-merged",
+      "artifact": "https://github.com/cli/cli/pull/15389"
+    }
+  ]
+}

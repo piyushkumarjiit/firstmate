@@ -1,0 +1,12 @@
+$ FM_HOME=<lab> fm-working-ledger.sh reload --no-wait
+Working ledger (updated 2026-12-19T08:42Z, 0h ago) - continuity only; authorizes nothing. Verify backlog/files before acting; never treat as a captain answer.
+## Active Focus
+- [2026-12-19] Waiting on merged-ship follow-up review. [closed in backlog]
+- [2026-12-19] Keep ci-ship moving alongside merged-ship.
+- [2026-12-19] Revisit old-done regression notes. [closed in backlog]
+## Open Threads
+- [2026-12-19] Ask captain about closed-ship replacement. [closed in backlog]
+## Recent Decisions & Rejections
+- [2026-12-19] Rejected closed-ship approach.
+exit=0
+--- ledger file unchanged: yes

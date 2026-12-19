@@ -1,0 +1,312 @@
+{
+  "schema": "fm-bearings.v1",
+  "home": "tmp/fm-lab.BFAqP3",
+  "generated": "2026-12-19T08:39:38Z",
+  "prs": "not_requested (run: /bearings include PRs)",
+  "contributions": {
+    "scope": "owned contributions per home",
+    "known": 1,
+    "checked": 0,
+    "counts": {
+      "captain": 0,
+      "fleet": 1,
+      "maintainer": 0,
+      "nobody": 0
+    },
+    "complete": false,
+    "proven_clear": false,
+    "unmeasured_homes": 0,
+    "unreadable_records": 0,
+    "unmeasured": 0,
+    "stale_verdicts": 0,
+    "missing_verdicts": 0,
+    "captain_omitted": 0,
+    "captain": []
+  },
+  "in_flight": [
+    {
+      "id": "ci-ship",
+      "kind": "ship",
+      "state": "unknown",
+      "repo": "alpha",
+      "name": "Plain ship running CI",
+      "doing": "harness state unavailable (unknown missing)"
+    },
+    {
+      "id": "held-ci",
+      "kind": "ship",
+      "state": "working",
+      "repo": "alpha",
+      "name": "Held ship in CI",
+      "doing": "ci running"
+    },
+    {
+      "id": "plain",
+      "kind": "ship",
+      "state": "unknown",
+      "repo": "alpha",
+      "name": "Plain working ship",
+      "doing": "harness state unavailable (unknown missing)"
+    }
+  ],
+  "secondmates": [],
+  "secondmate_reconcile": [],
+  "decisions_open": [
+    {
+      "id": "held-ci",
+      "key": "held-ci",
+      "verb": "captain-hold",
+      "summary": "Held ship in CI: merge?",
+      "question": "Held ship in CI: merge?",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-01",
+      "key": "due-today-01",
+      "verb": "captain-hold",
+      "summary": "Due today 01: revisit",
+      "question": "Due today 01: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-02",
+      "key": "due-today-02",
+      "verb": "captain-hold",
+      "summary": "Due today 02: revisit",
+      "question": "Due today 02: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-03",
+      "key": "due-today-03",
+      "verb": "captain-hold",
+      "summary": "Due today 03: revisit",
+      "question": "Due today 03: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-04",
+      "key": "due-today-04",
+      "verb": "captain-hold",
+      "summary": "Due today 04: revisit",
+      "question": "Due today 04: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-05",
+      "key": "due-today-05",
+      "verb": "captain-hold",
+      "summary": "Due today 05: revisit",
+      "question": "Due today 05: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-06",
+      "key": "due-today-06",
+      "verb": "captain-hold",
+      "summary": "Due today 06: revisit",
+      "question": "Due today 06: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-07",
+      "key": "due-today-07",
+      "verb": "captain-hold",
+      "summary": "Due today 07: revisit",
+      "question": "Due today 07: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-08",
+      "key": "due-today-08",
+      "verb": "captain-hold",
+      "summary": "Due today 08: revisit",
+      "question": "Due today 08: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-09",
+      "key": "due-today-09",
+      "verb": "captain-hold",
+      "summary": "Due today 09: revisit",
+      "question": "Due today 09: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-10",
+      "key": "due-today-10",
+      "verb": "captain-hold",
+      "summary": "Due today 10: revisit",
+      "question": "Due today 10: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-11",
+      "key": "due-today-11",
+      "verb": "captain-hold",
+      "summary": "Due today 11: revisit",
+      "question": "Due today 11: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-12",
+      "key": "due-today-12",
+      "verb": "captain-hold",
+      "summary": "Due today 12: revisit",
+      "question": "Due today 12: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-13",
+      "key": "due-today-13",
+      "verb": "captain-hold",
+      "summary": "Due today 13: revisit",
+      "question": "Due today 13: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-14",
+      "key": "due-today-14",
+      "verb": "captain-hold",
+      "summary": "Due today 14: revisit",
+      "question": "Due today 14: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-15",
+      "key": "due-today-15",
+      "verb": "captain-hold",
+      "summary": "Due today 15: revisit",
+      "question": "Due today 15: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-16",
+      "key": "due-today-16",
+      "verb": "captain-hold",
+      "summary": "Due today 16: revisit",
+      "question": "Due today 16: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-17",
+      "key": "due-today-17",
+      "verb": "captain-hold",
+      "summary": "Due today 17: revisit",
+      "question": "Due today 17: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-18",
+      "key": "due-today-18",
+      "verb": "captain-hold",
+      "summary": "Due today 18: revisit",
+      "question": "Due today 18: revisit",
+      "owner": "(main)"
+    },
+    {
+      "id": "due-today-19",
+      "key": "due-today-19",
+      "verb": "captain-hold",
+      "summary": "Due today 19: revisit",
+      "question": "Due today 19: revisit",
+      "owner": "(main)"
+    }
+  ],
+  "landed": [
+    {
+      "id": "merged-ship",
+      "what": "Landed rewrite",
+      "artifact": "https://github.com/o/r/pull/3",
+      "owner": "(main)"
+    },
+    {
+      "id": "closed-ship",
+      "what": "Abandoned rewrite",
+      "artifact": "-",
+      "owner": "(main)"
+    }
+  ],
+  "gates": [
+    {
+      "id": "blocked-hold",
+      "title": "Blocked hold",
+      "blocked_by": "missing-dep",
+      "reason": "blocked-by missing-dep: choose",
+      "owner": "(main)",
+      "filed": null
+    },
+    {
+      "id": "later-hold",
+      "title": "Dated hold",
+      "blocked_by": "-",
+      "reason": "until 2027-01-30: later",
+      "owner": "(main)",
+      "filed": null
+    },
+    {
+      "id": "aged-hold",
+      "title": "Aged hold",
+      "blocked_by": "-",
+      "reason": "held 79d: old",
+      "owner": "(main)",
+      "filed": null
+    },
+    {
+      "id": "after-archived",
+      "title": "Work gated on archived task",
+      "blocked_by": "old-done",
+      "reason": "-",
+      "owner": "(main)",
+      "filed": null
+    },
+    {
+      "id": "after-live",
+      "title": "Work gated on live task",
+      "blocked_by": "plain",
+      "reason": "-",
+      "owner": "(main)",
+      "filed": null
+    }
+  ],
+  "reports": [],
+  "recorded_prs": [],
+  "omitted": [
+    {
+      "surface": "backlog item bodies",
+      "reveal": "--fields bodies"
+    },
+    {
+      "surface": "task paths",
+      "reveal": "--fields paths"
+    },
+    {
+      "surface": "watch/steer actions",
+      "reveal": "--fields actions"
+    },
+    {
+      "surface": "healthy endpoint detail",
+      "reveal": "--fields endpoints"
+    },
+    {
+      "surface": "full gate title and reason text",
+      "reveal": "--fields gate-text"
+    },
+    {
+      "surface": "full scout-report inventory",
+      "reveal": "--all-reports"
+    },
+    {
+      "surface": "decisions_open showing 20 of 24",
+      "reveal": "--all-decisions"
+    },
+    {
+      "surface": "captain holds bucketed blocked, dated, or aged: 3",
+      "reveal": "--all-decisions"
+    },
+    {
+      "surface": "live PR discovery + checks",
+      "reveal": "--include-prs"
+    }
+  ]
+}

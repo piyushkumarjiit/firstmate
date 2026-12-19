@@ -1,0 +1,31 @@
+=== phase: ci (fm-deliver.sh dlv run exit=0)
+--- state/dlv.meta:
+endpoint_task_id=dlv
+worktree=/tmp/fm-lab.BFAqP3/projects/dlv
+project=/tmp/fm-lab.BFAqP3/projects/dlv
+branch=fm/dlv
+mode=local-only
+pr_open=https://github.com/example/repo/pull/55
+pr_open_head=beabf774f52213bac52130698290532a0105415e
+--- bearings recorded_prs:
+[{"id":"dlv","url":"https://github.com/example/repo/pull/55","state":"ci-pending"}]
+=== phase: fixing (fm-deliver.sh dlv run exit=0)
+--- state/dlv.meta:
+endpoint_task_id=dlv
+worktree=/tmp/fm-lab.BFAqP3/projects/dlv
+project=/tmp/fm-lab.BFAqP3/projects/dlv
+branch=fm/dlv
+mode=local-only
+pr_open=https://github.com/example/repo/pull/55
+pr_open_head=beabf774f52213bac52130698290532a0105415e
+--- bearings recorded_prs:
+[{"id":"dlv","url":"https://github.com/example/repo/pull/55","state":"ci-pending"}]
+=== phase: failed (fm-deliver.sh dlv run exit=0)
+--- state/dlv.meta:
+endpoint_task_id=dlv
+worktree=/tmp/fm-lab.BFAqP3/projects/dlv
+project=/tmp/fm-lab.BFAqP3/projects/dlv
+branch=fm/dlv
+mode=local-only
+--- bearings recorded_prs:
+[]
