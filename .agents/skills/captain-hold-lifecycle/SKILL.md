@@ -86,7 +86,13 @@ The absence of a routed work item is not a divergence and the guard never requir
    The last command must print `state: done` and `Selected answer: Off until checks pass.`.
 6. Relay the choices to the captain as decisions from Bearings' Captain's Call section under `AGENTS.md` section 9; do not use the word hold in captain chat.
 7. Resolve each call through `answer`, board-requested reconciliation, or the declared PR settlement policy above, and use `--until` when the captain defers it.
+   Avoid batching unrelated holds onto the same `--until` date so they do not wake together as a due-today wave.
 8. Confirm Bearings reflects the outcome: answered or reconciled-moot calls leave Captain's Call, released work resumes, active reconciliations remain held, and deferred calls sit in Charted Next with their date.
 
 `bin/fm-captain-hold.sh --help` owns command syntax, close modes, legacy-identity compatibility, completion attestation, retry behavior, and close ordering.
 `docs/captain-hold-lifecycle.md` records the mechanism and regression evidence without restating this policy.
+
+## Evidence status
+
+Measured: `tests/fm-bearings-snapshot.test.sh` (`test_decisions_open_ranks_in_flight_and_fresh_holds_ahead_of_due_today_wave`).
+Unproven: none.

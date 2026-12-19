@@ -1152,6 +1152,97 @@ EOF
   pass "home-summary excludes kind=secondmate from unowned_current and terminal_in_flight"
 }
 
+test_archived_done_blocker_resolves_and_preserves_missing_blocker_as_unresolved() {
+  local home fakebin out
+  home=$(make_home archived-blocker)
+  mkdir -p "$home/data"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] archived-call - Archived blocker call blocked-by: archived-dep (repo: alpha) (kind: captain) (hold: decide now) (hold-kind: captain)
+  Captain hold set: 2026-07-20T00:00:00Z
+- [ ] missing-call - Missing blocker call blocked-by: nonexistent-dep (repo: alpha) (kind: captain) (hold: decide later) (hold-kind: captain)
+  Captain hold set: 2026-07-20T00:00:00Z
+
+## Done
+EOF
+  cat > "$home/data/done-archive.md" <<'EOF'
+## Done
+- [x] archived-dep - Completed archived dependency (repo: alpha) (kind: ship) (done 2026-07-19)
+EOF
+  fakebin=$(make_fakebin "$home")
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_DATA_OVERRIDE="$home/data" FM_SNAPSHOT_NOW=2026-07-25T00:00:00Z "$SNAPSHOT" --json)
+  printf '%s' "$out" | jq -e '
+    ([.backlog.records[] | select(.id == "archived-call")][0]) as $a
+    | ([.backlog.records[] | select(.id == "missing-call")][0]) as $m
+    | $a.unresolved_blocker_ids == []
+      and $a.archived_blocker_ids == ["archived-dep"]
+      and $a.hold_bucket == "live"
+      and $m.unresolved_blocker_ids == ["nonexistent-dep"]
+      and $m.hold_bucket == "blocked"
+  ' >/dev/null || fail "archived done blocker must resolve while missing blocker stays unresolved: $out"
+  pass "archived done blockers resolve via done-archive.md without weakening missing-blocker checks"
+}
+
+test_unreadable_contributions_degrades_with_omitted_disclosure() {
+  if [ "$(id -u)" = 0 ]; then
+    echo "skip: root ignores chmod 000 on contributions.json"
+    return 0
+  fi
+  local home fakebin out bearings_out
+  home=$(make_home unreadable-contrib)
+  mkdir -p "$home/data/task-a"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+
+## Done
+EOF
+  printf '{"schema":"fm-contributions.v1","task":"task-a","records":[]}\n' > "$home/data/task-a/contributions.json"
+  chmod 000 "$home/data/task-a/contributions.json"
+  fakebin=$(make_fakebin "$home")
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_DATA_OVERRIDE="$home/data" "$SNAPSHOT" --json) \
+    || { chmod 600 "$home/data/task-a/contributions.json"; fail "snapshot aborted on unreadable contributions.json"; }
+  bearings_out=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_DATA_OVERRIDE="$home/data" "$ROOT/bin/fm-bearings-snapshot.sh" --json) \
+    || { chmod 600 "$home/data/task-a/contributions.json"; fail "bearings aborted on unreadable contributions.json"; }
+  chmod 600 "$home/data/task-a/contributions.json"
+  printf '%s' "$out" | jq -e '.contributions.unreadable_records == 1' >/dev/null \
+    || fail "snapshot must report unreadable_records == 1: $out"
+  printf '%s' "$bearings_out" | jq -e '
+    .omitted | any(.surface == "contribution coverage unavailable for 1 records")
+  ' >/dev/null || fail "bearings must disclose unreadable contributions in omitted[]: $bearings_out"
+  pass "unreadable contributions.json degrades gracefully with omitted[] disclosure"
+}
+
+test_secondmate_summary_ranks_holds_before_slicing_and_counts_all_buckets() {
+  local home fakebin out i
+  home=$(make_home summary-hold-ranking)
+  mkdir -p "$home/data"
+  {
+    printf '## In flight\n\n## Queued\n'
+    for i in 1 2 3; do
+      printf -- '- [ ] due-%s - Due today %s (repo: alpha) (kind: captain) (hold: revisit) (hold-kind: captain) (hold-until: 2026-07-11)\n' "$i" "$i"
+      printf '  Captain hold set: 2026-07-05T00:0%s:00Z\n' "$i"
+    done
+    printf -- '- [ ] fresh - Fresh undated (repo: alpha) (kind: captain) (hold: pick) (hold-kind: captain)\n'
+    printf '  Captain hold set: 2026-07-20T00:00:00Z\n'
+    printf -- '- [ ] later - Deferred call (repo: alpha) (kind: captain) (hold: later) (hold-kind: captain) (hold-until: 2026-09-01)\n'
+    printf '  Captain hold set: 2026-07-20T00:00:00Z\n'
+    printf '\n## Done\n'
+  } > "$home/data/backlog.md"
+  fakebin=$(make_fakebin "$home")
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-25T00:00:00Z \
+    FM_SNAPSHOT_SECONDMATE_DECISIONS=2 "$SNAPSHOT" --secondmate-home-summary)
+  printf '%s' "$out" | jq -e '
+    (.decisions_open | map(.id)) == ["fresh", "due-3"]
+      and .counts.decisions_open == 4
+      and .counts.hold_buckets == {live:4,blocked:0,dated:1,aged:0}
+  ' >/dev/null || fail "secondmate summary must rank holds before slicing and count every bucket: $out"
+  pass "secondmate summary ranks captain holds before slicing and counts untruncated buckets"
+}
+
 fm_test_run \
   test_empty_fleet_json \
   test_fixture_snapshot_json \
@@ -1170,4 +1261,7 @@ fm_test_run \
   test_scout_reports_include_teardown_reports \
   test_backlog_tasks_axi_forms_and_overrides \
   test_view_renders_snapshot \
-  test_view_renders_dead_secondmate_agent_status
+  test_view_renders_dead_secondmate_agent_status \
+  test_archived_done_blocker_resolves_and_preserves_missing_blocker_as_unresolved \
+  test_unreadable_contributions_degrades_with_omitted_disclosure \
+  test_secondmate_summary_ranks_holds_before_slicing_and_counts_all_buckets

@@ -1813,6 +1813,57 @@ pr_is_merged() {
   return 0
 }
 
+pr_forge_merge_state() {  # <pr-url>
+  local target=$1 state="" fields=""
+  if fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = forgejo ]; then
+    if fm_pr_forgejo_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" >/dev/null 2>&1; then
+      if [ "$FM_PR_RECORD_MERGED" = true ]; then
+        printf 'merged\n'
+      else
+        printf 'not-merged\n'
+      fi
+    else
+      printf 'unverified\n'
+    fi
+    return 0
+  fi
+  if gitlab_mr_landing_opted_in && fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = gitlab ]; then
+    if fm_pr_gitlab_read_record "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" >/dev/null 2>&1; then
+      if [ "$FM_PR_RECORD_MERGED" = true ]; then
+        printf 'merged\n'
+      else
+        printf 'not-merged\n'
+      fi
+    else
+      printf 'unverified\n'
+    fi
+    return 0
+  fi
+  if state=$(gh pr view "$target" --json state -q '.state' 2>/dev/null); then
+    case "$state" in
+      MERGED|merged) printf 'merged\n'; return 0 ;;
+      OPEN|open|CLOSED|closed) printf 'not-merged\n'; return 0 ;;
+    esac
+  fi
+  if fm_pr_url_parse "$target" && [ "$FM_PR_PROVIDER" = github ]; then
+    # shellcheck disable=SC2016  # GraphQL variables are literal query syntax.
+    if fields=$(gh api graphql \
+      -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){state merged}}}' \
+      -F "owner=$FM_PR_OWNER" -F "repo=$FM_PR_REPO" -F "number=$FM_PR_NUMBER" \
+      --jq '.data.repository.pullRequest | "state=" + (.state // ""), "merged=" + (.merged | tostring)' \
+      2>/dev/null) && [ -n "$fields" ]; then
+      if printf '%s\n' "$fields" | grep -qxE 'merged=true|state=(MERGED|merged)'; then
+        printf 'merged\n'
+        return 0
+      elif printf '%s\n' "$fields" | grep -qxE 'state=(OPEN|open|CLOSED|closed)'; then
+        printf 'not-merged\n'
+        return 0
+      fi
+    fi
+  fi
+  printf 'unverified\n'
+}
+
 # Is the branch's content already present in the up-to-date default branch? Fetches
 # first, then 3-way merges the default branch with HEAD: when HEAD introduces nothing
 # the default branch does not already contain (e.g. its change landed via squash) the
@@ -1886,10 +1937,51 @@ backlog_done_args() {
       if [ "$MODE" = local-only ]; then
         BACKLOG_DONE_ARGS=(--note "local main")
       elif [ -n "$PR_URL" ]; then
-        BACKLOG_DONE_ARGS=(--pr "$PR_URL")
+        if [ "$BACKLOG_TRANSITION" != retain ] && [ "$FORCE" = "--force" ]; then
+          case "$(pr_forge_merge_state "$PR_URL")" in
+            merged) BACKLOG_DONE_ARGS=(--pr "$PR_URL") ;;
+            not-merged) BACKLOG_DONE_ARGS=(--note "discarded: PR $PR_URL not merged") ;;
+            *) BACKLOG_DONE_ARGS=(--note "discarded (merge state unverified): PR $PR_URL") ;;
+          esac
+        else
+          BACKLOG_DONE_ARGS=(--pr "$PR_URL")
+        fi
       fi
       ;;
   esac
+}
+
+teardown_unblock_dependents() {  # <data-dir> <closed-id>
+  local data=$1 closed_id=$2 root deps dep
+  root=$(fm_backlog_root "$data" 2>/dev/null) || return 0
+  # Read the raw deps edges, not --blocked/blocked_by: once <closed-id> is Done
+  # tasks-axi already treats it as resolved and hides it from both, which would
+  # leave the stale "blocked-by: <closed-id>" text on the dependent row.
+  deps=$( ( cd "$root" 2>/dev/null && tasks-axi list --limit 1000 --fields deps 2>/dev/null ) | python3 -c '
+import csv, sys
+by = sys.argv[1]
+in_tasks = False
+for line in sys.stdin:
+    s = line.rstrip("\n")
+    if s.startswith("tasks[") and s.endswith(":"):
+        in_tasks = True
+        continue
+    if in_tasks:
+        if not s.startswith("  "):
+            break
+        row = next(csv.reader([s[2:]]))
+        if len(row) >= 6 and row[1] in ("queued", "in_flight", "held"):
+            blockers = [b.strip()[len("blocked-by:"):].strip()
+                        for b in row[-1].split(",")
+                        if b.strip().startswith("blocked-by:")]
+            if by in blockers:
+                print(row[0])
+' "$closed_id" 2>/dev/null || true )
+  for dep in $deps; do
+    [ -n "$dep" ] || continue
+    ( cd "$root" 2>/dev/null && tasks-axi unblock "$dep" --by "$closed_id" >/dev/null 2>&1 ) || true
+  done
+  return 0
 }
 
 # Closing the backlog item is this script's own last act on the record, not a
@@ -4404,6 +4496,9 @@ if [ "$BACKLOG_CLOSED" = 1 ]; then
       echo "error: $ID's endpoint and local copy are cleaned up, but its backlog item could not be closed atomically ($FM_BACKLOG_TRANSITION_ERROR); the pending close is recorded and the next session start retries it" >&2
     fi
     exit 1
+  fi
+  if [ "$BACKLOG_TRANSITION" = close ]; then
+    teardown_unblock_dependents "$DATA" "$ID"
   fi
 elif [ "$KIND" = secondmate ] && [ ! -e "$STATE" ] && [ ! -L "$STATE" ]; then
   # A nested remote retirement can keep its route record inside the home being

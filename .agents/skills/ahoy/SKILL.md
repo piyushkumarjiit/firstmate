@@ -55,3 +55,9 @@ A previous `/ahoy` is a real captain message and may be the next interval bounda
 If context compaction makes the prior boundary unavailable, state that the exact session boundary is unavailable and summarize only visibly supported events.
 Compacted history supports an open decision only when both its request and its still-unanswered status are visible; report uncertainty instead of reconstructing hidden requests or answers.
 Do not silently invoke Bearings unless this is genuinely the first real captain message.
+Treat `WORKING LEDGER` as non-authoritative prose only; verify backlog or task state before presenting a ledger bullet as current fact.
+
+## Evidence status
+
+Measured: `tests/fm-working-ledger.test.sh` (`test_working_ledger_reload_annotates_done_only_bullets_and_preserves_mixed_and_decisions`).
+Unproven: none.
