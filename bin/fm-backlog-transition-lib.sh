@@ -983,8 +983,15 @@ fm_backlog_close_marker_validate() {  # <marker-path> <authorized-data-dir> <exp
     2)
       case "${args[0]}" in
         --note)
-          [ "${args[1]}" = "local%20main" ] \
-            || [ "${args[1]}" = "discarded" ]
+          case "${args[1]}" in
+            local%20main|discarded) true ;;
+            discarded:%20PR%20https://*%20not%20merged|discarded%20\(merge%20state%20unverified\):%20PR%20https://*)
+              arg_value=${args[1]}
+              [ "${#arg_value}" -le 2200 ] \
+                && case "$arg_value" in *[[:space:]]*) false ;; *) true ;; esac
+              ;;
+            *) false ;;
+          esac
           ;;
         --pr)
           arg_value=${args[1]}
@@ -1083,8 +1090,8 @@ fm_backlog_close_marker_stage() {  # <temporary-path> <id> <data-dir> <spawn-gen
     shift
   fi
   for arg in "$@"; do
-    if [ "$previous_arg" = --note ] && [ "$arg" = "local main" ]; then
-      serialized_args+=("local%20main")
+    if [ "$previous_arg" = --note ]; then
+      serialized_args+=("${arg// /%20}")
     else
       serialized_args+=("$arg")
     fi
@@ -1159,8 +1166,8 @@ fm_backlog_close_marker_replay() {  # <state-dir> <marker-path> <authorized-data
   mode=$FM_BACKLOG_CLOSE_VALIDATED_MODE
   [ "$mode" = close ] || mode_flags=(--retain)
   args=("${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]+"${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]}"}")
-  if [ "${args[0]-}" = --note ] && [ "${args[1]-}" = "local%20main" ]; then
-    args[1]="local main"
+  if [ "${args[0]-}" = --note ]; then
+    args[1]=${args[1]//%20/ }
   fi
   meta="$state/$id.meta"
   if [ -e "$meta" ] || [ -L "$meta" ]; then

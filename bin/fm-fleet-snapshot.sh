@@ -401,16 +401,21 @@ first_pr_url_in_file() {  # <file>
 
 # Isolate this read-only projection from the fleet collector's shell state.
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG}
+  local backlog=${1:-$BACKLOG} done_archive archived_done=""
   if [ ! -f "$backlog" ]; then
     jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
     return 0
   fi
 
+  done_archive="$(dirname "$backlog")/done-archive.md"
+  if [ -r "$done_archive" ] && [ ! -L "$done_archive" ]; then
+    archived_done=$(grep -oE '^- \[x\] [A-Za-z0-9._-]+' "$done_archive" 2>/dev/null | awk '{print $3}' || true)
+  fi
+
   set -o pipefail
   # shellcheck disable=SC2094
   jq -Rn --arg path "$backlog" --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
-    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" '
+    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" --arg archived_done "$archived_done" '
     def trim: gsub("^[[:space:]]+|[[:space:]]+$"; "");
     def timestamp_epoch($d):
       if ($d | type) != "string" then null
@@ -529,6 +534,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
              pr_url:((links($rest) | map(select(test("/pull/[0-9]+"))) | .[0]) // null),
              report_path:cap($rest; ".*(?<v>data/[^[:space:])]+/report\\.md).*"),
              local_note:local_note($rest),
+             discarded_note:null,
              raw:$line,
              body_lines:[],
              body_excerpt:null}
@@ -559,17 +565,27 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
                   then null
                   else cap(.body_lines[-1]; "^(?<v>local main)$")
                   end))
+          | .discarded_note = (if .state == "done" then
+              cap(.body_lines[-1]; "^(?<v>discarded(?:$|[: (]).*)$")
+            else null end)
           | .body_excerpt = ((.body_lines | join(" "))[:240])
         else . end)
     | .records as $records
+    | ($archived_done | split("\n") | map(select(length > 0)) | reduce .[] as $id ({}; .[$id] = true)) as $archived_ids
     | (reduce ($records[] | select(.structured)) as $record ({};
-         .[$record.id] = ((.[$record.id] // true) and ($record.state == "done")))) as $resolved_ids
+         .[$record.id] = ((.[$record.id] // true) and ($record.state == "done")))) as $backlog_resolved_ids
+    | ($archived_ids + $backlog_resolved_ids) as $resolved_ids
     | .records |= map(
         if .structured then
           . as $record
           | .unresolved_blocker_ids = [
               $record.blocked_by_ids[] as $blocker
               | select($resolved_ids[$blocker] != true)
+              | $blocker
+            ]
+          | .archived_blocker_ids = [
+              $record.blocked_by_ids[] as $blocker
+              | select($backlog_resolved_ids[$blocker] != true and $archived_ids[$blocker] == true)
               | $blocker
             ]
           | .current_role =
@@ -895,6 +911,8 @@ task_json_row() {  # <captured-meta> <id>
     --arg pr "$pr" \
     --arg pr_source "$pr_source" \
     --arg pr_head "$(meta_value "$meta" pr_head)" \
+    --arg pr_open "$(meta_value "$meta" pr_open)" \
+    --arg pr_open_head "$(meta_value "$meta" pr_open_head)" \
     --arg agent_alive "$agent_alive" \
     --arg observed_at "$SNAPSHOT_NOW" \
     --arg last_event_raw "$last_event_raw" \
@@ -935,6 +953,7 @@ task_json_row() {  # <captured-meta> <id>
                 else "unknown" end),
         observed_at:$observed_at,freshness:"fresh"},
       pr:{url:($pr | if . == "" then null else . end),source:$pr_source,head:($pr_head | if . == "" then null else . end)},
+      pr_open:(if $pr_open == "" then null else {url:$pr_open,head:($pr_open_head | if . == "" then null else . end)} end),
       hints:{
         pending_decision:$pending_decision,
         blocked_event:$blocked_event,
@@ -1010,7 +1029,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
     --argjson decisions_n "$FM_SNAPSHOT_SECONDMATE_DECISIONS" \
     --argjson landed_n "$FM_SNAPSHOT_SECONDMATE_LANDED_PER_HOME" \
     --slurpfile backlog "$1" \
-    --slurpfile tasks "$2" --slurpfile contributions "$CONTRIBUTIONS_JSON_FILE" "$FM_LANDED_JQ_DEFS"'
+    --slurpfile tasks "$2" --slurpfile contributions "$CONTRIBUTIONS_JSON_FILE" "$FM_LANDED_JQ_DEFS$FM_DECISION_ORDER_JQ_DEFS"'
     ($backlog[0]) as $backlog
     | ($tasks[0]) as $tasks
     | def trunc($n):
@@ -1040,9 +1059,12 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
          | {id,key:.id,verb:"captain-hold",summary:(.title | trunc(160)),
             reason:(.hold_reason | trunc(160)),
              question:(.title + ": " + .hold_reason),
+            state,
+            hold_set:(.hold_set // null),
             hold_until:(.hold_until // null),
             hold_bucket:(.hold_bucket // null),
-            hold_age_days:(.hold_age_days // null),source:"backlog"} ]) as $captain_holds_all
+            hold_age_days:(.hold_age_days // null),source:"backlog"} ]
+       | sort_by_decision_order(decision_order_key)) as $captain_holds_all
     | ([ $backlog.records[]? | select(landed_record)
          | {id:(.id | trunc(120)),title:(.title | trunc(120)),
             kind:((.kind // null) | if . == null then null else trunc(40) end),
@@ -1170,6 +1192,8 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
         counts:{
           active_children:($active_all | length),
           decisions_open:($decisions_all | length),
+          hold_buckets:([ $backlog.records[]? | select(.structured and .hold_bucket != null) | .hold_bucket ]
+            | hold_bucket_counts),
           holds:($holds_all | length),
           queued:($queued_all | length),
           landed:($landed_all | length),
@@ -2111,9 +2135,27 @@ printf '%s\n' "$CONTRIBUTION_TASKS_JSON" > "$JSON_TRANSPORT_DIR/contribution-tas
   || { echo "fm-fleet-snapshot: contribution task staging failed" >&2; exit 1; }
 jq -n --slurpfile backlog "$BACKLOG_JSON_FILE" --slurpfile tasks "$JSON_TRANSPORT_DIR/contribution-tasks.json" \
   '{backlog:$backlog[0],tasks:$tasks[0]}' > "$JSON_TRANSPORT_DIR/contribution-input.json"
-FM_CONTRIBUTIONS_NOW="$SNAPSHOT_NOW" "$SCRIPT_DIR/fm-contributions.sh" snapshot \
+if ! FM_CONTRIBUTIONS_NOW="$SNAPSHOT_NOW" "$SCRIPT_DIR/fm-contributions.sh" snapshot \
   "$JSON_TRANSPORT_DIR/contribution-input.json" > "$CONTRIBUTIONS_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: contribution coverage unavailable" >&2; exit 1; }
+  2> "$JSON_TRANSPORT_DIR/contributions.err"; then
+  unreadable_contrib=0
+  for contrib_file in "$DATA"/*/contributions.json; do
+    [ -e "$contrib_file" ] || [ -L "$contrib_file" ] || continue
+    [ -r "$contrib_file" ] || unreadable_contrib=$((unreadable_contrib + 1))
+  done
+  if [ "$unreadable_contrib" -eq 0 ]; then
+    cat "$JSON_TRANSPORT_DIR/contributions.err" >&2
+    echo "fm-fleet-snapshot: contribution coverage unavailable" >&2
+    exit 1
+  fi
+  jq -n --argjson unreadable "$unreadable_contrib" '
+    {known:0,checked:0,counts:{captain:0,fleet:0,maintainer:0,nobody:0},
+     unmeasured:0,complete:false,proven_clear:false,stale_verdicts:0,missing_verdicts:0,
+     unreadable_records:$unreadable,valid_until:0,captain_omitted:0,captain:[]}' \
+    > "$CONTRIBUTIONS_JSON_FILE"
+else
+  cat "$JSON_TRANSPORT_DIR/contributions.err" >&2
+fi
 
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
   secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" \

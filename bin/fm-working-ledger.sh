@@ -73,6 +73,9 @@
 # headings in section order (whole bullets only), and a pointer line for any
 # left out; the pointer's length is reserved inside the budget. Budget is
 # reemit-chars with --reemit, else cap-chars; --budget <chars> overrides.
+# An Active Focus or Open Threads bullet naming a task id that is Done in
+# data/backlog.md or data/done-archive.md, and naming no In Flight or Queued
+# id, is printed with a trailing " [closed in backlog]"; the file is unchanged.
 #
 # Usage:
 #   fm-working-ledger.sh hook claude
@@ -86,6 +89,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 
 CONFIG_FILE="$CONFIG/working-ledger"
@@ -1076,10 +1080,32 @@ run_reload() {
       fi
     fi
   fi
-  python3 -I - "$LEDGER" "$budget" "$TTL_HOURS" "$still" <<'PYEOF' 2>/dev/null || true
-import datetime, re, sys
-path, budget, ttl_h, still = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1"
+  python3 -I - "$LEDGER" "$budget" "$TTL_HOURS" "$still" "$DATA" <<'PYEOF' 2>/dev/null || true
+import collections, datetime, os, re, sys
+path, budget, ttl_h, still, data_dir = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1", sys.argv[5]
 now = datetime.datetime.now(datetime.timezone.utc)
+open_ids, done_ids = set(), set()
+row_re = re.compile(r"^[-*]\s+(?:\[[ xX]\]\s+([A-Za-z0-9._-]+)|\*\*([^*]+)\*\*)\s+-")
+backlog_path = os.path.join(data_dir, "backlog.md")
+if os.path.isfile(backlog_path):
+    sec = None
+    with open(backlog_path, encoding="utf-8", errors="replace") as bf:
+        for bl in bf:
+            if bl.startswith("## "):
+                h = bl[3:].strip().lower()
+                sec = "open" if h in ("in flight", "queued") else ("done" if h == "done" else None)
+            elif sec:
+                rm = row_re.match(bl)
+                if rm:
+                    tid = rm.group(1) or rm.group(2)
+                    (open_ids if sec == "open" else done_ids).add(tid)
+archive_path = os.path.join(data_dir, "done-archive.md")
+if os.path.isfile(archive_path):
+    with open(archive_path, encoding="utf-8", errors="replace") as af:
+        for al in collections.deque(af, maxlen=2000):
+            rm = re.match(r"^-\s+\[[xX]\]\s+([A-Za-z0-9._-]+)", al)
+            if rm:
+                done_ids.add(rm.group(1))
 text = open(path, encoding="utf-8", errors="replace").read()
 m = re.search(r"<!-- updated: (\S+) ", text)
 upd = None
@@ -1108,6 +1134,12 @@ for line in text.splitlines():
         except ValueError:
             continue
         if day >= cutoff:
+            if head in ("## Active Focus", "## Open Threads") and "[closed in backlog]" not in line:
+                toks = re.findall(r"\b[a-z][a-z0-9]+-[a-z0-9-]+\b", line)
+                has_done = any(t in done_ids and t not in open_ids for t in toks)
+                has_open = any(t in open_ids for t in toks)
+                if has_done and not has_open:
+                    line = f"{line} [closed in backlog]"
             items.append((head, line))
 if not items:
     sys.exit(0)

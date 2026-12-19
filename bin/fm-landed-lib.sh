@@ -69,6 +69,7 @@ FM_LANDED_JQ_DEFS='
       and (.local_note // null) != null);
   def landed_record:
     .state == "done" and .structured
+    and (.discarded_note // null) == null
     and (landed_delivery
       or (.kind != "scout"
         and .kind != "captain"
@@ -76,4 +77,39 @@ FM_LANDED_JQ_DEFS='
         and (.pr_url // null) == null
         and (.report_path // null) == null
         and (.local_note // null) == null));
+'
+
+# Shared Captain's Call ranking: in-flight holds, then fresh undated holds,
+# then dated live holds (latest due first), then blocked, dated, and aged
+# buckets; newest hold_set first within a tier. Both this home's rows and each
+# secondmate home's summary rank with it before any slice is taken.
+# shellcheck disable=SC2034,SC2016 # Output global (jq source), read by the sourcing caller.
+FM_DECISION_ORDER_JQ_DEFS='
+  def decision_ts_neg_epoch($s):
+    if ($s | type) != "string" or $s == "" then 0
+    elif ($s | test("T")) then -((try ($s | fromdateiso8601) catch 0))
+    else -((try (($s + "T00:00:00Z") | fromdateiso8601) catch 0))
+    end;
+  def decision_tier:
+    (.hold_bucket // "live") as $b
+    | if $b == "live" then
+        if .state == "in_flight" then 0
+        elif (.hold_until // null) == null then 1
+        else 2 end
+      elif $b == "blocked" then 3
+      elif $b == "dated" then 4
+      else 5 end;
+  def decision_order_key:
+    decision_tier as $t
+    | [$t,
+       (if $t == 2 then decision_ts_neg_epoch(.hold_until // "") else 0 end),
+       decision_ts_neg_epoch(.hold_set // "")];
+  def sort_by_decision_order(f):
+    to_entries | sort_by([(.value | f), .key]) | map(.value);
+  def hold_bucket_counts:
+    reduce .[] as $b ({live:0,blocked:0,dated:0,aged:0};
+      if has($b) then .[$b] += 1 else . end);
+  def merge_hold_bucket_counts:
+    reduce .[] as $c ([] | hold_bucket_counts;
+      reduce keys_unsorted[] as $k (.; .[$k] += ($c[$k] // 0)));
 '

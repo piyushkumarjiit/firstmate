@@ -323,3 +323,9 @@ The exclusion binds the pass as a writer: proposing an offload and letting the m
 Every Firstmate-home skill that migration produces is user-owned and local under the destinations hard rule, while an approved project-level destination is produced and shipped through that project's registered delivery path, never by stow.
 Changing firstmate's tracked `.agents/skills/` or public `skills/` remains a deliberately scoped Firstmate repository task through its pipeline, gated by this home's firstmate-repository publication authority, never a stow product.
 Outside a captain-approved offload, generalizable knowledge still routes to shared tracked material through its pipeline where that authority exists and to `data/` otherwise, and fleet-local knowledge to `data/` or to the declared memory tier that owns its class.
+During a `/stow` sweep, check `archived_blocker_ids` in the fleet snapshot so tasks whose blockers already closed into `done-archive.md` are recognized as unblocked.
+
+## Evidence status
+
+Measured: `tests/fm-fleet-snapshot-view.test.sh` (`test_archived_done_blocker_resolves_and_preserves_missing_blocker_as_unresolved`).
+Unproven: none.

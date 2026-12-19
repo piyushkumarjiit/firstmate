@@ -155,7 +155,9 @@ Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,
   secondmates{id,state,doing,provenance,freshness,age_seconds,contradiction,reason},
   secondmate_reconcile{id,spawn_gen,host,kind,ids},
   decisions_open{id,key,verb,summary,question,owner}, landed{id,what,artifact,owner},
-  gates{id,title,blocked_by,reason,owner,filed}, reports{id,path}, recorded_prs{id,url},
+  gates{id,title,blocked_by,reason,owner,filed}, reports{id,path},
+  recorded_prs{id,url,state} (state:"ci-pending" only when the PR is recorded as
+  open with CI not yet finished), holds_summary{total,live,blocked,dated,aged},
   unhealthy_endpoints{...} (only when non-empty), standin{...} (the fleet
   snapshot's standin object, only when non-null), omitted{surface,reveal}.
 Default gates are selected newest filed first before their bound; undated gates
@@ -390,7 +392,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --argjson pr_rows_capped "$PR_ROWS_CAPPED" \
   --argjson pr_rows_min_total "$PR_ROWS_MIN_TOTAL" \
   --argjson return_catchup "$RETURN_CATCHUP" \
-  --argjson candidate_prs "$CANDIDATE_PRS" "$FM_LANDED_JQ_DEFS"'
+  --argjson candidate_prs "$CANDIDATE_PRS" "$FM_LANDED_JQ_DEFS$FM_DECISION_ORDER_JQ_DEFS"'
   def oneline: if . == null then null else (tostring | gsub("\\s+"; " ")) end;
   def trunc($n): if . == null then null else
     (oneline | if (length > $n) then (.[:$n] + "…") else . end) end;
@@ -402,6 +404,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   def live_captain_call: .hold_bucket == "live";
   def projected_deferred_hold:
     .hold_bucket != null and .hold_bucket != "live";
+  def sort_decisions:
+    sort_by_decision_order(._order) | map(del(._order));
   def bounded_blocker_note($n):
     ((.unresolved_blocker_ids // []) | map(tostring)) as $ids
     | reduce range(0; $ids | length) as $i
@@ -524,7 +528,12 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | ([ .tasks[]
        | select(.kind != "secondmate")
        | select(.backlog.current_role != "program")
-       | select(.backlog.current_role != "held" or .current_state.state == "working")
+       | select(.backlog.current_role != "held"
+           or (.current_state.state == "working"
+               and .pr_open == null
+               and ((.current_state.source == "run-step"
+                     and ((.current_state.detail // "") | test("^(ci running|no CI checks reported)")))
+                    | not)))
        | {id, kind,
         state: .current_state.state,
         repo:(.backlog.repo // .project // null),
@@ -543,21 +552,24 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                   | (if (($name | type) == "string" and ($name | test("[^[:space:]]")))
                      then $name else ($m.id + "/" + .id) end) | trunc(70)),
             doing:((.doing // .state) | trunc(90))} ]) as $in_flight_all
-  | ([ .backlog.records[]
+  | (([ .backlog.records[]
          | . as $record
          | select(.structured and .hold_bucket != null)
          | select(($all_decisions == 1) or live_captain_call)
          | {id,key:.id,verb:"captain-hold",
             summary:hold_summary(.title; .hold_reason),
-            question:(.title + ": " + .hold_reason),owner:"(main)"} ]
+            question:(.title + ": " + .hold_reason),owner:"(main)",
+            _order:decision_order_key} ]
+      | sort_decisions)
      + [ (.secondmate_current.records // [])[] as $m
-         | ([ $m.decisions_open[]?
+         | (([ $m.decisions_open[]?
               | select(.source == "backlog" and .verb == "captain-hold")
               | select(($all_decisions == 1) or live_captain_call)
               | {id:($m.id + "/" + .id),key,verb,
                  summary:hold_summary((.summary // .id);
                                       (.reason // "captain decision pending")),
-                 question:(.question // ((.summary // .id) + ": " + (.reason // "captain decision pending"))),owner:$m.id} ]
+                 question:(.question // ((.summary // .id) + ": " + (.reason // "captain decision pending"))),owner:$m.id,
+                 _order:decision_order_key} ]
             + [ $m.queued[]?
                 | select($all_decisions == 1 and .hold_kind == "captain")
                 | select(.id as $id
@@ -568,7 +580,25 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                 | {id:($m.id + "/" + .id),key:.id,verb:"captain-hold",
                    summary:hold_summary((.title // .id);
                                         (.hold_reason // "captain decision pending")),
-                   question:(.question // ((.title // .id) + ": " + (.hold_reason // "captain decision pending"))),owner:$m.id} ])[] ]) as $decisions_all
+                   question:(.question // ((.title // .id) + ": " + (.hold_reason // "captain decision pending"))),owner:$m.id,
+                   _order:((. + {state:"queued"}) | decision_order_key)} ])
+            | sort_decisions)[] ]) as $decisions_all
+  | ([ ([ .backlog.records[] | select(.structured and .hold_bucket != null) | .hold_bucket ]
+        | hold_bucket_counts) ]
+     + [ (.secondmate_current.records // [])[] as $m
+         | ($m.counts.hold_buckets
+            // ([ $m.decisions_open[]? | select(.source == "backlog" and .verb == "captain-hold") | (.hold_bucket // "live") ]
+                + [ $m.queued[]?
+                    | select(.hold_kind == "captain" and .hold_bucket != null)
+                    | select(.id as $id
+                             | [$m.decisions_open[]?
+                                | select(.source == "backlog" and .verb == "captain-hold")
+                                | .id]
+                             | index($id) | not)
+                    | .hold_bucket ]
+                | hold_bucket_counts)) ]
+     | merge_hold_bucket_counts
+     | {total:(.live + .blocked + .dated + .aged)} + .) as $holds_summary
   | ([ .backlog.records[]
          | . as $record
          | select(.structured and projected_deferred_hold) ]
@@ -619,7 +649,11 @@ MODEL=$(printf '%s' "$SNAP" | jq \
        | . as $r
        | select(($all_reports == 1) or (($rel_ids | index($r.id)) != null))
        | {id, path} ]) as $reports_all
-  | ([ .tasks[] | select(.kind != "secondmate" and .pr.url != null and .pr.source == "meta") | {id, url:.pr.url} ]) as $recorded_prs_all
+  | ([ .tasks[]
+       | select(.kind != "secondmate")
+       | if (.pr.url != null and .pr.source == "meta") then {id, url:.pr.url}
+         elif (.pr.url == null and .pr_open.url != null) then {id, url:.pr_open.url, state:"ci-pending"}
+         else empty end ]) as $recorded_prs_all
   | def filed_epoch:
       (.filed // null) as $filed
       | if ($filed | type) != "string" then null
@@ -670,6 +704,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         | select(.reconcile_inventory != null)
         | {id, spawn_gen:(.spawn_gen // null), host:(.host // null), kind:(.reconcile_inventory.kind // null), ids:((.reconcile_inventory.ids // []) | map(select(type == "string")) | sort)} ],
       decisions_open: (if $all_decisions == 1 then $decisions_all else $decisions_all[:$decisions_n] end),
+      holds_summary: $holds_summary,
       landed: ($done | map({id, what:(.title | trunc(70)),
                             artifact:(landed_artifact // "-"),owner:.home_id})),
       gates: ($return_catchup_gate
@@ -719,6 +754,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (([($snap.secondmate_current.records // [])[] | select(.parent_event.activity_scan.available == false)] | length) as $n | if $n > 0 then {surface:("secondmate parent activity evidence unavailable for \($n) record(s)"), reveal:"inspect the parent status logs"} else empty end),
         (if $all_decisions == 0 and ($decisions_all | length) > $decisions_n then {surface:("decisions_open showing \($decisions_n) of \($decisions_all | length)"), reveal:"--all-decisions"} else empty end),
         (if $all_decisions == 0 and $decisions_marked_deferred > 0 then {surface:("captain holds bucketed blocked, dated, or aged: \($decisions_marked_deferred)"), reveal:"--all-decisions"} else empty end),
+        (if $all_decisions == 0 and (($decisions_all | length) > $decisions_n or $decisions_marked_deferred > 0) then {surface:("captain holds live / total across all buckets: \($holds_summary.live) / \($holds_summary.total)"), reveal:"--all-decisions"} else empty end),
+        (([$snap.contributions.unreadable_records // 0, (($snap.secondmate_current.records // [])[]?.contributions.unreadable_records // 0)] | add // 0) as $u
+         | if $u > 0 then {surface:("contribution coverage unavailable for \($u) records"), reveal:"inspect data/*/contributions.json permissions"} else empty end),
         (if $all_queued == 0 and ($gates_all | length) > $gates_n then {surface:("gates showing \($gates_n) of \($gates_all | length)"), reveal:"--all-queued"} else empty end),
         (if $all_reports == 0 and ($reports_all | length) > $reports_n then {surface:("reports showing \($reports_n) of \($reports_all | length)"), reveal:"--all-reports"} else empty end),
         (if $all_recorded_prs == 0 and ($recorded_prs_all | length) > $recorded_prs_n then {surface:("recorded_prs showing \($recorded_prs_n) of \($recorded_prs_all | length)"), reveal:"--all-recorded-prs"} else empty end),

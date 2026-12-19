@@ -6915,6 +6915,111 @@ SH
   pass "post-reap proof retains late work and retry records on ordinary and Orca paths, preserving clean/force/scout behavior"
 }
 
+setup_force_pr_teardown_case() {  # <name> <gh-state>
+  local name=$1 gh_state=$2 case_dir
+  case_dir=$(make_case "$name")
+  write_meta "$case_dir" no-mistakes ship
+  printf '%s\n' 'pr=https://github.com/example/repo/pull/42' >> "$case_dir/state/task-x1.meta"
+  seed_backlog_in_flight "$case_dir"
+  cat > "$case_dir/fakebin/gh" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"pr view"*)
+    case "$gh_state" in
+      ERROR) echo "gh: HTTP 500" >&2; exit 1 ;;
+      *) printf '%s\n' "$gh_state" ;;
+    esac
+    ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$case_dir/fakebin/gh"
+  printf '%s\n' "$case_dir"
+}
+
+test_force_teardown_ship_merged_pr_keeps_merged_stamp() {
+  local case_dir
+  case_dir=$(setup_force_pr_teardown_case force-merged MERGED)
+  run_teardown "$case_dir" --force >/dev/null || fail "force teardown on merged PR failed"
+  [ "$(backlog_row_state "$case_dir")" = "done" ] || fail "backlog row must be done"
+  assert_grep 'https://github.com/example/repo/pull/42' "$case_dir/data/backlog.md" "merged PR URL must remain in backlog"
+  grep -Fq '(merged ' "$case_dir/data/backlog.md" || fail "merged PR must keep (merged ...) stamp under --force"
+  pass "force teardown on a merged PR preserves (merged ...)"
+}
+
+test_force_teardown_ship_closed_pr_records_discarded_with_url_and_excludes_landed() {
+  local case_dir snap
+  case_dir=$(setup_force_pr_teardown_case force-closed CLOSED)
+  run_teardown "$case_dir" --force >/dev/null || fail "force teardown on closed PR failed"
+  [ "$(backlog_row_state "$case_dir")" = "done" ] || fail "backlog row must be done"
+  assert_grep 'discarded: PR https://github.com/example/repo/pull/42 not merged' "$case_dir/data/backlog.md" \
+    "closed PR under --force must record discarded note with URL"
+  snap=$(FM_HOME="$case_dir" FM_DATA_OVERRIDE="$case_dir/data" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$snap" | jq -e '
+    [ .backlog.records[] | select(.id == "task-x1") ][0].discarded_note != null
+  ' >/dev/null || fail "snapshot must extract discarded_note: $snap"
+  local bearings
+  bearings=$(FM_HOME="$case_dir" FM_DATA_OVERRIDE="$case_dir/data" "$ROOT/bin/fm-bearings-snapshot.sh" --json)
+  printf '%s' "$bearings" | jq -e '[.landed[] | select(.id == "task-x1")] | length == 0' >/dev/null \
+    || fail "discarded closed PR must be excluded from landed[]: $bearings"
+  pass "force teardown on a closed PR records discarded note with URL and excludes it from landed[]"
+}
+
+test_force_teardown_ship_unreadable_forge_records_unverified_not_merged() {
+  local case_dir bearings
+  case_dir=$(setup_force_pr_teardown_case force-unverified ERROR)
+  run_teardown "$case_dir" --force >/dev/null || fail "force teardown on unreadable forge failed"
+  [ "$(backlog_row_state "$case_dir")" = "done" ] || fail "backlog row must be done"
+  assert_grep 'discarded (merge state unverified): PR https://github.com/example/repo/pull/42' "$case_dir/data/backlog.md" \
+    "unreadable forge under --force must record unverified discarded note"
+  bearings=$(FM_HOME="$case_dir" FM_DATA_OVERRIDE="$case_dir/data" "$ROOT/bin/fm-bearings-snapshot.sh" --json)
+  printf '%s' "$bearings" | jq -e '[.landed[] | select(.id == "task-x1")] | length == 0' >/dev/null \
+    || fail "unverified discarded PR must be excluded from landed[]: $bearings"
+  pass "force teardown on unreadable forge records unverified discarded note and excludes from landed[]"
+}
+
+test_teardown_done_silently_unblocks_dependent_open_tasks() {
+  local case_dir out dep_show
+  case_dir=$(make_case unblock-dependents)
+  write_meta "$case_dir" no-mistakes ship
+  printf '%s\n' 'pr=https://github.com/example/repo/pull/7' >> "$case_dir/state/task-x1.meta"
+  seed_backlog_in_flight "$case_dir"
+  tasks-axi add dep-queued "Dependent queued task" --kind ship --blocked-by task-x1 --file "$case_dir/data/backlog.md" >/dev/null
+  out=$(run_teardown "$case_dir") || fail "teardown failed with dependent open task"
+  dep_show=$(tasks-axi show dep-queued --file "$case_dir/data/backlog.md")
+  printf '%s\n' "$dep_show" | grep -q 'blocked: no' \
+    || fail "teardown must silently unblock dependent open task: $dep_show"
+  pass "teardown silently clears blocked-by on open dependent tasks after closing"
+}
+
+# Once the closed task is Done, tasks-axi already reports dependents as
+# unblocked, so "blocked: no" alone cannot prove the hygiene ran. The persisted
+# backlog row must lose exactly the closed task's edge and keep any other
+# still-open blocker, and teardown must not mention the dependent.
+test_teardown_removes_closed_blocked_by_edge_and_keeps_other_blockers() {
+  local case_dir out row
+  case_dir=$(make_case unblock-edge-removed)
+  write_meta "$case_dir" no-mistakes ship
+  printf '%s\n' 'pr=https://github.com/example/repo/pull/8' >> "$case_dir/state/task-x1.meta"
+  seed_backlog_in_flight "$case_dir"
+  tasks-axi add other-gate "Other open gate" --kind ship --file "$case_dir/data/backlog.md" >/dev/null
+  tasks-axi add dep-two "Dependent with two blockers" --kind ship --blocked-by task-x1 --file "$case_dir/data/backlog.md" >/dev/null
+  tasks-axi block dep-two --by other-gate --file "$case_dir/data/backlog.md" >/dev/null
+  out=$(run_teardown "$case_dir") || fail "teardown failed with a two-blocker dependent"
+  row=$(grep -E '^- \[ \] dep-two ' "$case_dir/data/backlog.md") || fail "dependent row missing after teardown"
+  case "$row" in
+    *"blocked-by: task-x1"*) fail "teardown must remove the closed task's blocked-by edge: $row" ;;
+  esac
+  case "$row" in
+    *"blocked-by: other-gate"*) ;;
+    *) fail "teardown must keep the still-open blocker edge: $row" ;;
+  esac
+  case "$out" in
+    *dep-two*) fail "blocked-by hygiene must be silent: $out" ;;
+  esac
+  pass "teardown removes only the closed task's blocked-by edge and keeps other blockers"
+}
+
 test_hidden_untracked_work_refuses_before_return
 test_content_fallback_git_capability_boundary
 test_work_written_at_reap_boundary_is_preserved
@@ -7086,3 +7191,8 @@ test_process_spawned_during_grace_is_reaped_on_later_pass
 test_persistent_scan_refuses_after_bounded_retries
 test_process_exit_during_identity_lookup_does_not_refuse
 test_run_abort_precedes_process_reap_precedes_worktree_removal
+test_force_teardown_ship_merged_pr_keeps_merged_stamp
+test_force_teardown_ship_closed_pr_records_discarded_with_url_and_excludes_landed
+test_force_teardown_ship_unreadable_forge_records_unverified_not_merged
+test_teardown_done_silently_unblocks_dependent_open_tasks
+test_teardown_removes_closed_blocked_by_edge_and_keeps_other_blockers

@@ -41,3 +41,9 @@ Use `gh-axi` for GitHub, `chrome-devtools-axi` for browser work, and compatible 
 A silent bootstrap section needs no action; for any printed actionable diagnostic line, load `bootstrap-diagnostics` and follow its owner procedure.
 `BOOTSTRAP_INFO:` lines are completed no-action facts and do not require loading a skill.
 `secondmate-provisioning` owns startup secondmate sync, liveness, and inherited local-material convergence.
+Treat `WORKING LEDGER` as non-authoritative continuity prose only; verify backlog and task files before acting, and note `[closed in backlog]` annotations added on reload.
+
+## Evidence status
+
+Measured: `tests/fm-working-ledger.test.sh` (`test_working_ledger_reload_annotates_done_only_bullets_and_preserves_mixed_and_decisions`).
+Unproven: none.
