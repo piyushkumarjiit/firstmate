@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# Tests for C6 Collie decision cards:
+#   - fm-captain-hold.sh --choice <id>=<mode>:<label> and `choices`
+#   - fm-collie-ask.sh safety gates (no token, security-destructive, choiceless)
+#   - fm-collie-ask.sh POST + re-hold retirement + fm-procevent-collie.sh poll/answers
+#     routing `done` vs `release` and away-mode refusal of `release`
+set -u
+
+# shellcheck source=tests/lib.sh
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found"; exit 0; }
+TASKS_AXI_BIN=$(command -v tasks-axi || true)
+command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found"; exit 0; }
+command -v curl >/dev/null 2>&1 || { echo "skip: curl not found"; exit 0; }
+
+# shellcheck source=tests/captain-hold-helpers.sh
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/captain-hold-helpers.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-collie-cards)
+export FM_NTFY_DISABLED=0
+CAPTAIN_HOLD="$ROOT/bin/fm-captain-hold.sh"
+COLLIE_ASK="$ROOT/bin/fm-collie-ask.sh"
+COLLIE_PROCEVENT="$ROOT/bin/fm-procevent-collie.sh"
+
+new_collie_home() {
+  local name=$1 home
+  home=$(make_home "$name")
+  mkdir -p "$home/config" "$home/state/procevent" "$home/data"
+  printf 'backlog-backend=manual\n' > "$home/config/backlog"
+  printf '%s\n' "$home"
+}
+
+test_captain_hold_records_and_reads_choices_with_close_mode() {
+  local home out
+  home=$(new_collie_home choices-mode)
+  run_captain "$home" hold call-choices --title "Pick deployment mode" \
+    --reason "Choose how to proceed" \
+    --choice "opt_a=done:Record decision only" \
+    --choice "opt_b=release:Resume and merge PR" >/dev/null \
+    || fail "captain hold with --choice failed"
+
+  out=$(FM_HOME="$home" "$CAPTAIN_HOLD" choices call-choices) \
+    || fail "captain hold choices failed"
+  assert_contains "$out" $'opt_a\tdone\tRecord decision only' "missing opt_a done choice"
+  assert_contains "$out" $'opt_b\trelease\tResume and merge PR' "missing opt_b release choice"
+
+  # Re-hold without --choice preserves existing choices.
+  run_captain "$home" hold call-choices --reason "Clarified question" >/dev/null \
+    || fail "idempotent re-hold failed"
+  out=$(FM_HOME="$home" "$CAPTAIN_HOLD" choices call-choices)
+  assert_contains "$out" $'opt_a\tdone\tRecord decision only' "re-hold dropped opt_a choice"
+
+  # Single --choice must be rejected.
+  if run_captain "$home" hold call-one --title "Bad choice count" \
+    --reason "Only one option" --choice "only=done:Single option" >/dev/null 2>&1; then
+    fail "single --choice should have failed"
+  fi
+  pass "fm-captain-hold records, validates, and reads --choice <id>=<mode>:<label>"
+}
+
+test_collie_ask_refuses_security_destructive_and_choiceless_holds() {
+  local home log_file
+  home=$(new_collie_home collie-gates)
+  log_file="$TMP_ROOT/unexpected-post.log"
+  : > "$log_file"
+
+  # 1. Missing config/collie-token -> silent exit 0 no-op.
+  run_captain "$home" hold call-notoken --title "No token" --reason "Proceed?" \
+    --choice "a=done:Approve option A" --choice "b=release:Release work" >/dev/null \
+    || fail "hold without collie-token failed"
+  FM_HOME="$home" "$COLLIE_ASK" post call-notoken || fail "post without token should exit 0"
+  [ ! -f "$home/state/procevent/collie-asks.tsv" ] || fail "posted without token"
+
+  # Configure token (0600) and unreachable URL (should never be contacted when gated).
+  printf 'test-collie-token\n' > "$home/config/collie-token"
+  chmod 0600 "$home/config/collie-token"
+  printf 'http://127.0.0.1:1\n' > "$home/config/collie-url"
+
+  # 2. Security-destructive hold -> silent exit 0 no-op.
+  run_captain "$home" hold call-sec --title "Rotate root key" --reason "Rotate?" \
+    --security-destructive \
+    --choice "a=done:Approve rotation" --choice "b=done:Decline rotation" >/dev/null \
+    || fail "security-destructive hold failed"
+  FM_HOME="$home" "$COLLIE_ASK" post call-sec || fail "post on security hold should exit 0"
+  [ ! -f "$home/state/procevent/collie-asks.tsv" ] || fail "posted for security-destructive hold"
+
+  # 3. Choiceless hold -> silent exit 0 no-op.
+  run_captain "$home" hold call-nochoice --title "Freeform" --reason "What do you think?" >/dev/null \
+    || fail "choiceless hold failed"
+  FM_HOME="$home" "$COLLIE_ASK" post call-nochoice || fail "post on choiceless hold should exit 0"
+  [ ! -f "$home/state/procevent/collie-asks.tsv" ] || fail "posted for choiceless hold"
+
+  pass "fm-collie-ask refuses silently when token missing, security-destructive, or choiceless"
+}
+
+test_collie_ask_posts_and_procevent_routes_done_vs_release_and_refuses_away_release() {
+  local home srv_state srv_pid port_file port
+  home=$(new_collie_home collie-e2e)
+  srv_state="$TMP_ROOT/collie-server-state.json"
+  port_file="$TMP_ROOT/collie-server.port"
+
+  python3 -I - "$srv_state" "$port_file" <<'PY' &
+import http.server, json, sys, urllib.parse
+
+state_path, port_path = sys.argv[1:3]
+data = {"asks": {}, "posts": [], "deletes": [], "seq": 0}
+def save():
+    with open(state_path, "w") as f:
+        json.dump(data, f)
+save()
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        if self.path != "/api/client/ask":
+            self.send_response(404); self.end_headers(); return
+        ln = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(ln).decode())
+        data["seq"] += 1
+        aid = f"ask-{data['seq']}"
+        req_id = body["requestId"]
+        data["asks"][aid] = {"id": aid, "requestId": req_id, "state": "open", "body": body, "answer": None}
+        data["posts"].append(req_id)
+        save()
+        resp = json.dumps({"id": aid, "requestId": req_id, "state": "open"}).encode()
+        self.send_response(201)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(resp)
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if not parsed.path.startswith("/api/client/ask/"):
+            self.send_response(404); self.end_headers(); return
+        aid = parsed.path.split("/")[-1]
+        entry = data["asks"].get(aid)
+        if not entry:
+            self.send_response(404); self.end_headers(); return
+        # Read latest state from disk in case test updated answer
+        with open(state_path) as f:
+            disk = json.load(f)
+        cur = disk["asks"].get(aid, entry)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({"id": aid, "state": cur["state"], "answer": cur.get("answer")}).encode())
+    def do_DELETE(self):
+        aid = self.path.split("/")[-1]
+        data["deletes"].append(aid)
+        if aid in data["asks"]:
+            data["asks"][aid]["state"] = "withdrawn"
+        save()
+        self.send_response(200); self.end_headers()
+
+srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_path, "w") as f:
+    f.write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+  srv_pid=$!
+  # shellcheck disable=SC2064
+  trap "kill $srv_pid 2>/dev/null || true" RETURN
+
+  local tries=0
+  while [ ! -s "$port_file" ] && [ "$tries" -lt 40 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  [ -s "$port_file" ] || fail "mock Collie server did not start"
+  port=$(cat "$port_file")
+
+  printf 'test-collie-token\n' > "$home/config/collie-token"
+  chmod 0600 "$home/config/collie-token"
+  printf 'http://127.0.0.1:%s\n' "$port" > "$home/config/collie-url"
+
+  # Hold task 1 with done + release choices; hook posts ask-1.
+  FM_CAPTAIN_HOLD_NOW="2026-12-19T10:00:00Z" \
+    run_captain "$home" hold call-e2e-1 --title "Ship PR 4?" --reason "Merge or hold?" \
+    --choice "ship=release:Merge the PR now" \
+    --choice "defer=done:Defer decision" >/dev/null || fail "hold call-e2e-1 failed"
+
+  [ -s "$home/state/procevent/collie-asks.tsv" ] || fail "collie-asks.tsv was not written"
+  assert_contains "$(cat "$home/state/procevent/collie-asks.tsv")" "call-e2e-1" "TSV missing call-e2e-1"
+
+  # Re-hold with a new hold-set timestamp -> retires ask-1 and posts ask-2.
+  FM_HOME="$home" "$ROOT/bin/fm-tasks-axi.sh" unhold call-e2e-1 >/dev/null 2>&1 || fail "unhold failed"
+  FM_CAPTAIN_HOLD_NOW="2026-12-19T10:05:00Z" \
+    run_captain "$home" hold call-e2e-1 --reason "Re-opened: Merge or hold?" >/dev/null \
+    || fail "re-hold call-e2e-1 failed"
+
+  python3 -I - "$srv_state" <<'PY' || fail "re-hold did not retire ask-1 and post ask-2"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert "ask-1" in d["deletes"], d
+assert len(d["posts"]) == 2, d
+PY
+
+  # Mark ask-2 answered with option 1 (ship=release) and poll.
+  python3 -I - "$srv_state" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["asks"]["ask-2"]["state"] = "answered"
+d["asks"]["ask-2"]["answer"] = {"choice": "option", "option": 1}
+with open(p, "w") as f:
+    json.dump(d, f)
+PY
+
+  local result_file="$TMP_ROOT/poll-result-1.json"
+  FM_HOME="$home" FM_COLLIE_POLL_WAIT=1 "$COLLIE_PROCEVENT" poll > "$result_file" \
+    || fail "collie procevent poll failed"
+  [ "$(FM_HOME="$home" "$COLLIE_PROCEVENT" classify "$result_file")" = "answered" ] || fail "unexpected classify"
+
+  local answers_out
+  answers_out=$(FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$result_file") \
+    || fail "collie procevent answers failed"
+  assert_contains "$answers_out" $'call-e2e-1\tship\tMerge the PR now\trelease' "missing release mode in answers"
+  [ ! -s "$home/state/procevent/collie-asks.tsv" ] || fail "TSV row was not deleted after answers"
+
+  # Away mode must refuse `release` via fm-captain-hold.sh answers.
+  FM_HOME="$home" "$ROOT/bin/fm-afk-contract.sh" enter >/dev/null 2>&1 || fail "afk enter failed"
+  local away_out
+  away_out=$(printf '%s\n' "$answers_out" | FM_HOME="$home" "$CAPTAIN_HOLD" answers --source "collie-asks")
+  assert_contains "$away_out" "refused: call-e2e-1" "away mode did not refuse release"
+  rm -f "$home/state/.afk-contract"
+
+  # Now test `done` mode (option 2) closes the hold cleanly.
+  FM_CAPTAIN_HOLD_NOW="2026-12-19T10:10:00Z" \
+    run_captain "$home" hold call-e2e-2 --title "Choose mode" --reason "Pick one" \
+    --choice "go=release:Release work" \
+    --choice "close_it=done:Close decision" >/dev/null || fail "hold call-e2e-2 failed"
+  python3 -I - "$srv_state" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["asks"]["ask-3"]["state"] = "answered"
+d["asks"]["ask-3"]["answer"] = {"choice": "option", "option": 2}
+with open(p, "w") as f:
+    json.dump(d, f)
+PY
+  local result_file2="$TMP_ROOT/poll-result-2.json"
+  FM_HOME="$home" FM_COLLIE_POLL_WAIT=1 "$COLLIE_PROCEVENT" poll > "$result_file2" || fail "poll 2 failed"
+  local answers_out2
+  answers_out2=$(FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$result_file2")
+  assert_contains "$answers_out2" $'call-e2e-2\tclose_it\tClose decision\tdone' "missing done mode in answers"
+  local close_out
+  close_out=$(printf '%s\n' "$answers_out2" | FM_HOME="$home" "$CAPTAIN_HOLD" answers --source "collie-asks")
+  assert_contains "$close_out" "closed: call-e2e-2" "done mode did not close call-e2e-2"
+
+  pass "fm-collie-ask posts, retires on re-hold, and fm-procevent-collie routes done vs release"
+}
+
+test_captain_hold_records_and_reads_choices_with_close_mode
+test_collie_ask_refuses_security_destructive_and_choiceless_holds
+test_collie_ask_posts_and_procevent_routes_done_vs_release_and_refuses_away_release
+
+echo "# fm-collie-cards.test.sh: all assertions passed"

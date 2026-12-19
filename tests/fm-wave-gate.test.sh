@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Tests for C7 deterministic CI-on-main wave gate (bin/fm-wave-gate.sh).
+set -u
+
+# shellcheck source=tests/lib.sh
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found"; exit 0; }
+TASKS_AXI_BIN=$(command -v tasks-axi || true)
+command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found"; exit 0; }
+
+# shellcheck source=tests/captain-hold-helpers.sh
+# shellcheck disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/captain-hold-helpers.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-wave-gate)
+# shellcheck disable=SC2034
+CAPTAIN_HOLD="$ROOT/bin/fm-captain-hold.sh"
+WAVE_GATE="$ROOT/bin/fm-wave-gate.sh"
+
+make_wave_home() {
+  local name=$1 home
+  home=$(make_home "$name")
+  mkdir -p "$home/config" "$home/state" "$home/data"
+  printf 'backlog-backend=manual\n' > "$home/config/backlog"
+  printf '%s\n' "$home"
+}
+
+make_gh_axi_stub() {
+  local dir=$1 state_dir=$2
+  mkdir -p "$dir"
+  cat > "$dir/gh-axi" <<EOF
+#!/usr/bin/env bash
+set -eu
+if [ "\${1:-}" = "api" ]; then
+  endpoint=\${2:-}
+  case "\$endpoint" in
+    repos/org/app/pulls/10)
+      cat "$state_dir/pr10.json"
+      ;;
+    "repos/org/app/actions/runs?head_sha="*)
+      cat "$state_dir/runs.json"
+      ;;
+    repos/org/app/actions/runs/501/jobs)
+      cat "$state_dir/jobs.json"
+      ;;
+    repos/org/app/compare/*)
+      cat "$state_dir/compare.json"
+      ;;
+    *)
+      echo "unexpected api endpoint: \$endpoint" >&2
+      exit 1
+      ;;
+  esac
+  exit 0
+fi
+exit 1
+EOF
+  chmod +x "$dir/gh-axi"
+}
+
+seed_api_fixtures() {
+  local d=$1
+  mkdir -p "$d"
+  cat > "$d/pr10.json" <<'JSON'
+{"merged":true,"merge_commit_sha":"deadbeef111","merged_at":"2026-12-19T10:00:00Z","base":{"sha":"base000"}}
+JSON
+  cat > "$d/runs.json" <<'JSON'
+{"workflow_runs":[{"id":501}]}
+JSON
+  cat > "$d/jobs.json" <<'JSON'
+{"jobs":[{"name":"acceptance-e2e","status":"completed","conclusion":"success"}]}
+JSON
+  cat > "$d/compare.json" <<'JSON'
+{"files":[{"filename":"src/app.py"}]}
+JSON
+}
+
+test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api() {
+  local home api_dir stub_bin charter junit out show_next
+  home=$(make_wave_home pass)
+  api_dir="$TMP_ROOT/api-pass"
+  stub_bin="$TMP_ROOT/bin-pass"
+  seed_api_fixtures "$api_dir"
+  make_gh_axi_stub "$stub_bin" "$api_dir"
+
+  charter="$TMP_ROOT/charter-pass.md"
+  printf 'Wave 1 charter: ship feature X\n\n' > "$charter"
+  run_captain "$home" hold charter-w1 --title "Approve Wave 1 charter" --reason "Sign charter" >/dev/null
+  run_captain "$home" answer charter-w1 --decision-file "$charter" >/dev/null
+
+  (cd "$home" && tasks-axi add w1-pr1 "Wave 1 PR 1" --repo app) >/dev/null
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-pr1.meta"
+  (cd "$home" && tasks-axi add w2-next "Wave 2 task" --repo app --deps "blocked-by:w1-pr1") >/dev/null
+
+  junit="$TMP_ROOT/junit-pass.xml"
+  cat > "$junit" <<'XML'
+<testsuite tests="3" failures="0" errors="0" skipped="0"></testsuite>
+XML
+
+  out=$(PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-w1 --job acceptance-e2e \
+    --wave-tasks w1-pr1 --next-tasks w2-next --junit "$junit" \
+    --test-paths "tests/acceptance/") || fail "wave gate failed on valid inputs"
+
+  assert_contains "$out" "passed: app/w1" "missing pass output"
+  [ -s "$home/state/wave-gate-app-w1.passed" ] || fail "missing .passed receipt"
+  show_next=$(cd "$home" && tasks-axi show w2-next --full)
+  assert_not_contains "$show_next" "blocked-by:w1-pr1" "w2-next was not unblocked"
+  pass "wave gate passes with trailing-newline charter, Actions API, Compare API, and JUnit"
+}
+
+test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit() {
+  local home api_dir stub_bin charter junit rc
+  home=$(make_wave_home refuse)
+  api_dir="$TMP_ROOT/api-refuse"
+  stub_bin="$TMP_ROOT/bin-refuse"
+  seed_api_fixtures "$api_dir"
+  make_gh_axi_stub "$stub_bin" "$api_dir"
+
+  charter="$TMP_ROOT/charter-refuse.md"
+  printf 'Original charter\n' > "$charter"
+  run_captain "$home" hold charter-r --title "Approve charter" --reason "Sign" >/dev/null
+  run_captain "$home" answer charter-r --decision-file "$charter" >/dev/null
+  (cd "$home" && tasks-axi add w1-r "PR" --repo app) >/dev/null
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-r.meta"
+  (cd "$home" && tasks-axi add w2-r "Next" --repo app) >/dev/null
+  junit="$TMP_ROOT/junit-refuse.xml"
+  cat > "$junit" <<'XML'
+<testsuite tests="2" failures="0" errors="0" skipped="0"></testsuite>
+XML
+
+  # 1. Digest mismatch
+  printf 'Tampered charter\n' > "$charter"
+  rc=0
+  PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-r --job acceptance-e2e \
+    --wave-tasks w1-r --next-tasks w2-r --junit "$junit" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "digest mismatch should fail"
+
+  # Restore charter & reset failures, test 2. Compare freeze-violation
+  printf 'Original charter\n' > "$charter"
+  rm -f "$home/state/wave-gate-app-w1.failures"
+  cat > "$api_dir/compare.json" <<'JSON'
+{"files":[{"filename":"tests/acceptance/smoke.spec.ts"}]}
+JSON
+  rc=0
+  local err_out
+  err_out=$(PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-r --job acceptance-e2e \
+    --wave-tasks w1-r --next-tasks w2-r --junit "$junit" \
+    --test-paths "tests/acceptance/" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "compare freeze-violation should fail"
+  assert_contains "$err_out" "freeze-violation" "missing freeze-violation message"
+
+  # Restore compare & reset failures, test 3. Vacuous JUnit (tests=0)
+  seed_api_fixtures "$api_dir"
+  rm -f "$home/state/wave-gate-app-w1.failures"
+  cat > "$junit" <<'XML'
+<testsuite tests="0" failures="0" errors="0" skipped="0"></testsuite>
+XML
+  rc=0
+  PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-r --job acceptance-e2e \
+    --wave-tasks w1-r --next-tasks w2-r --junit "$junit" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "vacuous JUnit should fail"
+
+  pass "wave gate refuses digest mismatch, compare test tamper, and vacuous JUnit"
+}
+
+test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures() {
+  local home api_dir stub_bin charter rc show_next
+  home=$(make_wave_home breaker)
+  api_dir="$TMP_ROOT/api-breaker"
+  stub_bin="$TMP_ROOT/bin-breaker"
+  seed_api_fixtures "$api_dir"
+  make_gh_axi_stub "$stub_bin" "$api_dir"
+
+  charter="$TMP_ROOT/charter-breaker.md"
+  printf 'Breaker charter\n' > "$charter"
+  run_captain "$home" hold charter-b --title "Approve charter" --reason "Sign" >/dev/null
+  run_captain "$home" answer charter-b --decision-file "$charter" >/dev/null
+  (cd "$home" && tasks-axi add w1-b "PR" --repo app) >/dev/null
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-b.meta"
+  (cd "$home" && tasks-axi add w2-b "Next" --repo app) >/dev/null
+
+  # Force CI failure
+  cat > "$api_dir/jobs.json" <<'JSON'
+{"jobs":[{"name":"acceptance-e2e","status":"completed","conclusion":"failure"}]}
+JSON
+
+  rc=0
+  PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-b --job acceptance-e2e \
+    --wave-tasks w1-b --next-tasks w2-b >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "first failure should exit 1 (got $rc)"
+
+  rc=0
+  PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-b --job acceptance-e2e \
+    --wave-tasks w1-b --next-tasks w2-b >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "second consecutive failure should exit 2 (got $rc)"
+
+  show_next=$(cd "$home" && tasks-axi show w2-b --full)
+  assert_contains "$show_next" "hold_kind: captain" "circuit breaker did not hold w2-b"
+  pass "wave gate circuit breaker holds first next-task after two consecutive failures"
+}
+
+test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api
+test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit
+test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures
+
+echo "# fm-wave-gate.test.sh: all assertions passed"

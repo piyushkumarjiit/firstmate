@@ -527,8 +527,10 @@ cmd_hook() {
   local sub=${1:-}
   [ -n "$sub" ] || usage
   shift
-  [ "${FM_NTFY_DISABLED:-0}" != "1" ] || return 0
-  [ -e "$CONFIG/ntfy" ] || return 0
+  if [ "$sub" != "captain-hold" ]; then
+    [ "${FM_NTFY_DISABLED:-0}" != "1" ] || return 0
+    [ -e "$CONFIG/ntfy" ] || return 0
+  fi
 
   case "$sub" in
     wake)
@@ -610,9 +612,15 @@ cmd_hook() {
       proj=$(fm_notify_resolve_project "$id" "$origin")
       plain=$(fm_notify_plain_summary "$reason")
       dkey="decision:$id:${occurrence:-1}"
-      fm_notify_dispatch "$cls" "[$FM_NTFY_LABEL] $title_prefix: $proj" \
-        "$proj: $plain. Action: Reply in Firstmate session." \
-        "" "" "" "$id" "$dkey" 0 0 1 "$proj" "$plain"
+      if [ -n "$id" ] && [ -x "$SCRIPT_DIR/fm-collie-ask.sh" ]; then
+        FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+          "$SCRIPT_DIR/fm-collie-ask.sh" post "$id" --fact "$plain" || true
+      fi
+      if [ "${FM_NTFY_DISABLED:-0}" != "1" ] && [ -e "$CONFIG/ntfy" ]; then
+        fm_notify_dispatch "$cls" "[$FM_NTFY_LABEL] $title_prefix: $proj" \
+          "$proj: $plain. Action: Reply in Firstmate session." \
+          "" "" "" "$id" "$dkey" 0 0 1 "$proj" "$plain"
+      fi
       ;;
     pr-ready)
       local task=${1:-} url=${2:-} yolo=${3:-off}

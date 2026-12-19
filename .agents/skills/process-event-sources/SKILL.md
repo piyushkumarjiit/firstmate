@@ -54,6 +54,8 @@ A configured remote secondmate reply source is armed and handled through `bin/fm
 Its header owns exact commands, while the adapter owns cursor continuity, validated deduplicated status ingest, path-confined document fetch, acknowledgement, and re-arming after a good delta.
 A continuity break is escalated once and stays unarmed until an operator deliberately rebases it.
 
+For Collie decision cards, bind `collie-asks` once with `bin/fm-captain-hold.sh bind collie-asks` and arm the adapter with `bin/fm-procevent-collie.sh arm`.
+
 For a recurring mid-task quota check, arm the quota adapter:
 
 ```sh
@@ -158,3 +160,8 @@ Say these boundaries plainly wherever the behavior is described.
 
 A wake is not news by itself.
 Report what the source actually produced and what it changes, never the event line, the result path, or the runner.
+
+## Evidence status
+
+Measured: `tests/fm-collie-cards.test.sh` verifies `bin/fm-procevent-collie.sh` `poll`, `classify`, and `answers` routing `done` and `release` close modes.
+Unproven: live Collie daemon round-trip on a host with `config/collie-token` minted.
