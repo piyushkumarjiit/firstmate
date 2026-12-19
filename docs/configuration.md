@@ -863,6 +863,12 @@ Only captain-level events page; [`ntfy-paging.md`](ntfy-paging.md#what-triggers-
 Secondmates do not inherit `config/ntfy` or `config/ntfy-token` because their captain-facing outcomes mirror to the main home.
 See [`ntfy-paging.md`](ntfy-paging.md) for setup, posture/quiet-hours/redaction options, and security notes, and [`examples/ntfy`](examples/ntfy) for a copyable template.
 
+## Collie decision cards (config/collie-token, config/collie-url)
+
+The optional local, gitignored `config/collie-token` file (regular non-symlink, mode `0600`) enables default-off Collie program asks for non-security, explicit-choice captain holds.
+Optional `config/collie-url` (regular non-symlink) overrides the default `http://127.0.0.1:8787` Collie endpoint.
+Collie stays inactive by default until the host binds Collie to loopback or tailnet and the operator mints `config/collie-token`; see [`collie-asks.md`](collie-asks.md).
+
 ## Trace context propagation (config/trace-context / FM_TRACE_CONTEXT)
 
 The optional local, gitignored `config/trace-context` presence flag enables default-off native W3C trace-context propagation.

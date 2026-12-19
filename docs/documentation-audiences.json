@@ -746,6 +746,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": "docs/collie-asks.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/agy-pool-setup.md",
       "audience": "operator-current"
     },
