@@ -84,7 +84,7 @@ for tid in "${wave_arr[@]}"; do
   [ -n "$pr_url" ] || pr_url=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-tasks-axi.sh" show "$tid" --full 2>/dev/null | grep -oE 'https://[^ )]+/pull/[0-9]+' | head -1 || true)
   [[ "$pr_url" =~ ^https?://[^/]+/([^/]+/[^/]+)/pull/([0-9]+) ]] || record_failure "missing or invalid PR URL for $tid"
   repo_slug="${BASH_REMATCH[1]}" pr_num="${BASH_REMATCH[2]}"
-  pr_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh-axi api "repos/$repo_slug/pulls/$pr_num" 2>/dev/null) \
+  pr_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api "repos/$repo_slug/pulls/$pr_num" 2>/dev/null) \
     || record_failure "failed to query PR $repo_slug#$pr_num"
   pr_row=$(printf '%s' "$pr_json" | python3 -I -c 'import json,sys; d=json.load(sys.stdin)
 assert d.get("merged") is True
@@ -100,7 +100,7 @@ last_line=$(LC_ALL=C sort "$PR_RECORDS" | tail -1)
 last_merge_sha=$(printf '%s' "$last_line" | cut -f3)
 target_repo=$(printf '%s' "$last_line" | cut -f4)
 
-runs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh-axi api "repos/$target_repo/actions/runs?head_sha=$last_merge_sha" 2>/dev/null) \
+runs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api "repos/$target_repo/actions/runs?head_sha=$last_merge_sha" 2>/dev/null) \
   || record_failure "failed to query Actions runs for $last_merge_sha"
 run_ids=$(printf '%s' "$runs_json" | python3 -I -c 'import json,sys
 for r in json.load(sys.stdin).get("workflow_runs") or []:
@@ -109,7 +109,7 @@ for r in json.load(sys.stdin).get("workflow_runs") or []:
 
 job_ok=0
 for rid in $run_ids; do
-  jobs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh-axi api "repos/$target_repo/actions/runs/$rid/jobs" 2>/dev/null) || continue
+  jobs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api "repos/$target_repo/actions/runs/$rid/jobs" 2>/dev/null) || continue
   if printf '%s' "$jobs_json" | python3 -I -c 'import json,sys
 sys.exit(0 if any(j.get("name")==sys.argv[1] and j.get("status")=="completed" and j.get("conclusion")=="success"
                   for j in json.load(sys.stdin).get("jobs") or []) else 1)' "$JOB_NAME" 2>/dev/null; then
@@ -119,7 +119,7 @@ done
 [ "$job_ok" -eq 1 ] || record_failure "CI job '$JOB_NAME' did not succeed on $last_merge_sha"
 
 if [ -n "$TEST_PATHS" ]; then
-  cmp_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh-axi api "repos/$target_repo/compare/${first_base_sha}...${last_merge_sha}" 2>/dev/null) \
+  cmp_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api "repos/$target_repo/compare/${first_base_sha}...${last_merge_sha}" 2>/dev/null) \
     || record_failure "failed to query compare ${first_base_sha}...${last_merge_sha}"
   violation=$(printf '%s' "$cmp_json" | python3 -I -c 'import fnmatch,json,sys
 pats = [p.strip() for p in sys.argv[1].split(",") if p.strip()]

@@ -27,10 +27,10 @@ make_wave_home() {
   printf '%s\n' "$home"
 }
 
-make_gh_axi_stub() {
+make_gh_stub() {
   local dir=$1 state_dir=$2
   mkdir -p "$dir"
-  cat > "$dir/gh-axi" <<EOF
+  cat > "$dir/gh" <<EOF
 #!/usr/bin/env bash
 set -eu
 if [ "\${1:-}" = "api" ]; then
@@ -57,7 +57,7 @@ if [ "\${1:-}" = "api" ]; then
 fi
 exit 1
 EOF
-  chmod +x "$dir/gh-axi"
+  chmod +x "$dir/gh"
 }
 
 seed_api_fixtures() {
@@ -83,7 +83,7 @@ test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api(
   api_dir="$TMP_ROOT/api-pass"
   stub_bin="$TMP_ROOT/bin-pass"
   seed_api_fixtures "$api_dir"
-  make_gh_axi_stub "$stub_bin" "$api_dir"
+  make_gh_stub "$stub_bin" "$api_dir"
 
   charter="$TMP_ROOT/charter-pass.md"
   printf 'Wave 1 charter: ship feature X\n\n' > "$charter"
@@ -117,7 +117,7 @@ test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit() {
   api_dir="$TMP_ROOT/api-refuse"
   stub_bin="$TMP_ROOT/bin-refuse"
   seed_api_fixtures "$api_dir"
-  make_gh_axi_stub "$stub_bin" "$api_dir"
+  make_gh_stub "$stub_bin" "$api_dir"
 
   charter="$TMP_ROOT/charter-refuse.md"
   printf 'Original charter\n' > "$charter"
@@ -175,7 +175,7 @@ test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures() {
   api_dir="$TMP_ROOT/api-breaker"
   stub_bin="$TMP_ROOT/bin-breaker"
   seed_api_fixtures "$api_dir"
-  make_gh_axi_stub "$stub_bin" "$api_dir"
+  make_gh_stub "$stub_bin" "$api_dir"
 
   charter="$TMP_ROOT/charter-breaker.md"
   printf 'Breaker charter\n' > "$charter"

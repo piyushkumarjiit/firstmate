@@ -114,7 +114,13 @@ save()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
+    def authorized(self):
+        if self.headers.get("Authorization") == "Bearer test-collie-token":
+            return True
+        self.send_response(401); self.end_headers()
+        return False
     def do_POST(self):
+        if not self.authorized(): return
         if self.path != "/api/client/ask":
             self.send_response(404); self.end_headers(); return
         ln = int(self.headers.get("Content-Length", "0"))
@@ -131,6 +137,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(resp)
     def do_GET(self):
+        if not self.authorized(): return
         parsed = urllib.parse.urlparse(self.path)
         if not parsed.path.startswith("/api/client/ask/"):
             self.send_response(404); self.end_headers(); return
@@ -147,6 +154,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps({"id": aid, "state": cur["state"], "answer": cur.get("answer")}).encode())
     def do_DELETE(self):
+        if not self.authorized(): return
         aid = self.path.split("/")[-1]
         data["deletes"].append(aid)
         if aid in data["asks"]:
@@ -212,6 +220,9 @@ PY
   FM_HOME="$home" FM_COLLIE_POLL_WAIT=1 "$COLLIE_PROCEVENT" poll > "$result_file" \
     || fail "collie procevent poll failed"
   [ "$(FM_HOME="$home" "$COLLIE_PROCEVENT" classify "$result_file")" = "answered" ] || fail "unexpected classify"
+  if grep -q 'call-e2e-1' "$home/state/procevent/collie-asks.tsv" 2>/dev/null; then
+    fail "poll left the captured answered ask tracked, so an unbound source would re-wake on it forever"
+  fi
 
   local answers_out
   answers_out=$(FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$result_file") \
@@ -225,6 +236,16 @@ PY
   away_out=$(printf '%s\n' "$answers_out" | FM_HOME="$home" "$CAPTAIN_HOLD" answers --source "collie-asks")
   assert_contains "$away_out" "refused: call-e2e-1" "away mode did not refuse release"
   rm -f "$home/state/.afk-contract"
+
+  # A security-destructive hold marked only by the reason tag must not post a card.
+  run_captain "$home" hold call-e2e-sec --title "Rotate prod key" \
+    --reason "[security-destructive] rotate prod key?" \
+    --choice "a=release:Rotate" --choice "b=done:Skip" >/dev/null || fail "tagged security hold failed"
+  python3 -I - "$srv_state" <<'PY' || fail "tagged security-destructive hold posted a Collie card"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert len(d["posts"]) == 2, d
+PY
 
   # Now test `done` mode (option 2) closes the hold cleanly.
   FM_CAPTAIN_HOLD_NOW="2026-12-19T10:10:00Z" \
@@ -240,11 +261,17 @@ d["asks"]["ask-3"]["answer"] = {"choice": "option", "option": 2}
 with open(p, "w") as f:
     json.dump(d, f)
 PY
+  local tsv_file="$home/state/procevent/collie-asks.tsv" ghost_tmp="$TMP_ROOT/collie-asks-ghost.tsv"
+  { printf 'fm-call-ghost-0\tcall-ghost\t0\task-999\n'; cat "$tsv_file"; } > "$ghost_tmp"
+  mv -f "$ghost_tmp" "$tsv_file"
   local result_file2="$TMP_ROOT/poll-result-2.json"
   FM_HOME="$home" FM_COLLIE_POLL_WAIT=1 "$COLLIE_PROCEVENT" poll > "$result_file2" || fail "poll 2 failed"
   local answers_out2
   answers_out2=$(FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$result_file2")
   assert_contains "$answers_out2" $'call-e2e-2\tclose_it\tClose decision\tdone' "missing done mode in answers"
+  if grep -q 'call-ghost' "$tsv_file"; then
+    fail "poll kept tracking an ask the server no longer knows (404)"
+  fi
   local close_out
   close_out=$(printf '%s\n' "$answers_out2" | FM_HOME="$home" "$CAPTAIN_HOLD" answers --source "collie-asks")
   assert_contains "$close_out" "closed: call-e2e-2" "done mode did not close call-e2e-2"
