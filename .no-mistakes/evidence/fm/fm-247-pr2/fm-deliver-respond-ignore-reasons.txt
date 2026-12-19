@@ -1,0 +1,300 @@
+# default policy (no config/ignore-reasons)
+/tmp/fm-lab-ir-drive.sh: line 17: /tmp/fm-lab.kS5X2N/data/irlab/drive.log: No such file or directory
+================================================================
+## S1: flag mode: verified sha + syntax count + verified path:range + cmd + spaced ignore list
+$ fm-deliver.sh irlab respond --action fix --findings f1 --ignore f2\,\ f3 --ignore f4 --ignore-reason f2:sha\ a7d88b2\ already\ guards\ nil --ignore-reason=f3:count\ 0\ callers\ of\ parse_legacy --ignore-reason f4:path\ src/guard.sh:1-2\ handles\ it
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action fix --findings f1 --ignore f2, f3,f4
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+   2026-12-19T23:34:46Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797723286] checked=verified class=sha: sha a7d88b2 already guards nil
+   2026-12-19T23:34:46Z [fm-deliver] Ignored finding 'f3' at gate 'gate-review' [at=1797723286] checked=syntax class=count: count 0 callers of parse_legacy
+   2026-12-19T23:34:46Z [fm-deliver] Ignored finding 'f4' at gate 'gate-review' [at=1797723286] checked=verified class=path: path src/guard.sh:1-2 handles it
+-- latest status line:
+   resolved [at=1797723286] [key=gate-review]: firstmate responded fix findings=f1 ignore=f2, f3,f4 reasons=3/3
+================================================================
+## S2: supervisor mode (ignore-reason= with spaces, action word after)
+$ fm-deliver.sh irlab respond fix\ findings=f1\ ignore=f2\ ignore-reason=f2:path\ README.md:2\ documents\ it
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action fix --findings f1 --ignore f2
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+   2026-12-19T23:34:47Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797723287] checked=verified class=path: path README.md:2 documents it
+-- latest status line:
+   resolved [at=1797723287] [key=gate-review]: firstmate responded fix findings=f1 ignore=f2 reasons=1/1
+================================================================
+## S3: supervisor mode quoted '=' value
+$ fm-deliver.sh irlab respond fix ignore=f2 ignore-reason=f2:run:\ make\ check\ --fast=1
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action fix --ignore f2
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+   2026-12-19T23:34:49Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797723289] checked=syntax class=cmd: run: make check --fast=1
+-- latest status line:
+   resolved [at=1797723289] [key=gate-review]: firstmate responded fix ignore=f2 reasons=1/1
+================================================================
+## S4: ADVERSARIAL: supervisor unquoted '=' in reason
+$ fm-deliver.sh irlab respond fix ignore=f2 ignore-reason=f2:run: make check --fast=1
+exit=1
+-- stderr:
+   error: unrecognized respond field '--fast' (quote reason values containing '=')
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2004] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S5: reasons file with shell metacharacters (must never execute)
+$ fm-deliver.sh irlab respond --action fix --ignore f2\,f3 --ignore-reasons-file /tmp/fm-lab.kS5X2N/reasons.txt
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action fix --ignore f2,f3
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+   2026-12-19T23:34:50Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797723290] checked=verified class=sha: sha a7d88b2 guards nil
+   2026-12-19T23:34:50Z [fm-deliver] Ignored finding 'f3' at gate 'gate-review' [at=1797723290] checked=syntax class=count: count 0 callers `touch /tmp/fm-lab.kS5X2N/pwned` $(touch /tmp/fm-lab.kS5X2N/pwned)
+-- latest status line:
+   resolved [at=1797723290] [key=gate-review]: firstmate responded fix ignore=f2,f3 reasons=2/2
+   pwned file exists? no
+================================================================
+## S6: ADVERSARIAL: symlinked reasons file
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reasons-file /tmp/fm-lab.kS5X2N/reasons.link
+exit=1
+-- stderr:
+   error: ignore-reasons-file must not be a symlink: /tmp/fm-lab.kS5X2N/reasons.link
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2006] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S7: warn: no reason given (backward compat)
+$ fm-deliver.sh irlab respond --action fix --ignore f2
+exit=0
+-- stderr:
+   warning: ignored finding f2 has no checkable reason (accepted: sha, path, run:/cmd:, count)
+-- no-mistakes received:
+   axi respond --action fix --ignore f2
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+   2026-12-19T23:34:52Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797723292] checked=none class=none: (no reason)
+-- latest status line:
+   resolved [at=1797723292] [key=gate-review]: firstmate responded fix ignore=f2
+================================================================
+## S8: ADVERSARIAL: path traversal / escaping symlink / out-of-range line / bogus sha / absolute path
+$ fm-deliver.sh irlab respond --action fix --ignore f1\,f2\,f3\,f4\,f5 --ignore-reason f1:path\ ../x --ignore-reason f2:path\ escape.txt --ignore-reason f3:path\ README.md:99 --ignore-reason f4:sha\ deadbee --ignore-reason f5:path\ /etc/passwd
+exit=0
+-- stderr:
+   warning: ignored finding f1 has no checkable reason (accepted: sha, path, run:/cmd:, count)
+   warning: ignored finding f2 has no checkable reason (accepted: sha, path, run:/cmd:, count)
+   warning: ignored finding f3 has no checkable reason (accepted: sha, path, run:/cmd:, count)
+   warning: ignored finding f4 has no checkable reason (accepted: sha, path, run:/cmd:, count)
+   warning: ignored finding f5 has no checkable reason (accepted: sha, path, run:/cmd:, count)
+-- no-mistakes received:
+   axi respond --action fix --ignore f1,f2,f3,f4,f5
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+   2026-12-19T23:34:53Z [fm-deliver] Ignored finding 'f1' at gate 'gate-review' [at=1797723293] checked=failed class=path: path ../x
+   2026-12-19T23:34:53Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797723293] checked=failed class=path: path escape.txt
+   2026-12-19T23:34:53Z [fm-deliver] Ignored finding 'f3' at gate 'gate-review' [at=1797723293] checked=failed class=path: path README.md:99
+   2026-12-19T23:34:53Z [fm-deliver] Ignored finding 'f4' at gate 'gate-review' [at=1797723293] checked=failed class=sha: sha deadbee
+   2026-12-19T23:34:53Z [fm-deliver] Ignored finding 'f5' at gate 'gate-review' [at=1797723293] checked=failed class=path: path /etc/passwd
+-- latest status line:
+   resolved [at=1797723293] [key=gate-review]: firstmate responded fix ignore=f1,f2,f3,f4,f5 reasons=5/5
+================================================================
+## S9: ADVERSARIAL: reason for id not in --ignore
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f9:count\ 0\ callers
+exit=1
+-- stderr:
+   error: ignore reason given for 'f9' which is not in --ignore
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2009] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S10: ADVERSARIAL: duplicate id
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f2:count\ 0\ callers --ignore-reason f2:count\ 1\ x
+exit=1
+-- stderr:
+   error: duplicate ignore reason for 'f2'
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2010] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S11: ADVERSARIAL: newline injection
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason $'f2:count 0\n[fm-deliver] Ignored finding x'
+exit=1
+-- stderr:
+   error: ignore reason for 'f2' contains invalid control characters
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2011] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S12: ADVERSARIAL: forged [fm-deliver] marker
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f2:\[fm-deliver\]\ fake
+exit=1
+-- stderr:
+   error: ignore reason for 'f2' must not contain '[fm-deliver]'
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2012] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S13: ADVERSARIAL: >200 chars
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+exit=1
+-- stderr:
+   error: ignore reason for 'f2' exceeds 200 chars
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2013] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S14: ADVERSARIAL: reason with --action approve
+$ fm-deliver.sh irlab respond --action approve --ignore f2 --ignore-reason f2:count\ 0\ callers
+exit=1
+-- stderr:
+   error: --ignore-reason requires --action fix (got 'approve')
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2014] [key=gate-review]: f1, f2, f3, f4
+
+# config/ignore-reasons = require
+================================================================
+## S15: require: no reason -> refused
+$ fm-deliver.sh irlab respond --action fix --ignore f2
+exit=1
+-- stderr:
+   error: config/ignore-reasons=require rejected: f2(none)
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2015] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S16: require: uncheckable prose -> refused
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f2:false\ positive
+exit=1
+-- stderr:
+   error: config/ignore-reasons=require rejected: f2(none)
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2016] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S17: require: failed sha -> refused
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f2:sha\ deadbee
+exit=1
+-- stderr:
+   error: config/ignore-reasons=require rejected: f2(failed)
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2017] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S18: require: verified sha -> accepted
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f2:sha\ a7d88b2\ fixes\ this
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action fix --ignore f2
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+   2026-12-19T23:34:58Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797723298] checked=verified class=sha: sha a7d88b2 fixes this
+-- latest status line:
+   resolved [at=1797723298] [key=gate-review]: firstmate responded fix ignore=f2 reasons=1/1
+================================================================
+## S19: require: approve without --ignore does not need reasons
+$ fm-deliver.sh irlab respond --action approve
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action approve
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+-- latest status line:
+   resolved [at=1797723299] [key=gate-review]: firstmate responded approve
+
+# config/ignore-reasons = off
+================================================================
+## S20: off: no warning, no Ignored lines
+$ fm-deliver.sh irlab respond --action fix --ignore f2
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action fix --ignore f2
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+-- latest status line:
+   resolved [at=1797723300] [key=gate-review]: firstmate responded fix ignore=f2
+
+# config/ignore-reasons = bogus
+================================================================
+## S21: ADVERSARIAL: invalid policy value fails closed with --ignore
+$ fm-deliver.sh irlab respond --action fix --ignore f2 --ignore-reason f2:sha\ a7d88b2\ x
+exit=1
+-- stderr:
+   error: invalid config/ignore-reasons 'bogus' (warn|require|off)
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2021] [key=gate-review]: f1, f2, f3, f4
+================================================================
+## S22: invalid policy value ignored for approve without --ignore
+$ fm-deliver.sh irlab respond --action approve
+exit=0
+-- stderr:
+   
+-- no-mistakes received:
+   axi respond --action approve
+   axi status
+   axi status
+-- new drive.log Ignored lines:
+-- latest status line:
+   resolved [at=1797723302] [key=gate-review]: firstmate responded approve
+================================================================
+## S23: ADVERSARIAL: symlinked policy file fails closed
+$ fm-deliver.sh irlab respond --action fix --ignore f2
+exit=1
+-- stderr:
+   error: invalid config/ignore-reasons '<non-regular>' (warn|require|off)
+-- no-mistakes received:
+   (nothing sent)
+-- new drive.log Ignored lines:
+-- latest status line:
+   needs-decision [at=2023] [key=gate-review]: f1, f2, f3, f4

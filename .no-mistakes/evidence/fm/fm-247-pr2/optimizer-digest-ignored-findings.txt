@@ -1,0 +1,128 @@
+respond dg1 exit=0
+--- dg1 drive.log Ignored line:
+2026-12-19T23:35:40Z [fm-deliver] Ignored finding 'rv-1' at gate 'gate-review' [at=1797723340] checked=verified class=sha: sha a7d88b2 already guards nil
+respond dg2 exit=0
+--- dg2 drive.log Ignored line:
+2026-12-19T23:35:41Z [fm-deliver] Ignored finding 'rv-1' at gate 'gate-review' [at=1797723341] checked=verified class=path: path src/guard.sh:1 checks it
+respond dg3 exit=0
+--- dg3 drive.log Ignored line:
+2026-12-19T23:35:42Z [fm-deliver] Ignored finding 'rv-1' at gate 'gate-review' [at=1797723342] checked=none class=none: false positive per ghp_123456789012345678901234567890123456
+
+$ fm-optimizer-digest.sh --min-occurrences 3 --no-no-mistakes-db --no-pipeline-spend --no-fleet-ledger --out-dir $LAB/digest
+status=ACTIONABLE_CLUSTERS digest_md=/tmp/fm-lab.kS5X2N/digest/2026-12-19.md digest_json=/tmp/fm-lab.kS5X2N/digest/2026-12-19.json actionable=3 total_clusters=8 top_score=6.0
+digest exit=0
+
+===== digest markdown (/tmp/fm-lab.kS5X2N/digest/2026-12-19.md) =====
+# Optimizer Digest (2026-12-19)
+
+- Status: `ACTIONABLE_CLUSTERS`
+- Window: `7` days
+- Thresholds: occurrences>=3, manual_approvals>=2, failed_minutes>=60
+- Actionable clusters: 3 (total: 8)
+
+| Score | Repo | Step | Occ | Approvals | Failed Min | Signature |
+| ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+| 6.0 | wt | review | 0 | 2 | 0.0 | manual approval at review |
+| 3.0 | wt | review | 3 | 0 | 0.0 | doc typo |
+| 3.0 | wt | review | 3 | 0 | 0.0 | possible nil deref in guard |
+
+## Sample Excerpts
+
+- `c-e5ee4bec2be6` (wt / review): `2026-12-19T23:34:59Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve`
+- `c-15d1a6732dd0` (wt / review): `rv-2,warning,README.md,ask-user,"Doc typo"`
+- `c-5625c85e68c7` (wt / review): `rv-1,warning,src/guard.sh,ask-user,"Possible nil deref in guard"`
+
+## Repeatedly Ignored Findings
+
+- `c-e016f4db4471` (wt / review, ignored=7, checkable=5): `ignored finding f2` (reasons: sha a7d88b2 already guards nil; path README.md:2 documents it)
+- `c-3307c16244dc` (wt / review, ignored=3, checkable=2): `ignored finding f3` (reasons: count 0 callers of parse_legacy; count 0 callers `touch /tmp/fm-lab.kS5X2N/pwned` $(touch /tmp/fm-lab.kS5X2N/pwned))
+- `c-5625c85e68c7` (wt / review, ignored=3, checkable=2): `possible nil deref in guard` (reasons: sha a7d88b2 already guards nil; path src/guard.sh:1 checks it)
+
+===== digest json: summary + repeatedly_ignored_clusters =====
+{
+  "summary": {
+    "actionable_count": 3,
+    "tracked_count": 0,
+    "total_clusters": 8,
+    "top_score": 6.0,
+    "ignored_total": 17,
+    "ignored_without_checkable_reason": 7
+  },
+  "repeatedly_ignored_clusters": [
+    {
+      "cluster_id": "c-e016f4db4471",
+      "repo": "wt",
+      "source_kind": "drive_log",
+      "step": "review",
+      "signature": "ignored finding f2",
+      "occurrences": 0,
+      "manual_approvals": 0,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "irlab"
+      ],
+      "sample_excerpts": [],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "ignored": 7,
+      "ignored_checkable": 5,
+      "sample_ignore_reasons": [
+        "sha a7d88b2 already guards nil",
+        "path README.md:2 documents it"
+      ],
+      "score": 0.0
+    },
+    {
+      "cluster_id": "c-3307c16244dc",
+      "repo": "wt",
+      "source_kind": "drive_log",
+      "step": "review",
+      "signature": "ignored finding f3",
+      "occurrences": 0,
+      "manual_approvals": 0,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "irlab"
+      ],
+      "sample_excerpts": [],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "ignored": 3,
+      "ignored_checkable": 2,
+      "sample_ignore_reasons": [
+        "count 0 callers of parse_legacy",
+        "count 0 callers `touch /tmp/fm-lab.kS5X2N/pwned` $(touch /tmp/fm-lab.kS5X2N/pwned)"
+      ],
+      "score": 0.0
+    },
+    {
+      "cluster_id": "c-5625c85e68c7",
+      "repo": "wt",
+      "source_kind": "drive_log",
+      "step": "review",
+      "signature": "possible nil deref in guard",
+      "occurrences": 3,
+      "manual_approvals": 0,
+      "failed_minutes": 0.0,
+      "sample_tasks": [
+        "dg1",
+        "dg2",
+        "dg3"
+      ],
+      "sample_excerpts": [
+        "rv-1,warning,src/guard.sh,ask-user,\"Possible nil deref in guard\""
+      ],
+      "workaround_in_learnings": null,
+      "tracked": null,
+      "ignored": 3,
+      "ignored_checkable": 2,
+      "sample_ignore_reasons": [
+        "sha a7d88b2 already guards nil",
+        "path src/guard.sh:1 checks it"
+      ],
+      "score": 3.0
+    }
+  ]
+}
+
+ghp_ token leaked into digest? no
