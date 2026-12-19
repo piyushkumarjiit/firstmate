@@ -22,6 +22,12 @@ read_token() {
   printf '%s' "$tok"
 }
 
+collie_curl() {  # <token> <curl-args...>
+  local tok=$1; shift
+  tok=${tok//\\/\\\\}; tok=${tok//\"/\\\"}
+  printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl --config - "$@"
+}
+
 read_url() {
   local uf="$CONFIG/collie-url" url="http://127.0.0.1:8787"
   if [ -e "$uf" ] || [ -L "$uf" ]; then
@@ -63,8 +69,8 @@ cmd_retire() {
     if [ -n "$row" ]; then
       IFS=$'\t' read -r req_id _tid _ep ask_id <<< "$row"
       tok=$(read_token 2>/dev/null || true); url=$(read_url 2>/dev/null || printf 'http://127.0.0.1:8787')
-      [ -z "$tok" ] || curl --silent --connect-timeout 3 --max-time 5 -o /dev/null -X DELETE \
-        -H "Authorization: Bearer $tok" "$url/api/client/ask/${ask_id:-$req_id}" >/dev/null 2>&1 || true
+      [ -z "$tok" ] || collie_curl "$tok" --silent --connect-timeout 3 --max-time 5 -o /dev/null -X DELETE \
+        "$url/api/client/ask/${ask_id:-$req_id}" >/dev/null 2>&1 || true
       tsv_remove_task "$task_id" || true
     fi
   fi
@@ -81,12 +87,17 @@ cmd_poll() {
     while IFS=$'\t' read -r req_id task_id _ep ask_id; do
       [ -n "$req_id" ] && [ -n "$task_id" ] || continue
       local target_id=${ask_id:-$req_id} http_code=0 curl_rc=0 state_val choices_tsv
-      http_code=$(curl --silent --show-error --connect-timeout 5 --max-time "$((wait_sec + 5))" \
-        -o "$resp_file" -w '%{http_code}' -H "Authorization: Bearer $tok" "$url/api/client/ask/$target_id?wait=$wait_sec" 2>/dev/null) || curl_rc=$?
+      http_code=$(collie_curl "$tok" --silent --show-error --connect-timeout 5 --max-time "$((wait_sec + 5))" \
+        -o "$resp_file" -w '%{http_code}' "$url/api/client/ask/$target_id?wait=$wait_sec" 2>/dev/null) || curl_rc=$?
+      if [ "$curl_rc" -eq 0 ] && { [ "$http_code" = 404 ] || [ "$http_code" = 410 ]; }; then
+        tsv_remove_task "$task_id" || true
+        continue
+      fi
       [ "$curl_rc" -eq 0 ] && [ "${http_code:-0}" -ge 200 ] && [ "${http_code:-0}" -lt 300 ] || continue
       state_val=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("state","unknown"))' "$resp_file" 2>/dev/null || printf 'unknown')
       if [ "$state_val" != "open" ] && [ "$state_val" != "unknown" ]; then
         choices_tsv=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" choices "$task_id" 2>/dev/null || true)
+        tsv_remove_task "$task_id" || true
         printf '%s' "$choices_tsv" | python3 -I -c '
 import json, sys
 resp = json.load(open(sys.argv[1]))
@@ -115,11 +126,8 @@ cmd_silent() {
 }
 
 emit_choice_rows() {
-  local kind=$1 file=${2-} task_id state_val
+  local kind=$1 file=${2-}
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  task_id=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("taskId",""))' "$file" 2>/dev/null || true)
-  state_val=$(cmd_classify "$file")
-  case "$state_val" in answered|dismissed|withdrawn|expired) [ -z "$task_id" ] || tsv_remove_task "$task_id" || true ;; esac
   python3 -I -c '
 import json, re, sys
 kind, path = sys.argv[1:3]

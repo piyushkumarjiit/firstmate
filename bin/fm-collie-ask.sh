@@ -23,6 +23,12 @@ read_token() {
   printf '%s' "$tok"
 }
 
+collie_curl() {  # <token> <curl-args...>
+  local tok=$1; shift
+  tok=${tok//\\/\\\\}; tok=${tok//\"/\\\"}
+  printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl --config - "$@"
+}
+
 read_url() {
   local uf="$CONFIG/collie-url" url="http://127.0.0.1:8787"
   if [ -e "$uf" ] || [ -L "$uf" ]; then
@@ -74,8 +80,8 @@ print(f"{is_sec}\t{ep}\t{ttl}")
     if [ -n "$prev_line" ]; then
       IFS=$'\t' read -r prev_req _ prev_epoch prev_aid <<< "$prev_line"
       [ "$prev_epoch" != "$hold_epoch" ] || return 0
-      curl --silent --connect-timeout 3 --max-time 5 -o /dev/null -X DELETE \
-        -H "Authorization: Bearer $tok" "$url/api/client/ask/${prev_aid:-$prev_req}" >/dev/null 2>&1 || true
+      collie_curl "$tok" --silent --connect-timeout 3 --max-time 5 -o /dev/null -X DELETE \
+        "$url/api/client/ask/${prev_aid:-$prev_req}" >/dev/null 2>&1 || true
       tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-tsv.XXXXXX") && awk -F'\t' -v id="$task_id" '$2 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv"
     fi
   fi
@@ -94,8 +100,8 @@ print(json.dumps(body))
 ' "$req_id" "$title" "$fact" "$recommend") || { warn "failed to build ask payload for $task_id"; return 0; }
 
   resp_file=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-resp.XXXXXX") || return 0
-  http_code=$(curl --silent --show-error --connect-timeout 5 --max-time 10 -o "$resp_file" -w '%{http_code}' -X POST \
-    -H "Authorization: Bearer $tok" -H "Content-Type: application/json" --data-binary "$payload" \
+  http_code=$(collie_curl "$tok" --silent --show-error --connect-timeout 5 --max-time 10 -o "$resp_file" -w '%{http_code}' -X POST \
+    -H "Content-Type: application/json" --data-binary "$payload" \
     "$url/api/client/ask" 2>/dev/null) || curl_rc=$?
   if [ "$curl_rc" -ne 0 ] || [ "${http_code:-0}" -lt 200 ] || [ "${http_code:-0}" -ge 300 ]; then
     warn "POST /api/client/ask failed for $task_id (curl=$curl_rc http=${http_code:-0})"
