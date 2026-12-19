@@ -757,7 +757,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (([($snap.secondmate_current.records // [])[] | select(.parent_event.activity_scan.available == false)] | length) as $n | if $n > 0 then {surface:("secondmate parent activity evidence unavailable for \($n) record(s)"), reveal:"inspect the parent status logs"} else empty end),
         (if $all_decisions == 0 and ($decisions_all | length) > $decisions_n then {surface:("decisions_open showing \($decisions_n) of \($decisions_all | length)"), reveal:"--all-decisions"} else empty end),
         (if $all_decisions == 0 and $decisions_marked_deferred > 0 then {surface:("captain holds bucketed blocked, dated, or aged: \($decisions_marked_deferred)"), reveal:"--all-decisions"} else empty end),
-        (if $all_decisions == 0 and (($decisions_all | length) > $decisions_n or $decisions_marked_deferred > 0) then {surface:("captain holds total across all buckets: \($holds_summary.total)"), reveal:"--all-decisions"} else empty end),
+        (if $all_decisions == 0 and (($decisions_all | length) > $decisions_n or $decisions_marked_deferred > 0) then {surface:("captain holds live / total across all buckets: \($holds_summary.live) / \($holds_summary.total)"), reveal:"--all-decisions"} else empty end),
         (([$snap.contributions.unreadable_records // 0, (($snap.secondmate_current.records // [])[]?.contributions.unreadable_records // 0)] | add // 0) as $u
          | if $u > 0 then {surface:("contribution coverage unavailable for \($u) records"), reveal:"inspect data/*/contributions.json permissions"} else empty end),
         (if $all_queued == 0 and ($gates_all | length) > $gates_n then {surface:("gates showing \($gates_n) of \($gates_all | length)"), reveal:"--all-queued"} else empty end),

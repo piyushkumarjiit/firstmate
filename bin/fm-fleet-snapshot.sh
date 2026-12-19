@@ -566,7 +566,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
                   else cap(.body_lines[-1]; "^(?<v>local main)$")
                   end))
           | .discarded_note = (if .state == "done" then
-              ([.body_lines[] | select(test("^discarded(?:$|[: (])"))][0] // null)
+              cap(.body_lines[-1]; "^(?<v>discarded(?:$|[: (]).*)$")
             else null end)
           | .body_excerpt = ((.body_lines | join(" "))[:240])
         else . end)

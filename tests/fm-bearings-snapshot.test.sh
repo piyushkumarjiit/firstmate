@@ -3572,6 +3572,31 @@ EOF
   pass "holds_summary reports total across live, blocked, dated, and aged buckets"
 }
 
+test_merged_ship_with_earlier_discarded_body_line_stays_landed() {
+  local home fakebin json
+  home=$(make_home discarded-body-line)
+  mkdir -p "$home/data" "$home/state"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+
+## Done
+- [x] merged-ship - Parser rewrite https://github.com/o/r/pull/3 (repo: alpha) (kind: ship) (merged 2026-07-24)
+  discarded the regex approach; use parser
+  follow-up landed cleanly
+- [x] closed-ship - Abandoned rewrite (repo: alpha) (kind: ship) (done 2026-07-24)
+  discarded: PR https://github.com/o/r/pull/4 not merged
+EOF
+  fakebin=$(make_fakebin "$home")
+  json=$(FM_SNAPSHOT_NOW=2026-07-25T12:00:00Z run "$home" "$fakebin" --json --all-landed)
+  printf '%s' "$json" | jq -e '
+    (.landed | any(.id == "merged-ship"))
+    and (.landed | any(.id == "closed-ship") | not)
+  ' >/dev/null || fail "only a discarded completion note may exclude a Done row from landed: $json"
+  pass "merged ship with an earlier discarded body line stays in landed"
+}
+
 test_captain_held_task_in_ci_running_is_not_shown_underway() {
   local home fakebin json wt head
   home=$(make_home held-ci-running)
@@ -3719,5 +3744,6 @@ fm_test_run \
   test_projection_and_toon_fail_closed \
   test_decisions_open_ranks_in_flight_and_fresh_holds_ahead_of_due_today_wave \
   test_holds_summary_reports_total_across_all_buckets \
+  test_merged_ship_with_earlier_discarded_body_line_stays_landed \
   test_captain_held_task_in_ci_running_is_not_shown_underway \
   test_pr_open_surfaces_as_ci_pending_in_snapshot
