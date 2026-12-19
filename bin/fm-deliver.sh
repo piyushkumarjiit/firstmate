@@ -1440,6 +1440,8 @@ ir_validate_and_check() {
 
   local IFS=','
   for raw_ig in $IR_IGNORE; do
+    raw_ig="${raw_ig#"${raw_ig%%[![:space:]]*}"}"
+    raw_ig="${raw_ig%"${raw_ig##*[![:space:]]}"}"
     [[ -n "$raw_ig" ]] && ignored_list+=("$raw_ig")
   done
   unset IFS

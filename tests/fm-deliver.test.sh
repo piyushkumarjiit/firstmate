@@ -3187,6 +3187,21 @@ test_respond_ignore_reason_flag_is_stripped_and_logged() {
   pass "flag-mode ignore-reason is stripped, verified, and logged"
 }
 
+test_respond_ignore_reason_flag_trims_ignore_list() {
+  local tdir dlog rc=0
+  ir_setup ir_trim >/dev/null
+  tdir="$TMP_ROOT/ir_trim"
+
+  ir_run_respond ir_trim --action fix --findings f1 --ignore "f2, f3" \
+    --ignore-reason "f3:count 0 callers of parse_legacy" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "spaced --ignore list must accept a reason for f3 (rc=$rc)"
+  dlog=$(cat "$tdir/data/ir_trim/drive.log")
+  assert_contains "$dlog" "Ignored finding 'f2' at gate 'gate-review'" "f2 must be logged"
+  assert_contains "$dlog" "Ignored finding 'f3' at gate 'gate-review'" "f3 must be logged without a leading space"
+  assert_contains "$dlog" "checked=syntax class=count: count 0 callers of parse_legacy" "f3 reason must be logged"
+  pass "flag-mode --ignore list entries are trimmed before matching and logging"
+}
+
 test_respond_ignore_reason_supervisor_forms() {
   local sha tdir rc err dlog
   sha=$(ir_setup ir_sup)
@@ -3477,6 +3492,7 @@ fm_test_run \
   test_deliver_clears_pr_open_when_run_leaves_ci_failed \
   test_deliver_keeps_pr_open_through_ci_fix_round \
   test_respond_ignore_reason_flag_is_stripped_and_logged \
+  test_respond_ignore_reason_flag_trims_ignore_list \
   test_respond_ignore_reason_supervisor_forms \
   test_respond_ignore_reasons_file \
   test_respond_ignore_reason_structural_errors_refuse_before_send \
