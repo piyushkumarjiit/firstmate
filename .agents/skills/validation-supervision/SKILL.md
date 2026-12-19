@@ -14,6 +14,7 @@ Firstmate never invokes `no-mistakes axi respond` for a crew-owned run.
 When a `builder=pool` ship worker reports `done: committed <sha>`, the pool worker leaves no-mistakes to firstmate, and `bin/fm-spawn.sh` has already armed `bin/fm-deliver.sh <task> autostart` to run validation as the main account the moment that line lands.
 Start `bin/fm-deliver.sh <task> run` yourself only when the spawn reported it could not arm the autostart.
 Firstmate answers only the gates that still reach it via `bin/fm-deliver.sh <task> respond`, never passing `--yes`.
+Firstmate gives every ignored finding a checkable reason via `--ignore-reason` (see `bin/fm-deliver.sh` usage).
 For `builder=pool` tasks, firstmate answers the gate decisions itself; the decision procedure below owns how.
 At a terminal run outcome, `bin/fm-deliver.sh` synchronizes the branch with `no-mistakes axi sync` and appends `done:` or `blocked:` to the status file.
 When checks pass on a PR while no-mistakes' CI monitor still waits on merge, it appends a `done:` line naming the PR and its green checks at once, without a terminating sync, instead of reporting the run as still in progress.
@@ -41,5 +42,5 @@ The worker reports the PR when CI first becomes green rather than waiting for me
 
 ## Evidence status
 
-- Measured: `tests/fm-deliver.test.sh` (gate park note prefixing, `config/fix-ladder-rounds` threshold/fallback, and `check: fix-ladder` wake queueing and dedup).
+- Measured: `tests/fm-deliver.test.sh` (gate park note prefixing, `config/fix-ladder-rounds` threshold/fallback, `check: fix-ladder` wake queueing and dedup, and `--ignore-reason` validation/logging).
 - Unproven: a live pool gate re-park in an active delivery run.

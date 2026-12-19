@@ -703,3 +703,100 @@ test_drive_log_event_time_window_counts_in_window_events_in_old_file
 test_drive_log_unstamped_legacy_lines_keep_mtime_window
 test_drive_log_cross_boundary_park_approve_not_misattributed
 test_drive_log_noop_row_counts_zero_occurrences
+
+test_ignored_findings_attach_to_parked_cluster() {
+  local h out recent_iso
+  h=$(make_home "ign_attach")
+  recent_iso=$(TZ=UTC0 date -d "@$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ)
+  mkdir -p "$h/data/n1"
+  cat > "$h/data/n1/drive.log" <<LOG
+  findings[1]{id,severity,file,action,description}:
+    lint-1,warning,a.sh,ask-user,"Parked lint description"
+$recent_iso [fm-deliver] Parked at gate 'lint', appended needs-decision to state/n1.status
+$recent_iso [fm-deliver] Running respond in $h/wt: no-mistakes axi respond --action fix --ignore lint-1
+  findings[1]{id,severity,file,action,description}:
+    lint-1,warning,a.sh,ask-user,"Next round new description"
+$recent_iso [fm-deliver] Ignored finding 'lint-1' at gate 'gate-lint' [at=10] checked=syntax class=cmd: run: make check exit code 0 on HEAD
+$recent_iso [fm-deliver] Resolved gate 'gate-lint': firstmate responded fix ignore=lint-1 reasons=1/1
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["summary"]["ignored_total"] == 1, d["summary"]
+assert d["summary"]["ignored_without_checkable_reason"] == 0, d["summary"]
+parked = [c for c in d["actionable_clusters"] if c["signature"] == "parked lint description"]
+assert len(parked) == 1, d["actionable_clusters"]
+assert parked[0]["occurrences"] == 1, parked[0]
+assert parked[0]["ignored"] == 1 and parked[0]["ignored_checkable"] == 1, parked[0]
+err_cs = [c for c in d["actionable_clusters"] if "exit code" in c["signature"]]
+assert not err_cs, f"reason text must not create error cluster: {err_cs}"
+PY
+  pass "ignored findings attach to parked cluster without inflating occurrences or error clusters"
+}
+
+test_repeatedly_ignored_section_and_scrubbing() {
+  local h out recent_iso md1 j1 j2
+  h=$(make_home "ign_rep")
+  recent_iso=$(TZ=UTC0 date -d "@$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ)
+  for t in n1 n2 n3; do
+    mkdir -p "$h/data/$t"
+    cat > "$h/data/$t/drive.log" <<LOG
+  findings[1]{id,severity,file,action,description}:
+    f1,warning,a.sh,ask-user,"Recurring ignored warning"
+$recent_iso [fm-deliver] Parked at gate 'review', appended needs-decision to state/$t.status
+$recent_iso [fm-deliver] Ignored finding 'f1' at gate 'gate-review' [at=10] checked=none class=none: token ghp_123456789012345678901234567890123456 skipped
+LOG
+  done
+  out=$(run_digest "$h" --min-occurrences 3)
+  j1=$(cat "$(latest_digest "$h" json)")
+  md1=$(cat "$(latest_digest "$h" md)")
+  assert_contains "$md1" "## Repeatedly Ignored Findings" "Markdown must include Repeatedly Ignored Findings"
+  if printf '%s' "$j1$md1" | grep -q "ghp_123456"; then
+    fail "ghp_ token must be redacted in digest output"
+  fi
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert len(d["repeatedly_ignored_clusters"]) == 1, d
+assert d["repeatedly_ignored_clusters"][0]["ignored"] == 3, d
+PY
+  run_digest "$h" --min-occurrences 3 >/dev/null
+  j2=$(cat "$(latest_digest "$h" json)")
+  [ "$(printf '%s' "$j1" | sed 's/"generated_at": "[^"]*"//')" = "$(printf '%s' "$j2" | sed 's/"generated_at": "[^"]*"//')" ] || \
+    fail "digest output must be deterministic across runs"
+  pass "repeatedly ignored section and secret scrubbing are deterministic"
+}
+
+test_ignored_line_edge_cases() {
+  local h out recent_iso
+  h=$(make_home "ign_edge")
+  recent_iso=$(TZ=UTC0 date -d "@$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$((NOW - 300))" +%Y-%m-%dT%H:%M:%SZ)
+  mkdir -p "$h/data/n1"
+  cat > "$h/data/n1/drive.log" <<LOG
+  findings[3]{description,severity,id,action}:
+    "Non-first id column",warning,f_mid,ask-user
+    "Third column id",warning,f_desc0,ask-user
+$recent_iso [fm-deliver] Parked at gate 'review', appended needs-decision to state/n1.status
+$recent_iso [fm-deliver] Ignored finding 'f_mid' at gate 'gate-review' [at=10] checked=syntax class=count: count 0 callers
+$recent_iso [fm-deliver] Ignored finding 'bad' malformed line
+$recent_iso [fm-deliver] Ignored finding 'f_nopark' at gate 'unknown' [at=11] checked=none class=none: (no reason)
+LOG
+  out=$(run_digest "$h" --min-occurrences 1)
+  python3 - "$(latest_digest "$h" json)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["summary"]["ignored_total"] == 2, d["summary"]
+assert d["summary"]["ignored_without_checkable_reason"] == 1, d["summary"]
+nopark = [c for c in d["actionable_clusters"] if "f_nopark" in c["signature"]]
+assert not nopark, f"occ=0 fallback must not enter actionable_clusters: {nopark}"
+PY
+  pass "ignored line edge cases handle non-first id, desc_idx=0, malformed lines, and no-park fallback"
+}
+
+test_ignored_findings_attach_to_parked_cluster
+test_repeatedly_ignored_section_and_scrubbing
+test_ignored_line_edge_cases

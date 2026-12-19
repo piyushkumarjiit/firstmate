@@ -75,6 +75,7 @@ config/hold-answer-words  optional presence flag opting this home into default-o
 config/contribution-review-bots  optional exact GitHub-login allowlist for review-bot signals on owned pull requests; LOCAL, gitignored, and not inherited; see docs/configuration.md "Contribution review bots"
 config/contribution-issue-replies  optional presence flag opting this home into default-off wakes for other accounts' replies on GitHub issues the signed-in account opened; LOCAL, gitignored, and not inherited; see docs/configuration.md "Issue replies"
 config/pipeline-spend  optional presence flag opting this home in to default-off per-task no-mistakes spend recording in data/pipeline-spend.jsonl; LOCAL, gitignored, and not inherited; see docs/configuration.md "No-mistakes pipeline spend"
+config/ignore-reasons  optional policy file (`warn`, `require`, or `off`; default `warn`) for `bin/fm-deliver.sh respond --ignore`; LOCAL, gitignored, and not inherited; see docs/configuration.md "Ignored-finding reasons"
 config/nm-home-resolver  optional one-line absolute path of a site-provided executable that maps a task copy to its no-mistakes home for host-side reads when NM_HOME is unset; LOCAL, gitignored, and not inherited; see docs/configuration.md "No-mistakes home resolver"
 config/ready-after-green  optional presence flag opting this home into default-off withholding of a secondmate's PR-ready parent line until the child reports checks green; LOCAL, gitignored, and not inherited; see docs/configuration.md "PR-ready line after green"
 config/record-export-root  optional one-line absolute dedicated root for default-off allowlisted live sync and teardown archives; LOCAL, gitignored, one canonical home per disjoint owned root, and not inherited; load this skill before interpreting export paths, then see docs/configuration.md "Record export"
@@ -198,3 +199,8 @@ state/               runtime records and signals; gitignored
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored
 ```
+
+## Evidence status
+
+- Measured: `bin/fm-doc-audience-check.sh` and `tests/fm-deliver.test.sh` (`config/ignore-reasons` policy enforcement).
+- Unproven: none.

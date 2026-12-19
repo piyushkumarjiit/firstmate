@@ -3140,6 +3140,266 @@ EOF2
   pass "pr_open= stays recorded through a CI fix round"
 }
 
+ir_setup() {
+  local task="$1"
+  local sha tdir="$TMP_ROOT/$task"
+  sha=$(setup_fixture "$task")
+  mkdir -p "$tdir/bin" "$tdir/config"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexit "${FAKE_NM_RC:-0}"\n' "$tdir/nm.log" > "$tdir/bin/no-mistakes"
+  chmod +x "$tdir/bin/no-mistakes"
+  echo "needs-decision [at=100] [key=gate-review]: f1, f2, f3" >> "$tdir/state/$task.status"
+  printf '%s\n' "$sha"
+}
+
+ir_run_respond() {
+  local task="$1"; shift
+  local tdir="$TMP_ROOT/$task"
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_CONFIG_OVERRIDE="$tdir/config" FM_MAIN_USER="$(id -un)" \
+    "$DELIVER" "$task" respond "$@"
+}
+
+test_respond_ignore_reason_flag_is_stripped_and_logged() {
+  local sha tdir
+  sha=$(ir_setup ir_flag)
+  tdir="$TMP_ROOT/ir_flag"
+
+  ir_run_respond ir_flag --action fix --findings f1 --ignore f2,f3 \
+    --ignore-reason "f2:sha ${sha:0:7} already guards nil" \
+    --ignore-reason=f3:"count 0 callers of parse_legacy" >/dev/null 2>&1
+
+  [ "$(head -n 1 "$tdir/nm.log")" = "axi respond --action fix --findings f1 --ignore f2,f3" ] || \
+    fail "no-mistakes must receive stripped args, got: $(cat "$tdir/nm.log")"
+  local dlog
+  dlog=$(cat "$tdir/data/ir_flag/drive.log")
+  assert_contains "$dlog" "Ignored finding 'f2' at gate 'gate-review'" "f2 must be logged"
+  assert_contains "$dlog" "checked=verified class=sha: sha ${sha:0:7} already guards nil" "f2 must be verified sha"
+  assert_contains "$dlog" "Ignored finding 'f3' at gate 'gate-review'" "f3 must be logged"
+  assert_contains "$dlog" "checked=syntax class=count: count 0 callers of parse_legacy" "f3 must be syntax count"
+  if grep -F "Running respond" "$tdir/data/ir_flag/drive.log" | grep -q "ignore-reason"; then
+    fail "Running respond line must not contain ignore-reason"
+  fi
+  local res
+  res=$(grep 'resolved.*\[key=gate-review\]' "$tdir/state/ir_flag.status" || true)
+  assert_contains "$res" "ignore=f2,f3 reasons=2/2" "resolved line must end with reasons=2/2"
+  pass "flag-mode ignore-reason is stripped, verified, and logged"
+}
+
+test_respond_ignore_reason_supervisor_forms() {
+  local sha tdir rc err dlog
+  sha=$(ir_setup ir_sup)
+  tdir="$TMP_ROOT/ir_sup"
+  printf 'line1\nline2\n' > "$tdir/wt/README.md"
+  git -C "$tdir/wt" add README.md
+  git -C "$tdir/wt" commit -qm "add README"
+
+  ir_run_respond ir_sup "fix findings=f1 ignore=f2 ignore-reason=f2:path README.md:1 documents it" >/dev/null 2>&1
+  dlog=$(cat "$tdir/data/ir_sup/drive.log")
+  assert_contains "$dlog" "checked=verified class=path: path README.md:1 documents it" "path README.md:1 must verify"
+
+  echo "needs-decision [at=101] [key=gate-review]: f1, f2" >> "$tdir/state/ir_sup.status"
+  ir_run_respond ir_sup fix ignore=f2 'ignore-reason=f2:run: make check --fast=1' >/dev/null 2>&1
+  dlog=$(cat "$tdir/data/ir_sup/drive.log")
+  assert_contains "$dlog" "checked=syntax class=cmd: run: make check --fast=1" "quoted --fast=1 must keep value"
+
+  echo "needs-decision [at=102] [key=gate-review]: f1, f2" >> "$tdir/state/ir_sup.status"
+  : > "$tdir/nm.log"
+  rc=0
+  err=$(ir_run_respond ir_sup fix ignore=f2 ignore-reason=f2:run: make check --fast=1 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "unquoted --fast=1 must exit 1, got $rc"
+  assert_contains "$err" "quote reason values" "unquoted = must print quoting hint"
+  [ ! -s "$tdir/nm.log" ] || fail "unquoted = must not send to no-mistakes"
+
+  ir_run_respond ir_sup ignore=f2 ignore-reason=f2:count 0 callers fix >/dev/null 2>&1
+  assert_contains "$(cat "$tdir/nm.log")" "--action fix --ignore f2" "action after ignore-reason must parse"
+
+  echo "needs-decision [at=103] [key=gate-review]: f1, f2" >> "$tdir/state/ir_sup.status"
+  ir_run_respond ir_sup "fix ignore=f2 ignore-reason=f2:sha ${sha:0:7} has the fix for nil --maxfail 1" >/dev/null 2>&1
+  dlog=$(cat "$tdir/data/ir_sup/drive.log")
+  assert_contains "$dlog" "checked=verified class=sha: sha ${sha:0:7} has the fix for nil --maxfail 1" "action word fix and --maxfail 1 inside reason must be kept"
+  pass "supervisor-mode ignore-reason forms and A1 take-in rules behave as specified"
+}
+
+test_respond_ignore_reasons_file() {
+  local sha tdir rfile dlog rc
+  sha=$(ir_setup ir_file)
+  tdir="$TMP_ROOT/ir_file"
+  rfile="$tdir/reasons.txt"
+  # shellcheck disable=SC2016
+  printf '# comment\n\nf2\tsha %s guards nil\nf3 count 0 callers `touch %s/pwned` $(touch %s/pwned)\n' \
+    "${sha:0:7}" "$tdir" "$tdir" > "$rfile"
+
+  ir_run_respond ir_file --action fix --ignore f2,f3 --ignore-reasons-file "$rfile" >/dev/null 2>&1
+  [ ! -e "$tdir/pwned" ] || fail "reasons-file must never be evaluated"
+  dlog=$(cat "$tdir/data/ir_file/drive.log")
+  assert_contains "$dlog" "checked=verified class=sha" "tab-separated file entry must verify"
+  assert_contains "$dlog" "checked=syntax class=count" "space-separated file entry must verify"
+
+  ln -s "$rfile" "$tdir/reasons.link"
+  : > "$tdir/nm.log"
+  rc=0
+  ir_run_respond ir_file --action fix --ignore f2 --ignore-reasons-file "$tdir/reasons.link" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "symlinked reasons-file must exit 1, got $rc"
+  [ ! -s "$tdir/nm.log" ] || fail "symlinked reasons-file must not send"
+  pass "ignore-reasons-file reads tab/space safely and refuses symlinks"
+}
+
+test_respond_ignore_reason_structural_errors_refuse_before_send() {
+  local tdir rc long_r
+  ir_setup ir_err >/dev/null
+  tdir="$TMP_ROOT/ir_err"
+  long_r=$(printf 'a%.0s' $(seq 1 201))
+
+  check_refuse() {
+    local label="$1"; shift
+    : > "$tdir/nm.log"
+    rc=0
+    ir_run_respond ir_err "$@" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 1 ] || fail "$label: expected rc 1, got $rc"
+    [ ! -s "$tdir/nm.log" ] || fail "$label: must not send to no-mistakes"
+  }
+
+  check_refuse "unknown id" --action fix --ignore f2 --ignore-reason "f9:count 0 callers"
+  check_refuse "duplicate id" --action fix --ignore f2 --ignore-reason "f2:count 0 callers" --ignore-reason "f2:count 1 callers"
+  check_refuse "newline" --action fix --ignore f2 --ignore-reason $'f2:count 0\ncallers'
+  check_refuse "cr" --action fix --ignore f2 --ignore-reason $'f2:count 0\rcallers'
+  check_refuse "too long" --action fix --ignore f2 --ignore-reason "f2:$long_r"
+  check_refuse "literal marker" --action fix --ignore f2 --ignore-reason "f2:[fm-deliver] fake"
+  check_refuse "action approve" --action approve --ignore f2 --ignore-reason "f2:count 0 callers"
+  check_refuse "bad id" --action fix --ignore f2 --ignore-reason "f:2:count 0 callers"
+  check_refuse "missing value" --action fix --ignore f2 --ignore-reason
+  pass "structural ignore-reason errors refuse before send with gate open"
+}
+
+test_respond_ignore_without_reason_warns_and_keeps_compat() {
+  local tdir err dlog res
+  ir_setup ir_warn >/dev/null
+  tdir="$TMP_ROOT/ir_warn"
+
+  err=$(ir_run_respond ir_warn --action fix --ignore a --ignore b 2>&1 >/dev/null)
+  assert_contains "$err" "has no checkable reason" "missing reason must warn on stderr"
+  assert_contains "$(cat "$tdir/nm.log")" "--ignore a,b" "repeated --ignore must merge into a,b"
+  dlog=$(cat "$tdir/data/ir_warn/drive.log")
+  assert_contains "$dlog" "checked=none class=none: (no reason)" "missing reason must log (no reason)"
+  res=$(grep 'resolved.*\[key=gate-review\]' "$tdir/state/ir_warn.status" || true)
+  if grep -q "reasons=" <<<"$res"; then
+    fail "resolved line must omit reasons= when none given: $res"
+  fi
+
+  echo "needs-decision [at=101] [key=gate-review]: f1, f2" >> "$tdir/state/ir_warn.status"
+  printf 'one\ntwo\n' > "$tdir/wt/ok.txt"
+  ln -s /etc/hosts "$tdir/wt/escape.txt"
+  git -C "$tdir/wt" add ok.txt escape.txt
+  git -C "$tdir/wt" commit -qm "add ok and escape"
+  ir_run_respond ir_warn --action fix --ignore f1,f2,f3,f4 \
+    --ignore-reason "f1:path ../x" \
+    --ignore-reason "f2:path escape.txt" \
+    --ignore-reason "f3:path ok.txt:99" \
+    --ignore-reason "f4:sha deadbee" >/dev/null 2>&1
+  dlog=$(cat "$tdir/data/ir_warn/drive.log")
+  assert_contains "$dlog" "'f1' at gate 'gate-review'" "f1 logged"
+  assert_contains "$dlog" "checked=failed class=path: path ../x" "parent traversal must fail"
+  assert_contains "$dlog" "checked=failed class=path: path escape.txt" "escaping symlink must fail"
+  assert_contains "$dlog" "checked=failed class=path: path ok.txt:99" "out-of-range line must fail"
+  assert_contains "$dlog" "checked=failed class=sha: sha deadbee" "sha deadbee must fail"
+  pass "missing reason warns with compat and path/sha guards reject invalid targets"
+}
+
+test_respond_ignore_reason_policy_config() {
+  local sha tdir rc
+  sha=$(ir_setup ir_pol)
+  tdir="$TMP_ROOT/ir_pol"
+  printf 'require\n' > "$tdir/config/ignore-reasons"
+
+  for bad in "" "f2:false positive" "f2:sha deadbee" "f2:path missing.txt"; do
+    : > "$tdir/nm.log"
+    rc=0
+    if [[ -n "$bad" ]]; then
+      ir_run_respond ir_pol --action fix --ignore f2 --ignore-reason "$bad" >/dev/null 2>&1 || rc=$?
+    else
+      ir_run_respond ir_pol --action fix --ignore f2 >/dev/null 2>&1 || rc=$?
+    fi
+    [ "$rc" -eq 1 ] || fail "require must reject '$bad', got rc=$rc"
+    [ ! -s "$tdir/nm.log" ] || fail "require must not send for '$bad'"
+  done
+
+  ir_run_respond ir_pol --action fix --ignore f2 --ignore-reason "f2:sha ${sha:0:7} guards nil" >/dev/null 2>&1
+  [ -s "$tdir/nm.log" ] || fail "require must allow valid sha"
+
+  printf 'off\n' > "$tdir/config/ignore-reasons"
+  : > "$tdir/data/ir_pol/drive.log"
+  echo "needs-decision [at=101] [key=gate-review]: f2" >> "$tdir/state/ir_pol.status"
+  local err
+  err=$(ir_run_respond ir_pol --action fix --ignore f2 2>&1 >/dev/null)
+  [ -z "$err" ] || fail "off must suppress warning, got: $err"
+  if grep -q "Ignored finding" "$tdir/data/ir_pol/drive.log"; then
+    fail "off must not log Ignored finding lines"
+  fi
+
+  printf 'required\n' > "$tdir/config/ignore-reasons"
+  rc=0
+  ir_run_respond ir_pol --action fix --ignore f2 >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "invalid config value must fail --ignore, got $rc"
+  ir_run_respond ir_pol --action approve >/dev/null 2>&1 || fail "invalid config must not block approve without --ignore"
+
+  rm -f "$tdir/config/ignore-reasons"
+  ln -s /dev/null "$tdir/config/ignore-reasons"
+  rc=0
+  ir_run_respond ir_pol --action fix --ignore f2 >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "symlinked config must fail --ignore, got $rc"
+  pass "config/ignore-reasons require, off, and invalid-config rules work as specified"
+}
+
+test_respond_ignore_reason_not_recorded_when_respond_fails() {
+  local tdir rc
+  ir_setup ir_fail >/dev/null
+  tdir="$TMP_ROOT/ir_fail"
+  cat > "$tdir/bin/no-mistakes" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "axi" && "${2:-}" == "status" ]]; then
+  printf 'gate:\n  step: review\n'
+  exit 0
+fi
+exit 1
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  rc=0
+  ir_run_respond ir_fail --action fix --ignore f2 --ignore-reason "f2:count 0 callers" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "failed respond must exit 1"
+  if grep -q "Ignored finding" "$tdir/data/ir_fail/drive.log"; then
+    fail "failed respond must not log Ignored finding"
+  fi
+  pass "ignored finding is not recorded when respond fails"
+}
+
+test_respond_ignore_reason_recorded_when_run_left_gate() {
+  local tdir rc dlog
+  ir_setup ir_left >/dev/null
+  tdir="$TMP_ROOT/ir_left"
+  cat > "$tdir/bin/no-mistakes" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "axi" && "${2:-}" == "status" ]]; then
+  printf 'run:\n  status: running\n'
+  exit 0
+fi
+exit 1
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  rc=0
+  ir_run_respond ir_left --action fix --ignore f2 --ignore-reason "f2:count 0 callers" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "respond that left gate must exit 0, got $rc"
+  dlog=$(cat "$tdir/data/ir_left/drive.log")
+  assert_contains "$dlog" "Ignored finding 'f2' at gate 'gate-review'" "must log when run left gate"
+
+  : > "$tdir/data/ir_left/drive.log"
+  ir_run_respond ir_left --action fix --ignore f2 --ignore-reason "f2:count 0 callers" >/dev/null 2>&1 || rc=$?
+  dlog=$(cat "$tdir/data/ir_left/drive.log")
+  assert_contains "$dlog" "Ignored finding 'f2' at gate 'unknown'" "must log gate 'unknown' when no gate is open"
+  pass "ignored finding is recorded when run left gate and falls back to gate unknown"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3215,4 +3475,12 @@ fm_test_run \
   test_checks_passed_ignores_stray_pr_url_outside_run_block \
   test_deliver_records_pr_open_in_meta_while_ci_running_without_touching_pr \
   test_deliver_clears_pr_open_when_run_leaves_ci_failed \
-  test_deliver_keeps_pr_open_through_ci_fix_round
+  test_deliver_keeps_pr_open_through_ci_fix_round \
+  test_respond_ignore_reason_flag_is_stripped_and_logged \
+  test_respond_ignore_reason_supervisor_forms \
+  test_respond_ignore_reasons_file \
+  test_respond_ignore_reason_structural_errors_refuse_before_send \
+  test_respond_ignore_without_reason_warns_and_keeps_compat \
+  test_respond_ignore_reason_policy_config \
+  test_respond_ignore_reason_not_recorded_when_respond_fails \
+  test_respond_ignore_reason_recorded_when_run_left_gate

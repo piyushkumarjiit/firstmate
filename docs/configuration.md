@@ -1165,6 +1165,15 @@ The optional local, gitignored `config/pipeline-spend` presence flag opts this h
 When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
 An existing ledger is left untouched while recording is disabled.
 
+## Ignored-finding reasons (config/ignore-reasons)
+
+The optional local, gitignored `config/ignore-reasons` file sets the policy when `bin/fm-deliver.sh <task> respond` is called with `--ignore` (`warn`, `require`, or `off`; default `warn`).
+Only the first non-comment, non-blank word is read, and the file must be a readable regular non-symlink file.
+Under `warn`, uncheckable or failed reasons log a warning to stderr and still record `[fm-deliver] Ignored finding` lines in `drive.log`.
+Under `require`, `bin/fm-deliver.sh` refuses with exit status 1 before sending to `no-mistakes` when any ignored finding lacks a checkable reason.
+Under `off`, warnings and `Ignored finding` lines are suppressed.
+Any other value, or a symlink, fails closed with exit status 1 whenever `--ignore` is non-empty; approve and skip calls without `--ignore` do not read the file.
+
 ## Recurring-failure optimizer (config/optimizer.json)
 
 The optional local, gitignored `config/optimizer.json` file opts this home into periodic recurring-failure optimization reviews.
