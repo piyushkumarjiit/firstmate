@@ -1193,8 +1193,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
           active_children:($active_all | length),
           decisions_open:($decisions_all | length),
           hold_buckets:([ $backlog.records[]? | select(.structured and .hold_bucket != null) | .hold_bucket ]
-            | reduce .[] as $b ({live:0,blocked:0,dated:0,aged:0};
-                if has($b) then .[$b] += 1 else . end)),
+            | hold_bucket_counts),
           holds:($holds_all | length),
           queued:($queued_all | length),
           landed:($landed_all | length),

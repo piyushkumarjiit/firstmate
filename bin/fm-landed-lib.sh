@@ -106,4 +106,10 @@ FM_DECISION_ORDER_JQ_DEFS='
        decision_ts_neg_epoch(.hold_set // "")];
   def sort_by_decision_order(f):
     to_entries | sort_by([(.value | f), .key]) | map(.value);
+  def hold_bucket_counts:
+    reduce .[] as $b ({live:0,blocked:0,dated:0,aged:0};
+      if has($b) then .[$b] += 1 else . end);
+  def merge_hold_bucket_counts:
+    reduce .[] as $c ([] | hold_bucket_counts;
+      reduce keys_unsorted[] as $k (.; .[$k] += ($c[$k] // 0)));
 '

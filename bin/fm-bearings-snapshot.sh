@@ -155,7 +155,9 @@ Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,
   secondmates{id,state,doing,provenance,freshness,age_seconds,contradiction,reason},
   secondmate_reconcile{id,spawn_gen,host,kind,ids},
   decisions_open{id,key,verb,summary,question,owner}, landed{id,what,artifact,owner},
-  gates{id,title,blocked_by,reason,owner,filed}, reports{id,path}, recorded_prs{id,url},
+  gates{id,title,blocked_by,reason,owner,filed}, reports{id,path},
+  recorded_prs{id,url,state} (state:"ci-pending" only when the PR is recorded as
+  open with CI not yet finished), holds_summary{total,live,blocked,dated,aged},
   unhealthy_endpoints{...} (only when non-empty), standin{...} (the fleet
   snapshot's standin object, only when non-null), omitted{surface,reveal}.
 Default gates are selected newest filed first before their bound; undated gates
@@ -404,9 +406,6 @@ MODEL=$(printf '%s' "$SNAP" | jq \
     .hold_bucket != null and .hold_bucket != "live";
   def sort_decisions:
     sort_by_decision_order(._order) | map(del(._order));
-  def hold_bucket_counts:
-    reduce .[] as $b ({live:0,blocked:0,dated:0,aged:0};
-      if has($b) then .[$b] += 1 else . end);
   def bounded_blocker_note($n):
     ((.unresolved_blocker_ids // []) | map(tostring)) as $ids
     | reduce range(0; $ids | length) as $i
@@ -598,9 +597,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                              | index($id) | not)
                     | .hold_bucket ]
                 | hold_bucket_counts)) ]
-     | reduce .[] as $c ({live:0,blocked:0,dated:0,aged:0};
-         .live += ($c.live // 0) | .blocked += ($c.blocked // 0)
-         | .dated += ($c.dated // 0) | .aged += ($c.aged // 0))
+     | merge_hold_bucket_counts
      | {total:(.live + .blocked + .dated + .aged)} + .) as $holds_summary
   | ([ .backlog.records[]
          | . as $record
