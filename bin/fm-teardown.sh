@@ -1923,7 +1923,7 @@ backlog_done_args() {
       if [ "$MODE" = local-only ]; then
         BACKLOG_DONE_ARGS=(--note "local main")
       elif [ -n "$PR_URL" ]; then
-        if [ "$FORCE" = "--force" ]; then
+        if [ "$BACKLOG_TRANSITION" != retain ] && [ "$FORCE" = "--force" ]; then
           case "$(pr_forge_merge_state "$PR_URL")" in
             merged) BACKLOG_DONE_ARGS=(--pr "$PR_URL") ;;
             not-merged) BACKLOG_DONE_ARGS=(--note "discarded: PR $PR_URL not merged") ;;
