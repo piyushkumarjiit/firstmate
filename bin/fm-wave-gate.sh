@@ -100,19 +100,28 @@ last_line=$(LC_ALL=C sort "$PR_RECORDS" | tail -1)
 last_merge_sha=$(printf '%s' "$last_line" | cut -f3)
 target_repo=$(printf '%s' "$last_line" | cut -f4)
 
-runs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api "repos/$target_repo/actions/runs?head_sha=$last_merge_sha" 2>/dev/null) \
+JSON_PAGES_PY='import json,sys
+def pages(s):
+    dec, i = json.JSONDecoder(), 0
+    while True:
+        while i < len(s) and s[i].isspace(): i += 1
+        if i >= len(s): return
+        d, i = dec.raw_decode(s, i); yield d
+'
+runs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api --paginate "repos/$target_repo/actions/runs?head_sha=$last_merge_sha&per_page=100" 2>/dev/null) \
   || record_failure "failed to query Actions runs for $last_merge_sha"
-run_ids=$(printf '%s' "$runs_json" | python3 -I -c 'import json,sys
-for r in json.load(sys.stdin).get("workflow_runs") or []:
-    if r.get("id") is not None: print(r["id"])' 2>/dev/null || true)
+run_ids=$(printf '%s' "$runs_json" | python3 -I -c "$JSON_PAGES_PY"'
+for p in pages(sys.stdin.read()):
+    for r in p.get("workflow_runs") or []:
+        if r.get("id") is not None: print(r["id"])' 2>/dev/null || true)
 [ -n "$run_ids" ] || record_failure "no Actions runs found for head_sha=$last_merge_sha"
 
 job_ok=0
 for rid in $run_ids; do
-  jobs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api "repos/$target_repo/actions/runs/$rid/jobs" 2>/dev/null) || continue
-  if printf '%s' "$jobs_json" | python3 -I -c 'import json,sys
+  jobs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api --paginate "repos/$target_repo/actions/runs/$rid/jobs?per_page=100" 2>/dev/null) || continue
+  if printf '%s' "$jobs_json" | python3 -I -c "$JSON_PAGES_PY"'
 sys.exit(0 if any(j.get("name")==sys.argv[1] and j.get("status")=="completed" and j.get("conclusion")=="success"
-                  for j in json.load(sys.stdin).get("jobs") or []) else 1)' "$JOB_NAME" 2>/dev/null; then
+                  for p in pages(sys.stdin.read()) for j in p.get("jobs") or []) else 1)' "$JOB_NAME" 2>/dev/null; then
     job_ok=1; break
   fi
 done

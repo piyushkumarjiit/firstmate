@@ -34,7 +34,9 @@ make_gh_stub() {
 #!/usr/bin/env bash
 set -eu
 if [ "\${1:-}" = "api" ]; then
-  endpoint=\${2:-}
+  paginate=0
+  for arg in "\$@"; do [ "\$arg" != "--paginate" ] || paginate=1; done
+  endpoint=\${!#}
   case "\$endpoint" in
     repos/org/app/pulls/10)
       cat "$state_dir/pr10.json"
@@ -42,8 +44,11 @@ if [ "\${1:-}" = "api" ]; then
     "repos/org/app/actions/runs?head_sha="*)
       cat "$state_dir/runs.json"
       ;;
-    repos/org/app/actions/runs/501/jobs)
+    repos/org/app/actions/runs/501/jobs*)
       cat "$state_dir/jobs.json"
+      if [ "\$paginate" = 1 ] && [ -f "$state_dir/jobs-page2.json" ]; then
+        cat "$state_dir/jobs-page2.json"
+      fi
       ;;
     repos/org/app/compare/*)
       cat "$state_dir/compare.json"
@@ -207,7 +212,40 @@ JSON
   pass "wave gate circuit breaker holds first next-task after two consecutive failures"
 }
 
+test_wave_gate_finds_required_job_on_a_later_jobs_page() {
+  local home api_dir stub_bin charter junit out
+  home=$(make_wave_home paged)
+  api_dir="$TMP_ROOT/api-paged"
+  stub_bin="$TMP_ROOT/bin-paged"
+  seed_api_fixtures "$api_dir"
+  cat > "$api_dir/jobs.json" <<'JSON'
+{"total_count":2,"jobs":[{"name":"lint","status":"completed","conclusion":"success"}]}
+JSON
+  cat > "$api_dir/jobs-page2.json" <<'JSON'
+{"total_count":2,"jobs":[{"name":"acceptance-e2e","status":"completed","conclusion":"success"}]}
+JSON
+  make_gh_stub "$stub_bin" "$api_dir"
+
+  charter="$TMP_ROOT/charter-paged.md"
+  printf 'Wave 1 charter: ship feature X\n' > "$charter"
+  run_captain "$home" hold charter-w1 --title "Approve Wave 1 charter" --reason "Sign charter" >/dev/null
+  run_captain "$home" answer charter-w1 --decision-file "$charter" >/dev/null
+  (cd "$home" && tasks-axi add w1-pr1 "Wave 1 PR 1" --repo app) >/dev/null
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-pr1.meta"
+  (cd "$home" && tasks-axi add w2-next "Wave 2 task" --repo app --deps "blocked-by:w1-pr1") >/dev/null
+  junit="$TMP_ROOT/junit-paged.xml"
+  printf '<testsuite tests="3" failures="0" errors="0" skipped="0"></testsuite>\n' > "$junit"
+
+  out=$(PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-w1 --job acceptance-e2e \
+    --wave-tasks w1-pr1 --next-tasks w2-next --junit "$junit") \
+    || fail "wave gate missed a required job listed on the second jobs page"
+  assert_contains "$out" "passed: app/w1" "missing pass output for paged jobs"
+  pass "wave gate reads every jobs page when looking for the required job"
+}
+
 test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api
+test_wave_gate_finds_required_job_on_a_later_jobs_page
 test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit
 test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures
 

@@ -47,11 +47,11 @@ test_captain_hold_records_and_reads_choices_with_close_mode() {
   assert_contains "$out" $'opt_a\tdone\tRecord decision only' "missing opt_a done choice"
   assert_contains "$out" $'opt_b\trelease\tResume and merge PR' "missing opt_b release choice"
 
-  # Re-hold without --choice preserves existing choices.
+  # Re-hold without --choice asks a new question, so the previous choices are cleared.
   run_captain "$home" hold call-choices --reason "Clarified question" >/dev/null \
     || fail "idempotent re-hold failed"
   out=$(FM_HOME="$home" "$CAPTAIN_HOLD" choices call-choices)
-  assert_contains "$out" $'opt_a\tdone\tRecord decision only' "re-hold dropped opt_a choice"
+  [ -z "$out" ] || fail "re-hold without --choice kept stale choices: $out"
 
   # Single --choice must be rejected.
   if run_captain "$home" hold call-one --title "Bad choice count" \
@@ -195,7 +195,9 @@ PY
   # Re-hold with a new hold-set timestamp -> retires ask-1 and posts ask-2.
   FM_HOME="$home" "$ROOT/bin/fm-tasks-axi.sh" unhold call-e2e-1 >/dev/null 2>&1 || fail "unhold failed"
   FM_CAPTAIN_HOLD_NOW="2026-12-19T10:05:00Z" \
-    run_captain "$home" hold call-e2e-1 --reason "Re-opened: Merge or hold?" >/dev/null \
+    run_captain "$home" hold call-e2e-1 --reason "Re-opened: Merge or hold?" \
+    --choice "ship=release:Merge the PR now" \
+    --choice "defer=done:Defer decision" >/dev/null \
     || fail "re-hold call-e2e-1 failed"
 
   python3 -I - "$srv_state" <<'PY' || fail "re-hold did not retire ask-1 and post ask-2"
@@ -300,6 +302,50 @@ PY
     esc_flag=$(FM_HOME="$home" "$CAPTAIN_HOLD" choices "$esc_id") || fail "choices $esc_id failed"
     [ -z "$esc_flag" ] || fail "security-destructive $esc_id still offers remote choices: $esc_flag"
   done
+
+  # Documented re-hold flow: ask-A is being polled, the task is re-held, ask-B is posted,
+  # then ask-A settles. Feeding ask-A's settled result must not untrack ask-B.
+  local old_req old_ask new_req new_ask settled_file
+  FM_CAPTAIN_HOLD_NOW="2026-12-19T11:00:00Z" \
+    run_captain "$home" hold call-rehold --title "Pick DB" --reason "Which DB?" \
+    --choice "pg=done:Postgres" --choice "my=done:MySQL" >/dev/null || fail "hold call-rehold failed"
+  old_req=$(awk -F'\t' '$2 == "call-rehold" { print $1 }' "$tsv_file")
+  old_ask=$(awk -F'\t' '$2 == "call-rehold" { print $4 }' "$tsv_file")
+  [ -n "$old_req" ] || fail "call-rehold did not post its first card"
+  FM_HOME="$home" "$ROOT/bin/fm-tasks-axi.sh" unhold call-rehold >/dev/null 2>&1 || fail "unhold call-rehold failed"
+  FM_CAPTAIN_HOLD_NOW="2026-12-19T11:05:00Z" \
+    run_captain "$home" hold call-rehold --reason "Which DB, again?" \
+    --choice "pg=done:Postgres" --choice "my=done:MySQL" >/dev/null || fail "re-hold call-rehold failed"
+  new_req=$(awk -F'\t' '$2 == "call-rehold" { print $1 }' "$tsv_file")
+  [ -n "$new_req" ] && [ "$new_req" != "$old_req" ] || fail "re-hold did not post a new card"
+  settled_file="$TMP_ROOT/poll-result-settled.json"
+  python3 -I -c 'import json,sys; print(json.dumps({"requestId": sys.argv[1], "taskId": "call-rehold", "askId": sys.argv[2], "state": "withdrawn", "answer": None, "choices": []}))' \
+    "$old_req" "$old_ask" > "$settled_file"
+  FM_HOME="$home" "$COLLIE_PROCEVENT" reconciles "$settled_file" >/dev/null || fail "reconciles on settled ask failed"
+  FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$settled_file" >/dev/null || fail "answers on settled ask failed"
+  [ "$(awk -F'\t' '$2 == "call-rehold" { print $1 }' "$tsv_file")" = "$new_req" ] \
+    || fail "settling the retired ask untracked the live card for the re-held question"
+
+  # A still-held re-hold with a different --choice list is a new question: retire and re-post.
+  new_ask=$(awk -F'\t' '$2 == "call-rehold" { print $4 }' "$tsv_file")
+  run_captain "$home" hold call-rehold --reason "Which DB, final?" \
+    --choice "pg=done:Postgres" --choice "lite=done:SQLite" >/dev/null || fail "choice-change re-hold failed"
+  python3 -I - "$srv_state" "$new_ask" <<'PY' || fail "changed choices did not retire the previous card"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert sys.argv[2] in d["deletes"], d
+PY
+  local changed_req
+  changed_req=$(awk -F'\t' '$2 == "call-rehold" { print $1 }' "$tsv_file")
+  [ -n "$changed_req" ] && [ "$changed_req" != "$new_req" ] || fail "changed choices did not post a new card"
+
+  # A free-text answer never closes or releases a hold; only explicit choices do.
+  local own_file own_out
+  own_file="$TMP_ROOT/poll-result-own.json"
+  python3 -I -c 'import json,sys; print(json.dumps({"requestId": sys.argv[1], "taskId": "call-rehold", "askId": "x", "state": "answered", "answer": {"choice": "own", "text": "not now, ask me tomorrow"}, "choices": [{"id": "pg", "mode": "done", "label": "Postgres"}, {"id": "lite", "mode": "done", "label": "SQLite"}]}))' \
+    "$changed_req" > "$own_file"
+  own_out=$(FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$own_file") || fail "answers on own text failed"
+  [ -z "$own_out" ] || fail "free-text Collie answer produced a closing keyed answer: $own_out"
 
   pass "fm-collie-ask posts, retires on re-hold, and fm-procevent-collie routes done vs release"
 }

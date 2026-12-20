@@ -37,26 +37,25 @@ read_url() {
   printf '%s' "${url%/}"
 }
 
-tsv_remove_task() {
-  local task_id=$1 tsv="$STATE/procevent/collie-asks.tsv" tmp
+tsv_has_request() {
+  local tsv="$STATE/procevent/collie-asks.tsv"
+  [ -f "$tsv" ] && awk -F'\t' -v id="$1" '$1 == id { found = 1 } END { exit !found }' "$tsv"
+}
+
+tsv_remove_request() {
+  local req_id=$1 tsv="$STATE/procevent/collie-asks.tsv" tmp
   [ -f "$tsv" ] || return 0
   tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-tsv.XXXXXX") || return 1
-  awk -F'\t' -v id="$task_id" '$2 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv"
+  awk -F'\t' -v id="$req_id" '$1 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv"
 }
 
 cmd_arm() {
-  local task='' listening=0
-  while [ "$#" -gt 0 ]; do
-    case "$1" in --for) shift; task=${1:-}; [ -n "$task" ] || usage ;; *) usage ;; esac; shift
-  done
+  local listening=0
+  [ "$#" -eq 0 ] || usage
   read_token >/dev/null
   FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" binding "$SOURCE_ID" >/dev/null 2>&1 \
     || die "source $SOURCE_ID is not bound; run bin/fm-captain-hold.sh bind $SOURCE_ID first"
-  if [ -n "$task" ]; then
-    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" register-task collie "$SOURCE_ID" "$task" -- "$SCRIPT_DIR/fm-procevent-collie.sh" poll || exit 1
-  else
-    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" register collie "$SOURCE_ID" -- "$SCRIPT_DIR/fm-procevent-collie.sh" poll || exit 1
-  fi
+  FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" register collie "$SOURCE_ID" -- "$SCRIPT_DIR/fm-procevent-collie.sh" poll || exit 1
   FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" ensure-listening "$SOURCE_ID" || listening=$?
   [ "$listening" -eq 3 ] && { printf 'still-listening: %s\n' "$SOURCE_ID"; return 0; }
   [ "$listening" -eq 0 ] || { FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" retire "$SOURCE_ID" >/dev/null 2>&1 || true; exit 1; }
@@ -73,7 +72,7 @@ cmd_retire() {
       tok=$(read_token 2>/dev/null || true); url=$(read_url 2>/dev/null || printf 'http://127.0.0.1:8787')
       [ -z "$tok" ] || collie_curl "$tok" --silent --connect-timeout 3 --max-time 5 -o /dev/null -X DELETE \
         "$url/api/client/ask/${ask_id:-$req_id}" >/dev/null 2>&1 || true
-      tsv_remove_task "$task_id" || true
+      tsv_remove_request "$req_id" || true
     fi
   fi
 }
@@ -93,12 +92,13 @@ cmd_poll() {
         -o "$resp_file" -w '%{http_code}' "$url/api/client/ask/$target_id?wait=$wait_sec" 2>/dev/null) || curl_rc=$?
       if [ "$curl_rc" -eq 0 ] && { [ "$http_code" = 404 ] || [ "$http_code" = 410 ]; }; then
         printf 'fm-procevent-collie: warning: ask %s for %s returned HTTP %s; no longer tracking it\n' "$target_id" "$task_id" "$http_code" >&2
-        tsv_remove_task "$task_id" || true
+        tsv_remove_request "$req_id" || true
         continue
       fi
       [ "$curl_rc" -eq 0 ] && [ "${http_code:-0}" -ge 200 ] && [ "${http_code:-0}" -lt 300 ] || continue
       state_val=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("state","unknown"))' "$resp_file" 2>/dev/null || printf 'unknown')
       if [ "$state_val" != "open" ] && [ "$state_val" != "unknown" ]; then
+        tsv_has_request "$req_id" || continue
         choices_tsv=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" choices "$task_id" 2>/dev/null || true)
         printf '%s' "$choices_tsv" | python3 -I -c '
 import json, sys
@@ -128,11 +128,11 @@ cmd_silent() {
 }
 
 emit_choice_rows() {
-  local kind=$1 file=${2-} task_id state_val
+  local kind=$1 file=${2-} req_id state_val
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
-  task_id=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("taskId",""))' "$file" 2>/dev/null || true)
+  req_id=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("requestId",""))' "$file" 2>/dev/null || true)
   state_val=$(cmd_classify "$file")
-  case "$state_val" in answered|dismissed|withdrawn|expired) [ -z "$task_id" ] || tsv_remove_task "$task_id" || true ;; esac
+  case "$state_val" in answered|dismissed|withdrawn|expired) [ -z "$req_id" ] || tsv_remove_request "$req_id" || true ;; esac
   python3 -I -c '
 import json, re, sys
 kind, path = sys.argv[1:3]
@@ -153,9 +153,6 @@ if ct == "option":
         lbl = clean(c.get("label", ""))
         md = clean(c.get("mode", "done")) or "done"
         if cid: print(f"{tid}\t{cid}\t{lbl}\t{md}")
-elif ct == "own":
-    txt = clean(ans.get("text") or ans.get("words") or "")
-    if txt: print(f"{tid}\t{txt}\t{txt}\tdone")
 ' "$kind" "$file"
 }
 
