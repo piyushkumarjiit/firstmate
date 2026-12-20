@@ -1,0 +1,6 @@
+ok - wave gate passes with trailing-newline charter, Actions API, Compare API, and JUnit
+ok - wave gate reads every jobs page when looking for the required job
+ok - wave gate refuses digest mismatch, compare test tamper, and vacuous JUnit
+ok - wave gate circuit breaker holds first next-task after two consecutive failures
+ok - wave gate unblocks a next task that was really blocked by the wave and leaves the wave task alone
+# fm-wave-gate.test.sh: all assertions passed

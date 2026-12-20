@@ -1,0 +1,21 @@
+## 1. No token: hold with choices posts nothing (activation off)
+requests so far: 0
+tsv: none
+## 2. Token minted: new choice hold posts a card
+## 3. security-destructive hold posts no card
+## 4. choiceless hold posts no card
+--- server request log:
+{"method": "POST", "path": "/api/client/ask", "auth_ok": true, "body": {"question": "Blue or green?", "options": [{"label": "Deploy blue"}, {"label": "Record green only"}], "requestId": "fm-call-b-1797729319-cee12c23ff7f", "details": "Blue or green?"}}
+--- collie-asks.tsv:
+fm-call-b-1797729319-cee12c23ff7f	call-b	1797729319	ask-1
+## 5. Captain taps option 1 (Deploy blue = release) on phone; poll + answers
+poll rc=0
+classify: answered
+answers: call-b	blue	Deploy blue	release
+## 6. Away mode refuses release from a phone tap
+refused: call-b (the away-posture record exists, and a captain hold is released only by the captain in an attended session; retry --release after the return archives the record)
+answers: closed=0 skipped=1
+## 7. Present: same answer releases the hold
+closed: call-b
+answers: closed=1 skipped=0
+tsv after: []

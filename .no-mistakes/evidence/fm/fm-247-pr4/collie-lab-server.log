@@ -1,0 +1,10 @@
+POST ask-1 {"question": "Choose how to deploy the release?", "options": [{"label": "Record decision only\n"}, {"label": "Resume and merge PR"}], "requestId": "fm-call-deploy-1797727273-cd4f320c28af", "details": "Choose how to deploy the release"}
+POST ask-2 {"question": "Which database for the app?", "options": [{"label": "Postgres"}, {"label": "Resume with SQLite"}], "requestId": "fm-call-db-1797727657-4e72123325c4", "details": "Which database for the app"}
+DELETE ask-2
+POST ask-3 {"question": "Which database for the app?", "options": [{"label": "Postgres"}, {"label": "MySQL"}], "requestId": "fm-call-db-1797727657-8589a956cf1b", "details": "Which database for the app"}
+CONTROL answer ask-3 {"choice":"option","option":1}
+DELETE ask-1
+POST ask-4 {"question": "Which region?", "options": [{"label": "EU"}, {"label": "US"}], "requestId": "fm-call-ft-1797727704-2cc941481af7", "details": "Which region"}
+CONTROL answer ask-4 {"choice":"own","text":"ask me tomorrow"}
+POST ask-5 {"question": "Merge the PR now?", "options": [{"label": "Merge now"}, {"label": "Do not merge"}], "requestId": "fm-call-rel-1797727732-4b8419ae90ba", "details": "Merge the PR now"}
+CONTROL answer ask-5 {"choice":"option","option":1}

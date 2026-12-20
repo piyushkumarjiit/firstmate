@@ -1,0 +1,11 @@
+$ FM_HOME=$LAB bin/fm-afk-contract.sh enter
+Away posture recorded at 2026-12-20T01:14:01Z: ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone. No away instructions were recorded; the away session acts on standing authority only, and anything that needs you waits for your return. Destructive, irreversible, and security-sensitive actions are never pre-authorizable, whatever the words say. Expected return: not given. Spend cap: 4 concurrent workers.
+Away posture (recorded):
+  entered: 2026-12-20T01:14:01Z
+  expected return: not given
+  spend cap: 4 concurrent workers
+$ bin/fm-afk-contract.sh field reach_announced
+ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone.
+$ FM_HOME=$LAB bin/fm-session-start.sh | grep away
+68:   That wake is automatic supervision, not the captain's return: drain and handle it under the away posture, and never run the return from it.
+119:present - away posture recorded at 2026-12-20T01:14:01Z (ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone.; bin/fm-afk-contract.sh readback for the mandate); no daemon runs, the ordinary supervision session continues.

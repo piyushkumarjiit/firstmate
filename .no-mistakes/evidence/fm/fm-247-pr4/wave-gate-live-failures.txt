@@ -1,0 +1,27 @@
+$ fm-wave-gate.sh firstmate wf --job 'Full suite' (attempt 1)
+fm-wave-gate: CI job 'Full suite' did not succeed on 3adf27b0cdc8a6f142954fd27a3981cb9d1d5ba5
+rc=1
+$ fm-wave-gate.sh firstmate wf --job 'Full suite' (attempt 2)
+fm-wave-gate: CI job 'Full suite' did not succeed on 3adf27b0cdc8a6f142954fd27a3981cb9d1d5ba5
+rc=2
+w2-f after two failures:
+  blocked: yes
+  held: yes
+  hold_reason: "fm-hold-v1:V2F2ZSBnYXRlIGZpcnN0bWF0ZS93ZiBmYWlsZWQgMiB0aW1lczogQ0kgam9iICdGdWxsIHN1aXRlJyBkaWQgbm90IHN1Y2NlZWQgb24gM2FkZjI3YjBjZGM4YTZmMTQyOTU0ZmQyN2EzOTgxY2I5ZDFkNWJhNQ=="
+  hold_kind: captain
+  hold_until: "-"
+  body: "Captain hold set: 2026-12-20T00:52:25Z"
+w2-f captain-held: yes
+
+$ fm-wave-gate.sh firstmate wt --job 'Lint 1' --test-paths tests/
+fm-wave-gate: freeze-violation: protected test path modified (tests/fm-bearings-snapshot.test.sh)
+rc=1
+
+$ fm-wave-gate.sh ... --charter charter-bad.md (digest mismatch)
+fm-wave-gate: charter digest mismatch
+rc=1
+
+$ fm-wave-gate.sh ... --junit junit0.xml (0 tests: vacuous)
+fm-wave-gate: non-vacuity check failed for JUnit /tmp/fm-lab.7APTEB/junit0.xml
+rc=1
+w2-f still blocked:   blocked: yes

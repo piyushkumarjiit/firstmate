@@ -1,0 +1,14 @@
+$ fm-wave-gate.sh firstmate w1 --job "Behavior timing aggregate" ... (live GitHub API, PR #40 @ 3adf27b0)
+before:   blocked: yes
+  blocked_by: w1-pr40
+  deps: "blocked-by:w1-pr40,blocked-by:charter-w1"
+passed: firstmate/w1 (3adf27b0cdc8a6f142954fd27a3981cb9d1d5ba5)
+rc=0
+after:   blocked: no
+  blocked_by: none
+passed_at=2026-12-20T00:52:01Z
+project=firstmate
+wave=w1
+last_merge_sha=3adf27b0cdc8a6f142954fd27a3981cb9d1d5ba5
+job=Behavior timing aggregate
+PR 40 still merged & untouched: MERGED
