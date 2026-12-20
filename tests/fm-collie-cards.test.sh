@@ -47,11 +47,22 @@ test_captain_hold_records_and_reads_choices_with_close_mode() {
   assert_contains "$out" $'opt_a\tdone\tRecord decision only' "missing opt_a done choice"
   assert_contains "$out" $'opt_b\trelease\tResume and merge PR' "missing opt_b release choice"
 
-  # Re-hold without --choice asks a new question, so the previous choices are cleared.
+  # Re-hold without --choice preserves existing choices.
   run_captain "$home" hold call-choices --reason "Clarified question" >/dev/null \
     || fail "idempotent re-hold failed"
   out=$(FM_HOME="$home" "$CAPTAIN_HOLD" choices call-choices)
-  [ -z "$out" ] || fail "re-hold without --choice kept stale choices: $out"
+  assert_contains "$out" $'opt_a\tdone\tRecord decision only' "re-hold dropped opt_a choice"
+
+  # A hold that starts a new epoch after the call was settled, without --choice, asks a new question.
+  local settled_decision="$TMP_ROOT/choices-settled.md"
+  printf 'Record decision only.\n' > "$settled_decision"
+  run_captain "$home" answer call-choices --decision-file "$settled_decision" --release >/dev/null \
+    || fail "releasing call-choices failed"
+  FM_CAPTAIN_HOLD_NOW="2026-12-19T12:00:00Z" \
+    run_captain "$home" hold call-choices --reason "A different question" >/dev/null \
+    || fail "new-epoch re-hold failed"
+  out=$(FM_HOME="$home" "$CAPTAIN_HOLD" choices call-choices)
+  [ -z "$out" ] || fail "new-epoch hold without --choice kept the previous call's choices: $out"
 
   # Single --choice must be rejected.
   if run_captain "$home" hold call-one --title "Bad choice count" \
@@ -343,9 +354,25 @@ PY
   local own_file own_out
   own_file="$TMP_ROOT/poll-result-own.json"
   python3 -I -c 'import json,sys; print(json.dumps({"requestId": sys.argv[1], "taskId": "call-rehold", "askId": "x", "state": "answered", "answer": {"choice": "own", "text": "not now, ask me tomorrow"}, "choices": [{"id": "pg", "mode": "done", "label": "Postgres"}, {"id": "lite", "mode": "done", "label": "SQLite"}]}))' \
-    "$changed_req" > "$own_file"
+    "fm-own-text-fixture" > "$own_file"
   own_out=$(FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$own_file") || fail "answers on own text failed"
   [ -z "$own_out" ] || fail "free-text Collie answer produced a closing keyed answer: $own_out"
+
+  # Settling the call in the Firstmate session retires its live Collie card and TSV row.
+  local live_ask live_decision="$TMP_ROOT/rehold-decision.md"
+  live_ask=$(awk -F'\t' '$2 == "call-rehold" { print $4 }' "$tsv_file")
+  [ -n "$live_ask" ] || fail "call-rehold has no live card before the in-session answer"
+  printf 'Use Postgres.\n' > "$live_decision"
+  run_captain "$home" answer call-rehold --decision-file "$live_decision" >/dev/null \
+    || fail "in-session answer of call-rehold failed"
+  python3 -I - "$srv_state" "$live_ask" <<'PY' || fail "in-session answer left the Collie card open"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert sys.argv[2] in d["deletes"], d
+PY
+  if grep -q 'call-rehold' "$tsv_file"; then
+    fail "in-session answer left call-rehold tracked in collie-asks.tsv"
+  fi
 
   pass "fm-collie-ask posts, retires on re-hold, and fm-procevent-collie routes done vs release"
 }

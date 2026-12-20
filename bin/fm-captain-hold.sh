@@ -1376,8 +1376,8 @@ command_hold() {
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
   task_show_or_fail "$id" "task $id disappeared before recording choices"
-  if [ "${#choices[@]}" -gt 0 ] \
-    || decode_shown_value "$(show_field "$show" body)" | grep -q '^Captain choice: '; then
+  if [ "${#choices[@]}" -gt 0 ] || { [ "$preserve_hold_set" = 0 ] \
+    && decode_shown_value "$(show_field "$show" body)" | grep -q '^Captain choice: '; }; then
     write_hold_choices "$id" "$(show_field "$show" body)" "${choices[@]+"${choices[@]}"}"
   fi
   if [ -e "$CONFIG/ntfy" ] || [ -e "$CONFIG/collie-token" ]; then
@@ -1947,6 +1947,12 @@ reconcile_request_retire() {  # <task-id>
     || fail "could not retire the pending reconcile request for $1"
 }
 
+retire_collie_ask() {  # <task-id>
+  [ -e "$CONFIG/collie-token" ] || return 0
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/fm-procevent-collie.sh" retire "$1" >/dev/null 2>&1 || true
+}
+
 publish_parent_resolution_then_retire() {  # <task-id> <occurrence> <note>
   local id=$1 occurrence=$2 note=$3 request
   request=$(reconcile_request_path "$id")
@@ -1955,6 +1961,7 @@ publish_parent_resolution_then_retire() {  # <task-id> <occurrence> <note>
     fail "could not publish the answered captain-held task $id to its parent"
   fi
   reconcile_request_retire "$id"
+  retire_collie_ask "$id"
 }
 
 command_reconcile_requests() {
@@ -2137,6 +2144,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
   publish_parent_hold "$id" "$occurrence" resolved "PR $event: $url ($action)"
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] || fail "could not publish PR settlement for $id"
   reconcile_request_retire "$id"
+  retire_collie_ask "$id"
   rm -f -- "$policy"
   printf 'pr-settled: %s %s %s %s\n' "$id" "$url" "$event" "$action"
 }
@@ -2209,6 +2217,7 @@ reconcile_close() {
     [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
       || fail "could not publish the reconciled captain-held task $id to its parent"
     reconcile_request_retire "$id"
+    retire_collie_ask "$id"
     printf 'reconciled: %s\n' "$id"
     return 0
   fi
@@ -2232,6 +2241,7 @@ reconcile_close() {
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
     || fail "could not publish the reconciled captain-held task $id to its parent"
   reconcile_request_retire "$id"
+  retire_collie_ask "$id"
   printf 'reconciled: %s\n' "$id"
 }
 
