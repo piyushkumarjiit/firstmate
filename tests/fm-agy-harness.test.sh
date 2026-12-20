@@ -1540,7 +1540,8 @@ SH
   pass "fm-spawn: FQD fallback waiting marker extends wait under FM_AGY_SELECT_TIMEOUT and fails distinctly"
 }
 
-test_agy_fqd_fallback_wait_stops_on_pool_selection_error() {
+test_agy_fqd_fallback_wait_stops_on_pool_selection_error
+test_agy_start_failure_persists_redacted_last_pane_and_busy_verdict() {
   local id rec out rc real_tmux start elapsed
   id="agy-fqd-wait-err-$$"
   rec=$(make_agy_spawn_case fqdwaiterr "$id")
@@ -1578,6 +1579,48 @@ SH
   pass "fm-spawn: pool selection ERROR ends the FQD-fallback wait with the real error"
 }
 
+test_agy_start_failure_persists_redacted_last_pane_and_busy_verdict() {
+  local id rec real_tmux rc diag status_out
+  id="agy-diag-fail-$$"
+  rec=$(make_agy_spawn_case diagfail "$id")
+  read_agy_spawn_record "$rec"
+  real_tmux="$CASE_DIR/tmux-real"
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ]; then
+  printf 'starting session in /home/alice/secret\ntoken=sk-testsecret1234567890\n? for shortcuts\n'
+  exit 0
+fi
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  rc=0
+  env -u FM_AGY_READY_POLLS HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    POOL_CONF="$CASE_DIR/no-pool.conf" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$WT_DIR" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_POLL_INTERVAL=0.05 FM_AGY_READY_TIMEOUT=1 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$PROJ_DIR" --harness agy --mode local-only --yolo off --model gemini-3.8-flash-low >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "start failure must exit non-zero"
+  diag="$HOME_DIR/data/$id/agy-start-failure.log"
+  [ -f "$diag" ] || fail "missing $diag"
+  [ "$(stat -c %a "$diag")" = "600" ] || fail "expected 0600 on $diag, got $(stat -c %a "$diag")"
+  assert_contains "$(cat "$diag")" "busy_verdict=unknown agy-regex" "diag must record exact fm_busy_classify verdict"
+  assert_contains "$(cat "$diag")" "[REDACTED]" "diag must redact secrets"
+  assert_contains "$(cat "$diag")" "~""/secret" "diag must redact home paths"
+  ! grep -q "sk-testsecret1234567890" "$diag" || fail "raw secret leaked into $diag"
+  status_out=$(cat "$HOME_DIR/state/$id.status")
+  assert_contains "$status_out" "busy_verdict=unknown agy-regex" "failed status line must include busy verdict"
+  pass "fm-spawn: agy start failure persists redacted last pane and exact busy verdict"
+}
+
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring
 test_agy_pool_routes_scout_and_local_only_through_the_launcher
@@ -1589,3 +1632,4 @@ test_agy_start_wait_default_outlasts_old_30s_window
 test_agy_start_wait_timeout_message_names_seconds
 test_agy_fqd_fallback_wait_extends_and_times_out_distinctly
 test_agy_fqd_fallback_wait_stops_on_pool_selection_error
+test_agy_start_failure_persists_redacted_last_pane_and_busy_verdict

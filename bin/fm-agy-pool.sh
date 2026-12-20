@@ -16,7 +16,7 @@ set -euo pipefail
 #   FM_AGY_LIMITS_CONF    Pool limits file (default gpro-limits.conf beside POOL_CONF):
 #                         hydrogen_accounts=2, neon_accounts=2, agents_per_account=3
 #   AGY_BIN               Real agy binary (default /usr/local/bin/agy)
-#   FM_AGY_STATE_DIR      Shared pool state dir (default /tmp/fm-agy-pool)
+#   FM_AGY_STATE_DIR      Shared pool state dir (default /var/lib/firstmate/agy-pool when provisioned, else /tmp/fm-agy-pool)
 #   FM_AGY_USAGE_LOG      JSONL usage log (default /var/log/firstmate/agy-usage.jsonl)
 #   FM_AGY_MIN_PCT        Minimum remaining pct floor (default 15)
 #   FM_AGY_QUOTA_SOURCE   Quota source mode: auto|live (default auto)
@@ -25,11 +25,14 @@ set -euo pipefail
 #   FM_AGY_FQD_HOST       FQD linuxHost filter override
 #   FM_AGY_FQD_CACERT     FQD TLS CA cert path (default /etc/fqd/caddy-root.crt)
 #   FM_AGY_FQD_TIMEOUT    FQD GET timeout seconds (default 3)
+#   FM_AGY_FQD_MAX_AGE    Max age in seconds for FQD readings before treating as missing (default 0, disabled; recommended 300)
 #   FM_AGY_LOCK_MARKER_WAIT Seconds to wait on select.lock before printing the
 #                         selection waiting marker (default 10)
 #   FM_AGY_WINDOW_SEC     Fallback reset window seconds (default 18000)
 #   FM_AGY_BUDGET_SEC     Fallback budget seconds (default 5400)
 #   FM_AGY_MODELS_TTL     Model catalog cache TTL seconds (default 86400)
+#   FM_AGY_DRIFT_COOLDOWN_SEC
+#                         Catalog-drift per-(account, model) cooldown seconds (default 7200)
 #   FM_AGY_PACING_SEC     Minimum seconds between live queries on different
 #                         accounts under live-query.lock (default 60)
 #   FM_AGY_LIVE_TIMEOUT   Seconds bound per live agy query (default 30)
@@ -53,17 +56,22 @@ set -euo pipefail
 #   3. Run summary (no event field; backward compatible):
 #      {ts, provider, user, model, task, duration_sec, exit_code,
 #       est_remaining_pct, quota_hit}
+#   4. event="catalog_drift" (invalid model selection error on non-zero exit):
+#      {ts, provider, user, model, task, event}
 # ==============================================================================
 
 POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
 AGY_BIN="${AGY_BIN:-/usr/local/bin/agy}"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-STATE_DIR="${FM_AGY_STATE_DIR:-/tmp/fm-agy-pool}"
+# shellcheck source=bin/fm-agy-pool-state-lib.sh
+. "$SCRIPT_DIR/fm-agy-pool-state-lib.sh"
+STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
 USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
 MIN_REMAINING_PCT="${FM_AGY_MIN_PCT:-15}"         # Switch accounts when <= 15% left
 WINDOW_SECONDS="${FM_AGY_WINDOW_SEC:-18000}"       # Fallback 5-hour rolling window
 DEFAULT_BUDGET_SEC="${FM_AGY_BUDGET_SEC:-5400}"    # Fallback budget
 MODELS_TTL="${FM_AGY_MODELS_TTL:-86400}"           # 24h catalog cache TTL
+DRIFT_COOLDOWN_SEC="${FM_AGY_DRIFT_COOLDOWN_SEC:-7200}" # 2h catalog-drift cooldown
 PACING_SECONDS="${FM_AGY_PACING_SEC:-60}"          # Min gap across different accounts
 LIVE_TIMEOUT="${FM_AGY_LIVE_TIMEOUT:-30}"          # Per-query timeout seconds
 FQD_QUOTA_SOURCE="${FM_AGY_QUOTA_SOURCE:-auto}"
@@ -72,6 +80,7 @@ FQD_URL="${FM_AGY_FQD_URL:-}"
 FQD_HOST="${FM_AGY_FQD_HOST:-}"
 FQD_CACERT="${FM_AGY_FQD_CACERT:-/etc/fqd/caddy-root.crt}"
 FQD_TIMEOUT="${FM_AGY_FQD_TIMEOUT:-3}"
+FQD_MAX_AGE="${FM_AGY_FQD_MAX_AGE:-0}"
 SELECT_LOCK_MARKER_WAIT="${FM_AGY_LOCK_MARKER_WAIT:-10}"
 LIMITS_CONF="${FM_AGY_LIMITS_CONF:-$(dirname "$POOL_CONF")/gpro-limits.conf}"
 HYDROGEN_ACCOUNTS=2
@@ -101,9 +110,11 @@ if [[ "${FM_AGY_AGENTS_PER_ACCOUNT:-}" =~ ^[1-9][0-9]*$ ]]; then
   AGENTS_PER_ACCOUNT="$FM_AGY_AGENTS_PER_ACCOUNT"
 fi
 [[ "$MODELS_TTL" =~ ^[0-9]+$ ]] || MODELS_TTL=86400
+[[ "$DRIFT_COOLDOWN_SEC" =~ ^[0-9]+$ ]] || DRIFT_COOLDOWN_SEC=7200
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
 [[ "$FQD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || FQD_TIMEOUT=3
+[[ "$FQD_MAX_AGE" =~ ^[0-9]+$ ]] || FQD_MAX_AGE=0
 [[ "$SELECT_LOCK_MARKER_WAIT" =~ ^[1-9][0-9]*$ ]] || SELECT_LOCK_MARKER_WAIT=10
 case "$FQD_QUOTA_SOURCE" in
   auto|live) ;;
@@ -113,9 +124,12 @@ TASK_LABEL="${FM_TASK_ID:-${PWD##*/}}"
 
 # The --check-* spawn gates are read-only: they never create or touch pool state.
 if [[ "${1:-}" != --check-* ]]; then
-  umask 0002
-  mkdir -p "$STATE_DIR"
-  chmod 1777 "$STATE_DIR" 2>/dev/null || true
+  umask 0022
+  if [[ ! -d "$STATE_DIR" ]]; then
+    mkdir -p "$STATE_DIR"
+    chmod 0755 "$STATE_DIR" 2>/dev/null || true
+  fi
+  fm_agy_pool_migrate_legacy_state "$STATE_DIR"
 fi
 
 if [[ -f "$POOL_CONF" ]]; then
@@ -135,8 +149,24 @@ list_contains() {
   return 1
 }
 
+pool_user_home() {
+  local user="$1" h=""
+  if [[ -n "${FM_AGY_HOME_BASE:-}" ]]; then
+    printf '%s/%s\n' "${FM_AGY_HOME_BASE%/}" "$user"
+    return 0
+  fi
+  h=$(getent passwd "$user" 2>/dev/null | cut -d: -f6 || true)
+  if [[ -n "$h" ]]; then
+    printf '%s\n' "$h"
+  else
+    printf '/home/%s\n' "$user"
+  fi
+}
+
 is_authenticated() {
-  sudo -n -u "$1" test -s "/home/${1}/.gemini/antigravity-cli/antigravity-oauth-token" 2>/dev/null
+  local uhome
+  uhome=$(pool_user_home "$1")
+  sudo -n -u "$1" test -s "$uhome/.gemini/antigravity-cli/antigravity-oauth-token" 2>/dev/null
 }
 
 model_usage_group() {
@@ -173,7 +203,7 @@ record_sticky_user() {
   [[ -n "${1:-}" ]] || return 0
   local sfile="$STATE_DIR/last-active"
   printf '%s\n' "$1" > "$sfile" 2>/dev/null || true
-  chmod 0666 "$sfile" 2>/dev/null || true
+  chmod 0644 "$sfile" 2>/dev/null || true
 }
 
 # --- Per-account local state & quota persistence ---
@@ -195,7 +225,7 @@ write_state_file() {
       --argjson us "$us" --argjson bg "$bg" --argjson ex "$ex" \
       '{user: $u, window_start: $ws, reset_at: $ra, used_sec: $us, budget_sec: $bg, exhausted: $ex}' > "$qfile"
   fi
-  chmod 0666 "$qfile" 2>/dev/null || true
+  chmod 0644 "$qfile" 2>/dev/null || true
 }
 
 init_or_roll_window() {
@@ -316,7 +346,7 @@ save_account_quota() {
     "$qfile" 2>/dev/null || true)
   if [[ -n "$updated" ]]; then
     printf '%s\n' "$updated" > "$qfile"
-    chmod 0666 "$qfile" 2>/dev/null || true
+    chmod 0644 "$qfile" 2>/dev/null || true
   fi
 }
 
@@ -343,9 +373,9 @@ get_last_quota_reading() {
   if [[ -z "$pct" && "$exh" != "true" && -f "$USAGE_LOG" ]]; then
     local l_pct="" l_rst="" l_rst_ep=0
     IFS='|' read -r l_pct l_rst < <(
-      jq -sr --arg u "$user" --arg g "$group" \
-        '([.[] | select(.user == $u and (.event == "usage_check" or .event == "quota_end") and ((.group // "Gemini Models") == $g) and .gemini_min_pct != null)] | last) // empty | [(.gemini_min_pct // ""), (.reset // "")] | map(tostring) | join("|")' \
-        "$USAGE_LOG" 2>/dev/null || true
+      jq -R -r --arg u "$user" --arg g "$group" \
+        'fromjson? // empty | select(.user == $u and (.event == "usage_check" or .event == "quota_end") and ((.group // "Gemini Models") == $g) and .gemini_min_pct != null) | [(.gemini_min_pct // ""), (.reset // "")] | map(tostring) | join("|")' \
+        "$USAGE_LOG" 2>/dev/null | tail -n 1 || true
     ) || true
     if [[ "$l_pct" =~ ^[0-9]+$ ]]; then
       if [[ -n "$l_rst" ]]; then
@@ -458,7 +488,7 @@ fqd_emit_waiting_marker() {
 
 acquire_select_lock() {
   exec 8>"$STATE_DIR/select.lock"
-  chmod 0666 "$STATE_DIR/select.lock" 2>/dev/null || true
+  chmod 0644 "$STATE_DIR/select.lock" 2>/dev/null || true
   if (( FQD_FALLBACK_MARKER_EMITTED == 0 )) && [[ -t 2 ]]; then
     if ! flock -x -w "$SELECT_LOCK_MARKER_WAIT" 8; then
       fqd_emit_waiting_marker
@@ -513,7 +543,7 @@ load_fqd_snapshot() {
 
   local now parsed_lines
   now=$(now_epoch)
-  parsed_lines=$(jq -r --arg host "$host" --argjson now "$now" '
+  parsed_lines=$(jq -r --arg host "$host" --argjson now "$now" --argjson max_age "$FQD_MAX_AGE" '
     def to_ep:
       if . == null or . == "" then 0
       else ((tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0) end;
@@ -536,9 +566,10 @@ load_fqd_snapshot() {
       ] | map(tostring) | join("|");
     .accounts[]
     | select(.provider == "antigravity" and .source == "local_linux" and ($host == "" or .linuxHost == $host))
+    | (.fetchedAt | to_ep) as $fep
+    | select($max_age == 0 or ((if .ageSeconds != null then (.ageSeconds | tonumber? // 0) elif $fep > 0 then ($now - $fep) else 0 end) <= $max_age))
     | .linuxUser as $u
     | (if (.operational == true and .status == "ok" and .hold == null and .advisoryCooldown == null) then 1 else 0 end) as $elig
-    | (.fetchedAt | to_ep) as $fep
     | ([.availableModels[]? | if type == "string" then . else (.id // .modelId // .name // empty) end] | join(",")) as $mods
     | [
         $u,
@@ -623,7 +654,7 @@ run_live_agy_query() {
   local lockfile="$STATE_DIR/live-query.lock" last_file="$STATE_DIR/last-live-query"
   if [[ ! -e "$lockfile" ]]; then
     : > "$lockfile" 2>/dev/null || true
-    chmod 0666 "$lockfile" 2>/dev/null || true
+    chmod 0644 "$lockfile" 2>/dev/null || true
   fi
   local rc=0
   (
@@ -646,7 +677,7 @@ run_live_agy_query() {
     fi
     "${cmd[@]}" </dev/null 2>/dev/null || qrc=$?
     printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
-    chmod 0666 "$last_file" 2>/dev/null || true
+    chmod 0644 "$last_file" 2>/dev/null || true
     exit "$qrc"
   ) 9>>"$lockfile" || rc=$?
   return "$rc"
@@ -703,12 +734,12 @@ ensure_account_catalog() {
       tmp=$(mktemp "$STATE_DIR/.${user}.models.XXXXXX" 2>/dev/null || true)
       if [[ -n "$tmp" ]]; then
         printf '%s\n' "$json" > "$tmp"
-        chmod 0666 "$tmp" 2>/dev/null || true
+        chmod 0644 "$tmp" 2>/dev/null || true
         mv -f "$tmp" "$cfile" 2>/dev/null || { cat "$tmp" > "$cfile"; rm -f "$tmp"; }
       else
         printf '%s\n' "$json" > "$cfile"
       fi
-      chmod 0666 "$cfile" 2>/dev/null || true
+      chmod 0644 "$cfile" 2>/dev/null || true
       return 0
     fi
   fi
@@ -724,12 +755,12 @@ ensure_account_catalog() {
     tmp=$(mktemp "$STATE_DIR/.${user}.models.XXXXXX" 2>/dev/null || true)
     if [[ -n "$tmp" ]]; then
       printf '%s\n' "$json" > "$tmp"
-      chmod 0666 "$tmp" 2>/dev/null || true
+      chmod 0644 "$tmp" 2>/dev/null || true
       mv -f "$tmp" "$cfile" 2>/dev/null || { cat "$tmp" > "$cfile"; rm -f "$tmp"; }
     else
       printf '%s\n' "$json" > "$cfile"
     fi
-    chmod 0666 "$cfile" 2>/dev/null || true
+    chmod 0644 "$cfile" 2>/dev/null || true
     return 0
   fi
 
@@ -737,13 +768,55 @@ ensure_account_catalog() {
   return 1
 }
 
+# Per-(account, model) catalog-drift cooldown: never mutates <user>.models.json.
+record_catalog_drift() {
+  local user="$1" model="${2:-}"
+  [[ -n "$model" && "$model" != "default" ]] || return 0
+  (( DRIFT_COOLDOWN_SEC > 0 )) || return 0
+  local dfile="$STATE_DIR/${user}.drift.json" now until tmp updated=""
+  now=$(now_epoch)
+  until=$(( now + DRIFT_COOLDOWN_SEC ))
+  if [[ -f "$dfile" ]]; then
+    updated=$(jq --arg m "$model" --argjson u "$until" --argjson now "$now" \
+      'with_entries(select((.value | tonumber? // 0) > $now)) + {($m): $u}' "$dfile" 2>/dev/null || true)
+  fi
+  [[ -n "$updated" ]] || updated=$(jq -n --arg m "$model" --argjson u "$until" '{($m): $u}')
+  tmp=$(mktemp "$STATE_DIR/.${user}.drift.XXXXXX" 2>/dev/null || true)
+  if [[ -n "$tmp" ]]; then
+    printf '%s\n' "$updated" > "$tmp"
+    chmod 0644 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$dfile" 2>/dev/null || { cat "$tmp" > "$dfile"; rm -f "$tmp"; }
+  else
+    printf '%s\n' "$updated" > "$dfile"
+  fi
+  chmod 0644 "$dfile" 2>/dev/null || true
+}
+
+is_model_in_drift_cooldown() {
+  local user="$1" model="${2:-}"
+  [[ -n "$model" && "$model" != "default" ]] || return 1
+  local dfile="$STATE_DIR/${user}.drift.json" until=0
+  [[ -f "$dfile" ]] || return 1
+  until=$(jq -r --arg m "$model" '.[$m] // 0' "$dfile" 2>/dev/null || echo 0)
+  [[ "$until" =~ ^[0-9]+$ ]] && (( until > $(now_epoch) ))
+}
+
+active_drift_models() {
+  local user="$1" dfile="$STATE_DIR/${1}.drift.json" now
+  [[ -f "$dfile" ]] || return 0
+  now=$(now_epoch)
+  jq -r --argjson now "$now" 'to_entries | map(select((.value | tonumber? // 0) > $now) | "\(.key)(\(.value - $now)s)") | join(",")' "$dfile" 2>/dev/null || true
+}
+
 # A catalog that cannot be refreshed is uncertainty, not refusal: a caller that
 # already targets an account (reuse or conversation affinity) may still use it.
 is_user_allowed_for_model() {
   local user="$1" model="${2:-}"
   [[ -z "$model" || "$model" == "default" ]] && return 0
-  ensure_account_catalog "$user" || return 0
-  catalog_has_model "$user" "$model"
+  if ensure_account_catalog "$user"; then
+    catalog_has_model "$user" "$model" || return 1
+  fi
+  ! is_model_in_drift_cooldown "$user" "$model"
 }
 
 # --- Quota parse + live start/end/gate/manual recording ---
@@ -988,6 +1061,9 @@ evaluate_candidate_account() {
 
   if [[ -n "$model" && "$model" != "default" ]]; then
     catalog_has_model "$u" "$model" || return 1
+    if is_model_in_drift_cooldown "$u" "$model"; then
+      return 1
+    fi
   fi
 
   _CHECKED_USAGE="$_CHECKED_USAGE $u"
@@ -1076,6 +1152,10 @@ pick_sticky_user() {
         echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' catalog does not list model '$model'." >&2
         return 1
       fi
+    fi
+    if [[ -n "$model" && "$model" != "default" ]] && is_model_in_drift_cooldown "$explicit_user" "$model"; then
+      echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' is in catalog-drift cooldown for model '$model'." >&2
+      return 1
     fi
     local lrc=0
     check_account_quota gate "$explicit_user" "$group" || lrc=$?
@@ -1304,7 +1384,7 @@ cmd_usage() {
 cmd_status() {
   printf "limits: %s hydrogen and %s neon accounts in use at once, %s agents per account (%s)\n" \
     "$HYDROGEN_ACCOUNTS" "$NEON_ACCOUNTS" "$AGENTS_PER_ACCOUNT" "$LIMITS_CONF"
-  printf "%-11s %-14s %-16s %-22s %-26s %-18s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS"
+  printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS" "DRIFT_COOLDOWN"
   local u
   for u in "${GPRO_USERS[@]}"; do
     local auth="PENDING_LOGIN"
@@ -1315,9 +1395,9 @@ cmd_status() {
     if [[ -f "$USAGE_LOG" ]]; then
       local p="" r="" t=""
       IFS='|' read -r p r t < <(
-        jq -sr --arg u "$u" \
-          '([.[] | select(.user == $u and (.event == "usage_check" or .event == "quota_end"))] | last) // empty | [(.gemini_min_pct // ""), (.reset // ""), (.ts // "")] | map(tostring) | join("|")' \
-          "$USAGE_LOG" 2>/dev/null || true
+        jq -R -r --arg u "$u" \
+          'fromjson? // empty | select(.user == $u and (.event == "usage_check" or .event == "quota_end")) | [(.gemini_min_pct // ""), (.reset // ""), (.ts // "")] | map(tostring) | join("|")' \
+          "$USAGE_LOG" 2>/dev/null | tail -n 1 || true
       ) || true
       [[ -n "$r" ]] && rst_str="$r"
       [[ -n "$t" ]] && chk_ts="$t"
@@ -1333,9 +1413,11 @@ cmd_status() {
       [[ "$cstat" == "stale" ]] && tier="$tier,stale"
     fi
 
-    local load
+    local load drift
     load=$(account_load "$u")
-    printf "%-11s %-14s %-16s %-22s %-26s %-18s %s/%s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "$load" "$AGENTS_PER_ACCOUNT"
+    drift=$(active_drift_models "$u")
+    [[ -n "$drift" ]] || drift="none"
+    printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "${load}/${AGENTS_PER_ACCOUNT}" "$drift"
   done
   exit 0
 }
@@ -2200,16 +2282,13 @@ add_queued_messages_setting
 # --- Main execution and quota-rotation loop ---
 
 QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
+CATALOG_DRIFT_RE='invalid model selection .*not recognized'
 RETRIED_AFTER_QUOTA=0
+RETRIED_AFTER_DRIFT=0
 STDIN_BUF=""
-if [[ ! -t 0 ]]; then
-  for a in "${AGY_ARGS[@]}"; do
-    if [[ "$a" == --input-format || "$a" == --input-format=* ]]; then
-      STDIN_BUF=$(mktemp)
-      cat > "$STDIN_BUF"
-      break
-    fi
-  done
+if [[ ! -t 0 && "$IS_INTERACTIVE" -eq 0 && "${AGY_ARGS[0]:-}" != models ]]; then
+  STDIN_BUF=$(mktemp)
+  cat > "$STDIN_BUF"
 fi
 MAX_ATTEMPTS=$(( ${#GPRO_USERS[@]} + 2 ))
 ATTEMPT=0
@@ -2374,6 +2453,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
 
   HIT_QUOTA="false"
   QUOTA_LOG_MATCH="false"
+  DRIFT_LOG_MATCH="false"
   tail_clean=""
   if [[ -f "$RUN_LOG" ]]; then
     tail_clean=$(tail -c +"$((RUN_LOG_OFFSET + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | tr -d '\r' | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true)
@@ -2384,6 +2464,17 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     rst_epoch=$(parse_reset_epoch_from_log "$tail_clean")
     mark_account_exhausted "$SELECTED_USER" "$rst_epoch"
     echo "[fm-agy-pool] Account '$SELECTED_USER' hit quota exhaustion; marked exhausted until ${rst_epoch:-default-window}." >&2
+  elif [[ -n "$tail_clean" ]] && (( EXIT_CODE != 0 )) && grep -Eiq "$CATALOG_DRIFT_RE" <<<"$tail_clean"; then
+    DRIFT_LOG_MATCH="true"
+    record_catalog_drift "$SELECTED_USER" "${ROUTE_MODEL:-}"
+    echo "[fm-agy-pool] Account '$SELECTED_USER' hit catalog drift for model '${ROUTE_MODEL:-default}'; cooling down for ${DRIFT_COOLDOWN_SEC}s." >&2
+    if [[ -d "$(dirname "$USAGE_LOG")" ]]; then
+      jq -nc \
+        --arg ts "$(date -Iseconds)" --arg user "$SELECTED_USER" \
+        --arg model "${ROUTE_MODEL:-default}" --arg task "$TASK_LABEL" \
+        '{ts: $ts, provider: "google-ai-pro-direct", user: $user, model: $model, task: $task, event: "catalog_drift"}' \
+        >> "$USAGE_LOG" 2>/dev/null || true
+    fi
   elif [[ $EXIT_CODE -eq 42 ]]; then
     HIT_QUOTA="true"
   fi
@@ -2410,6 +2501,11 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   if [[ "$QUOTA_LOG_MATCH" == "true" && "$IS_INTERACTIVE" -eq 0 && -z "$EXPLICIT_USER" && "${AGY_ARGS[0]:-}" != models ]]; then
     RETRIED_AFTER_QUOTA=1
     echo "[fm-agy-pool] Rotating away from exhausted account '$SELECTED_USER' to next eligible account..." >&2
+    continue
+  fi
+  if [[ "$DRIFT_LOG_MATCH" == "true" && "$RETRIED_AFTER_DRIFT" -eq 0 && "$IS_INTERACTIVE" -eq 0 && -z "$EXPLICIT_USER" && "${AGY_ARGS[0]:-}" != models ]]; then
+    RETRIED_AFTER_DRIFT=1
+    echo "[fm-agy-pool] Rotating away from drifted account '$SELECTED_USER' to next eligible account..." >&2
     continue
   fi
   break

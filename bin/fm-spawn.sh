@@ -6294,6 +6294,7 @@ agy_wait_for_working() {
   AGY_WAIT_SECS=$timeout
   AGY_FALLBACK_WAITED=0
   AGY_LAST_PANE=""
+  AGY_LAST_BUSY_VERDICT=""
   AGY_POOL_ERROR=""
   deadline=$((SECONDS + timeout))
   select_deadline=$((SECONDS + select_timeout))
@@ -6310,7 +6311,10 @@ agy_wait_for_working() {
     AGY_LAST_PANE=$pane
     if ! printf '%s\n' "$pane" | grep -qF "Routing model"; then
       AGY_POOL_ERROR=$(printf '%s\n' "$pane" | grep -F "[fm-agy-pool] ERROR:" | tail -n 1)
-      [ -z "$AGY_POOL_ERROR" ] || return 1
+      if [ -n "$AGY_POOL_ERROR" ]; then
+        AGY_LAST_BUSY_VERDICT=$(fm_busy_classify "$BACKEND" "$T" agy "$ID" "$STATE" "${AGY_LAST_PANE:-}" rendered 2>/dev/null || echo "unknown classify-error")
+        return 1
+      fi
     fi
     if printf '%s\n' "$pane" | grep -qF "Waiting for account selection (FQD fallback, paced live quota checks)" \
       && ! printf '%s\n' "$pane" | grep -qF "Routing model"; then
@@ -6346,11 +6350,36 @@ agy_wait_for_working() {
   if [ "$was_fallback" -eq 1 ] && [ "$in_fallback" -eq 1 ]; then
     AGY_WAIT_SECS=$select_timeout
   fi
+  AGY_LAST_BUSY_VERDICT=$(fm_busy_classify "$BACKEND" "$T" agy "$ID" "$STATE" "${AGY_LAST_PANE:-}" rendered 2>/dev/null || echo "unknown classify-error")
   return 1
 }
 
+agy_redact_pane_tail() {  # reads stdin, writes redacted last 40 lines
+  tail -n 40 | python3 -c '
+import re, sys
+s = sys.stdin.read()
+s = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", s)
+s = re.sub(r"\b(tk_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+)\b", "[REDACTED]", s)
+s = re.sub(r"(?i)\b(password|passwd|secret|token|api[_-]?key|private[_-]?key)([=: ]+)([^ \t\r\n]+)", r"\1\2[REDACTED]", s)
+s = re.sub(r"(https?://)[^/@:\s]+:[^/@\s]+@", r"\1[REDACTED]@", s)
+s = re.sub(r"/(?:home|Users)/[^/\s]+", "~", s)
+sys.stdout.write(s)
+'
+}
+
 agy_spawn_fail() {  # <detail>
-  printf '%s\n' "$(status_stamp_line "failed: $1")" >>"$STATE/$ID.status"
+  local verdict="${AGY_LAST_BUSY_VERDICT:-unknown}"
+  if [ -n "${DATA:-}" ] && [ -n "${ID:-}" ]; then
+    local diag_dir="$DATA/$ID" diag_file="$DATA/$ID/agy-start-failure.log"
+    if mkdir -p "$diag_dir" 2>/dev/null; then
+      {
+        printf 'ts=%s\ntask=%s\nbusy_verdict=%s\n--- pane_tail_40 ---\n' \
+          "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ID" "$verdict"
+        printf '%s\n' "${AGY_LAST_PANE:-}" | agy_redact_pane_tail 2>/dev/null || true
+      } > "$diag_file" 2>/dev/null && chmod 0600 "$diag_file" 2>/dev/null || true
+    fi
+  fi
+  printf '%s\n' "$(status_stamp_line "failed: $1 (busy_verdict=$verdict)")" >>"$STATE/$ID.status"
   echo "error: $1; inspect window $T" >&2
   rovo_endpoint_cleanup
 }

@@ -6978,6 +6978,43 @@ test_force_teardown_ship_unreadable_forge_records_unverified_not_merged() {
   pass "force teardown on unreadable forge records unverified discarded note and excludes from landed[]"
 }
 
+test_force_teardown_captain_held_retains_pr_stamp_without_forge_check() {
+  local case_dir show
+  case_dir=$(setup_force_pr_teardown_case force-captain-held-retain CLOSED)
+  cat > "$case_dir/fakebin/gh" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"pr view"*|*"api graphql"*)
+    printf '%s\n' "\$*" >> "$case_dir/gh-forge-check.log"
+    printf 'CLOSED\n'
+    ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$case_dir/fakebin/gh"
+  FM_HOME="$case_dir" FM_STATE_OVERRIDE="$case_dir/state" \
+    FM_DATA_OVERRIDE="$case_dir/data" FM_CONFIG_OVERRIDE="$case_dir/config" \
+    "$ROOT/bin/fm-captain-hold.sh" hold task-x1 \
+    --reason "captain decision pending" >/dev/null \
+    || fail "captain hold failed for retained --force PR case"
+  run_teardown "$case_dir" --force >/dev/null \
+    || fail "force teardown on captain-held task failed"
+  [ "$(backlog_row_state "$case_dir")" = "queued" ] \
+    || fail "retained captain-held backlog row must return to queued"
+  [ ! -s "$case_dir/gh-forge-check.log" ] \
+    || fail "retained captain-held --force teardown must skip forge merge-state check"
+  assert_grep 'https://github.com/example/repo/pull/42' "$case_dir/data/backlog.md" \
+    "retained captain-held task must keep its PR URL in backlog"
+  if grep -Fq 'discarded' "$case_dir/data/backlog.md"; then
+    fail "retained captain-held task must not be stamped discarded"
+  fi
+  show=$(tasks-axi show task-x1 --full --file "$case_dir/data/backlog.md") \
+    || fail "tasks-axi show failed on retained captain-held task"
+  assert_contains "$show" "pr:https://github.com/example/repo/pull/42" \
+    "retained captain-held task must keep its --pr stamp"
+  pass "force teardown on a captain-held task retains its --pr stamp without running the forge merge-state check"
+}
+
 test_teardown_done_silently_unblocks_dependent_open_tasks() {
   local case_dir out dep_show
   case_dir=$(make_case unblock-dependents)
@@ -7194,5 +7231,6 @@ test_run_abort_precedes_process_reap_precedes_worktree_removal
 test_force_teardown_ship_merged_pr_keeps_merged_stamp
 test_force_teardown_ship_closed_pr_records_discarded_with_url_and_excludes_landed
 test_force_teardown_ship_unreadable_forge_records_unverified_not_merged
+test_force_teardown_captain_held_retains_pr_stamp_without_forge_check
 test_teardown_done_silently_unblocks_dependent_open_tasks
 test_teardown_removes_closed_blocked_by_edge_and_keeps_other_blockers

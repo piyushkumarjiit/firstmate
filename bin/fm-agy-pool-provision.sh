@@ -553,13 +553,18 @@ EOF
   echo "GIT_IDENTITY : $FM_AGY_POOL_GIT_NAME <$FM_AGY_POOL_GIT_EMAIL> ($FM_AGY_POOL_GIT_SOURCE)"
   echo "================================="
 
-  # 1. Ensure shared group and home traverse ACL exist
+  # 1. Ensure shared group, home traverse ACL, and operator-only pool state dir exist
   getent group "$SHARED_GROUP" >/dev/null || groupadd "$SHARED_GROUP"
   usermod -aG "$SHARED_GROUP" "$PRIMARY_USER"
   setfacl -m "g:${SHARED_GROUP}:x" "$primary_home"
+  local sys_state_dir="${FM_AGY_SYSTEM_STATE_DIR:-/var/lib/firstmate/agy-pool}"
+  mkdir -p "$(dirname "$sys_state_dir")"
+  chmod 0755 "$(dirname "$sys_state_dir")"
+  install -d -m 0755 -o "$PRIMARY_USER" -g "$SHARED_GROUP" "$sys_state_dir"
 
   # 2. Idempotently provision every user listed in POOL_CONF
-  local u PROFILE_FILE TOKEN_FILE
+  local u u_home PROFILE_FILE TOKEN_FILE FQD_REPORTER_BIN HOOKS_FILE
+  FQD_REPORTER_BIN="${FM_AGY_FQD_REPORTER_BIN:-/usr/local/bin/fqd-quota-reporter.mjs}"
   for u in "${GPRO_USERS[@]}"; do
     if ! id "$u" >/dev/null 2>&1; then
       useradd -m -s /bin/bash -G "$SHARED_GROUP" "$u"
@@ -568,8 +573,10 @@ EOF
       usermod -aG "$SHARED_GROUP" "$u"
       echo "[=] Verified existing user: $u"
     fi
+    u_home=$(getent passwd "$u" | cut -d: -f6 || true)
+    [[ -n "$u_home" ]] || u_home="/home/$u"
 
-    PROFILE_FILE="/home/$u/.bashrc"
+    PROFILE_FILE="$u_home/.bashrc"
     if ! grep -q "unset GEMINI_API_KEY GOOGLE_API_KEY" "$PROFILE_FILE" 2>/dev/null; then
       {
         echo ""
@@ -586,8 +593,19 @@ EOF
     fi
     fm_agy_pool_set_user_git_identity "$u" "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
 
+    # Optional FQD quota reporter hook install (root provisioner only; setup check uses test -s)
+    if [[ -f "$FQD_REPORTER_BIN" ]]; then
+      HOOKS_FILE="$u_home/.gemini/config/hooks.json"
+      if [[ -s "$HOOKS_FILE" ]]; then
+        echo "    -> FQD reporter hook: present ($HOOKS_FILE)"
+      else
+        sudo -H -u "$u" node "$FQD_REPORTER_BIN" --install --providers antigravity
+        echo "    -> FQD reporter hook: installed ($HOOKS_FILE)"
+      fi
+    fi
+
     # Check if OAuth token already exists so operator knows who still needs login
-    TOKEN_FILE="/home/${u}/.gemini/antigravity-cli/antigravity-oauth-token"
+    TOKEN_FILE="$u_home/.gemini/antigravity-cli/antigravity-oauth-token"
     if [[ -f "$TOKEN_FILE" ]]; then
       echo "    -> OAuth status: AUTHENTICATED ($TOKEN_FILE)"
     else

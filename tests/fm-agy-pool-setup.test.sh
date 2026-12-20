@@ -246,4 +246,62 @@ test_projects_step_keeps_hooks_config_and_working_tree_operator_only() {
   pass "the projects step grants only .git subdirectories and takes back hooks, config, and the working tree"
 }
 
-fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access test_apply_removes_operator_github_credential_from_pool_accounts test_projects_step_keeps_hooks_config_and_working_tree_operator_only test_projects_step_prepares_worktrees_and_strips_top_level_entries
+test_setup_check_reports_missing_fqd_reporter_hook_using_test_only() {
+  local fdir="$TMP_ROOT/fqd_setup" out rc=0
+  mkdir -p "$fdir/bin" "$fdir/poolhome/.gemini/config" "$fdir/state" "$fdir/data"
+  printf 'poolfqdtest\n' > "$fdir/pool.conf"
+  printf '// reporter\n' > "$fdir/fqd-reporter.mjs"
+
+  cat > "$fdir/bin/id" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "poolfqdtest" ]]; then exit 0; fi
+/usr/bin/id "$@"
+EOF
+  cat > "$fdir/bin/getent" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "passwd" && "\${2:-}" == "poolfqdtest" ]]; then
+  echo "poolfqdtest:x:1001:1001::${fdir}/poolhome:/bin/bash"
+  exit 0
+fi
+/usr/bin/getent "\$@"
+EOF
+  # Stub sudo: refuse anything except /usr/bin/test (or test)
+  cat > "$fdir/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 ]]; do
+  case "$1" in -n|-H) shift ;; -u) shift 2 ;; *) break ;; esac
+done
+if [[ "${1:-}" != "/usr/bin/test" && "${1:-}" != "test" ]]; then
+  echo "REFUSED_NON_TEST: $*" >&2
+  exit 99
+fi
+"$@"
+EOF
+  chmod +x "$fdir/bin"/*
+
+  # 1. Missing hooks.json -> check reports MISSING with sudo bin/fm-agy-pool-provision.sh fix
+  out=$(PATH="$fdir/bin:$PATH" POOL_CONF="$fdir/pool.conf" FM_HOME="$fdir" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_FQD_REPORTER_BIN="$fdir/fqd-reporter.mjs" FM_SETUP_SUDO="sudo -n" \
+    bash "$SETUP" check 2>&1) || rc=$?
+  grep -q "REFUSED_NON_TEST" <<<"$out" && fail "setup check must use /usr/bin/test only: $out"
+  grep -q "MISSING FQD reporter hook missing for poolfqdtest.*sudo bin/fm-agy-pool-provision.sh" <<<"$out" || fail "expected MISSING FQD reporter hook: $out"
+
+  # 2. Present hooks.json -> ok
+  printf '{"hooks":{}}\n' > "$fdir/poolhome/.gemini/config/hooks.json"
+  out=$(PATH="$fdir/bin:$PATH" POOL_CONF="$fdir/pool.conf" FM_HOME="$fdir" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_FQD_REPORTER_BIN="$fdir/fqd-reporter.mjs" FM_SETUP_SUDO="sudo -n" \
+    bash "$SETUP" check 2>&1) || true
+  grep -q "ok      FQD reporter hook present for poolfqdtest" <<<"$out" || fail "expected ok when hooks.json present: $out"
+
+  # 3. Absent reporter binary -> ok skipped
+  out=$(PATH="$fdir/bin:$PATH" POOL_CONF="$fdir/pool.conf" FM_HOME="$fdir" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_FQD_REPORTER_BIN="$fdir/nonexistent.mjs" FM_SETUP_SUDO="sudo -n" \
+    bash "$SETUP" check 2>&1) || true
+  grep -q "ok      FQD quota reporter not installed" <<<"$out" || fail "expected skip ok when reporter absent: $out"
+  pass "setup check reports missing FQD reporter hook using /usr/bin/test only"
+}
+
+fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access test_apply_removes_operator_github_credential_from_pool_accounts test_projects_step_keeps_hooks_config_and_working_tree_operator_only test_projects_step_prepares_worktrees_and_strips_top_level_entries test_setup_check_reports_missing_fqd_reporter_hook_using_test_only
