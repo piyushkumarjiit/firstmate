@@ -9,6 +9,8 @@ FM_HOME="${FM_HOME:-$ROOT}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 SOURCE_ID="collie-asks"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
 
 die() { printf 'fm-procevent-collie: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -43,10 +45,13 @@ tsv_has_request() {
 }
 
 tsv_remove_request() {
-  local req_id=$1 tsv="$STATE/procevent/collie-asks.tsv" tmp
+  local req_id=$1 tsv="$STATE/procevent/collie-asks.tsv" lock="$STATE/procevent/collie-asks.lock" tmp rc=0
   [ -f "$tsv" ] || return 0
-  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-tsv.XXXXXX") || return 1
-  awk -F'\t' -v id="$req_id" '$1 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv"
+  fm_lock_acquire_wait "$lock" || return 1
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-tsv.XXXXXX") \
+    && awk -F'\t' -v id="$req_id" '$1 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv" || rc=1
+  fm_lock_release "$lock" || true
+  return "$rc"
 }
 
 cmd_arm() {

@@ -8,6 +8,8 @@ ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 FM_HOME="${FM_HOME:-$ROOT}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
 
 fail() { printf 'fm-collie-ask: %s\n' "$*" >&2; exit 1; }
 warn() { printf 'fm-collie-ask: warning: %s\n' "$*" >&2; }
@@ -76,7 +78,7 @@ print(f"{ep}\t{ttl}")
     || { warn "failed to digest choices for $task_id"; return 0; }
   req_id="fm-${task_id}-${hold_epoch}-${choice_digest}"
 
-  local tsv="$STATE/procevent/collie-asks.tsv" prev_line prev_req prev_aid tmp
+  local tsv="$STATE/procevent/collie-asks.tsv" lock="$STATE/procevent/collie-asks.lock" prev_line prev_req prev_aid tmp
   if [ -f "$tsv" ]; then
     prev_line=$(awk -F'\t' -v id="$task_id" '$2 == id { print; exit }' "$tsv")
     if [ -n "$prev_line" ]; then
@@ -84,7 +86,10 @@ print(f"{ep}\t{ttl}")
       [ "$eligible" = 0 ] || [ "$prev_req" != "$req_id" ] || return 0
       collie_curl "$tok" --silent --connect-timeout 3 --max-time 5 -o /dev/null -X DELETE \
         "$url/api/client/ask/${prev_aid:-$prev_req}" >/dev/null 2>&1 || true
-      tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-tsv.XXXXXX") && awk -F'\t' -v id="$prev_req" '$1 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv"
+      if fm_lock_acquire_wait "$lock"; then
+        tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-tsv.XXXXXX") && awk -F'\t' -v id="$prev_req" '$1 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv" || true
+        fm_lock_release "$lock" || true
+      fi
     fi
   fi
 
@@ -114,8 +119,10 @@ print(json.dumps(body))
   ask_id=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("id") or d.get("askId") or sys.argv[2])' "$resp_file" "$req_id" 2>/dev/null || printf '%s' "$req_id")
   rm -f -- "$resp_file"
   mkdir -p "$STATE/procevent"
+  fm_lock_acquire_wait "$lock" || { warn "cannot lock collie-asks.tsv for $task_id"; return 0; }
   printf '%s\t%s\t%s\t%s\n' "$req_id" "$task_id" "$hold_epoch" "$ask_id" >> "$tsv"
   chmod 0600 "$tsv"
+  fm_lock_release "$lock" || true
 }
 
 case "${1:-}" in post) shift; cmd_post "$@" ;; -h|--help|help|'') usage ;; *) usage ;; esac
