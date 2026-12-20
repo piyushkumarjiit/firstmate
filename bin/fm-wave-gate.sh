@@ -3,6 +3,7 @@
 # Usage: fm-wave-gate.sh <project> <wave-id> --charter <path> --charter-task <hold-id>
 #   --job <ci-job-name> --wave-tasks <id[,id...]> --next-tasks <id[,id...]>
 #   [--junit <path> | --playwright-json <path>] [--test-paths <p1,p2>]
+# Exit: 0 passed, 1 failed, 2 failed twice (next task held), 3 CI pending (retry later; not a failure).
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,7 +14,7 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 # shellcheck source=bin/fm-gh-token-lib.sh
 . "$SCRIPT_DIR/fm-gh-token-lib.sh"
 
-usage() { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 sha256_text() {
   if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | awk '{print $1}'
   else printf '%s' "$1" | shasum -a 256 | awk '{print $1}'; fi
@@ -110,22 +111,26 @@ def pages(s):
 '
 runs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api --paginate "repos/$target_repo/actions/runs?head_sha=$last_merge_sha&per_page=100" 2>/dev/null) \
   || record_failure "failed to query Actions runs for $last_merge_sha"
-run_ids=$(printf '%s' "$runs_json" | python3 -I -c "$JSON_PAGES_PY"'
+runs=$(printf '%s' "$runs_json" | python3 -I -c "$JSON_PAGES_PY"'
 for p in pages(sys.stdin.read()):
     for r in p.get("workflow_runs") or []:
-        if r.get("id") is not None: print(r["id"])' 2>/dev/null || true)
-[ -n "$run_ids" ] || record_failure "no Actions runs found for head_sha=$last_merge_sha"
+        if r.get("id") is not None: print(r["id"], r.get("status") or "")' 2>/dev/null || true)
+ci_pending() { printf 'fm-wave-gate: waiting: %s; retry later\n' "$1" >&2; exit 3; }
+[ -n "$runs" ] || ci_pending "no Actions runs yet for head_sha=$last_merge_sha"
 
-job_ok=0
-for rid in $run_ids; do
+job_state=missing
+while read -r rid run_status <&3; do
   jobs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api --paginate "repos/$target_repo/actions/runs/$rid/jobs?per_page=100" 2>/dev/null) || continue
-  if printf '%s' "$jobs_json" | python3 -I -c "$JSON_PAGES_PY"'
-sys.exit(0 if any(j.get("name")==sys.argv[1] and j.get("status")=="completed" and j.get("conclusion")=="success"
-                  for p in pages(sys.stdin.read()) for j in p.get("jobs") or []) else 1)' "$JOB_NAME" 2>/dev/null; then
-    job_ok=1; break
-  fi
-done
-[ "$job_ok" -eq 1 ] || record_failure "CI job '$JOB_NAME' did not succeed on $last_merge_sha"
+  run_job=$(printf '%s' "$jobs_json" | python3 -I -c "$JSON_PAGES_PY"'
+js = [j for p in pages(sys.stdin.read()) for j in p.get("jobs") or [] if j.get("name") == sys.argv[1]]
+if any(j.get("status") == "completed" and j.get("conclusion") == "success" for j in js): print("success")
+elif any(j.get("status") != "completed" for j in js) or (not js and sys.argv[2] != "completed"): print("pending")
+else: print("failed")' "$JOB_NAME" "$run_status" 2>/dev/null || true)
+  [ "$run_job" != success ] || { job_state=success; break; }
+  [ "$run_job" != pending ] || job_state=pending
+done 3<<< "$runs"
+[ "$job_state" != pending ] || ci_pending "CI job '$JOB_NAME' has not completed on $last_merge_sha"
+[ "$job_state" = success ] || record_failure "CI job '$JOB_NAME' did not succeed on $last_merge_sha"
 
 if [ -n "$TEST_PATHS" ]; then
   cmp_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api "repos/$target_repo/compare/${first_base_sha}...${last_merge_sha}" 2>/dev/null) \

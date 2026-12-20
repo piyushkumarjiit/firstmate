@@ -276,10 +276,53 @@ test_wave_gate_unblocks_a_next_task_that_was_really_blocked_by_the_wave() {
   pass "wave gate unblocks a next task that was really blocked by the wave and leaves the wave task alone"
 }
 
+test_wave_gate_waits_without_counting_failure_while_ci_is_pending() {
+  # Oracle: GitHub Actions job status values (queued, in_progress, completed) and a
+  # run list that is still empty right after merge mean CI has not finished, not
+  # that it failed. The gate must exit 3, leave the failure counter alone, and
+  # never trip the two-failure captain hold, however many times it is retried.
+  local home api_dir stub_bin charter rc case_name show_next
+  home=$(make_wave_home pending)
+  api_dir="$TMP_ROOT/api-pending"
+  stub_bin="$TMP_ROOT/bin-pending"
+  seed_api_fixtures "$api_dir"
+  make_gh_stub "$stub_bin" "$api_dir"
+  charter="$TMP_ROOT/charter-pending.md"
+  printf 'Pending charter\n' > "$charter"
+  run_captain "$home" hold charter-p --title "Approve charter" --reason "Sign" >/dev/null
+  run_captain "$home" answer charter-p --decision-file "$charter" >/dev/null
+  (cd "$home" && tasks-axi add w1-p "PR" --repo app) >/dev/null
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-p.meta"
+  (cd "$home" && tasks-axi add w2-p "Next" --repo app --blocked-by w1-p) >/dev/null
+
+  for case_name in queued in_progress no-run; do
+    seed_api_fixtures "$api_dir"
+    case "$case_name" in
+      no-run) printf '{"total_count":0,"workflow_runs":[]}\n' > "$api_dir/runs.json" ;;
+      *) printf '{"workflow_runs":[{"id":501,"status":"%s"}]}\n' "$case_name" > "$api_dir/runs.json"
+         printf '{"jobs":[{"name":"acceptance-e2e","status":"%s","conclusion":null}]}\n' "$case_name" > "$api_dir/jobs.json" ;;
+    esac
+    for _ in 1 2; do
+      rc=0
+      PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+        --charter "$charter" --charter-task charter-p --job acceptance-e2e \
+        --wave-tasks w1-p --next-tasks w2-p >/dev/null 2>&1 || rc=$?
+      [ "$rc" -eq 3 ] || fail "$case_name CI should exit 3 (pending), got $rc"
+    done
+    [ ! -s "$home/state/wave-gate-app-w1.failures" ] || fail "$case_name CI advanced the failure counter"
+    [ ! -e "$home/state/wave-gate-app-w1.passed" ] || fail "$case_name CI wrote a pass receipt"
+  done
+  show_next=$(cd "$home" && tasks-axi show w2-p --full)
+  assert_not_contains "$show_next" "hold_kind: captain" "pending CI captain-held the next task"
+  assert_contains "$show_next" "blocked: yes" "pending CI unblocked the next task"
+  pass "wave gate waits (exit 3) without counting queued, in-progress, or missing CI runs as failures"
+}
+
 test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api
 test_wave_gate_finds_required_job_on_a_later_jobs_page
 test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit
 test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures
 test_wave_gate_unblocks_a_next_task_that_was_really_blocked_by_the_wave
+test_wave_gate_waits_without_counting_failure_while_ci_is_pending
 
 echo "# fm-wave-gate.test.sh: all assertions passed"
