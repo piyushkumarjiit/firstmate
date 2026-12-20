@@ -3519,7 +3519,7 @@ EOF
   PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
     FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
     FM_CONFIG_OVERRIDE="$tdir/config" FM_AGY_STATE_DIR="$tdir/agy-state" \
-    FM_MAIN_USER="$(id -un)" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=1 \
     "$DELIVER" sig_resp respond --action approve >/dev/null 2>&1 &
   pid=$!
   while [[ ! -f "$tdir/respond_started" ]] && (( i < 50 )); do
@@ -3553,14 +3553,14 @@ EOF
   chmod +x "$tdir/bin/no-mistakes"
 
   touch "$tdir/still_at_gate"
-  deliver_env "$tdir" "$DELIVER" sync_heal sync >/dev/null 2>&1 || rc=$?
+  FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=1 deliver_env "$tdir" "$DELIVER" sync_heal sync >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || fail "sync failed when at gate: $rc"
   if grep -q '^resolved .*\[key=gate-review\]' "$tdir/state/sync_heal.status"; then
     fail "sync must not resolve gate-review while still at gate-review"
   fi
 
   rm -f "$tdir/still_at_gate"
-  deliver_env "$tdir" "$DELIVER" sync_heal sync >/dev/null 2>&1 || rc=$?
+  FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=1 deliver_env "$tdir" "$DELIVER" sync_heal sync >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || fail "sync failed when healing gate: $rc"
   grep -q '^resolved .*\[key=gate-review\]' "$tdir/state/sync_heal.status" || \
     fail "sync must heal stale open gate when run left gate: $(cat "$tdir/state/sync_heal.status")"
@@ -3579,7 +3579,7 @@ fi
 exit 0
 EOF2
   chmod +x "$tdir/bin/no-mistakes"
-  deliver_env "$tdir" "$DELIVER" sync_note sync >/dev/null 2>&1 || rc=$?
+  FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=1 deliver_env "$tdir" "$DELIVER" sync_note sync >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || fail "sync failed when healing gate: $rc"
   st=$(cat "$tdir/state/sync_note.status")
   assert_contains "$st" "[key=gate-review]: stale gate healed by sync" "sync heal note names the sync heal"
