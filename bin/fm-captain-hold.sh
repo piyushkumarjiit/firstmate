@@ -1375,9 +1375,10 @@ command_hold() {
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
-  if [ "${#choices[@]}" -gt 0 ]; then
-    task_show_or_fail "$id" "task $id disappeared before recording choices"
-    write_hold_choices "$id" "$(show_field "$show" body)" "${choices[@]}"
+  task_show_or_fail "$id" "task $id disappeared before recording choices"
+  if [ "${#choices[@]}" -gt 0 ] \
+    || decode_shown_value "$(show_field "$show" body)" | grep -q '^Captain choice: '; then
+    write_hold_choices "$id" "$(show_field "$show" body)" "${choices[@]+"${choices[@]}"}"
   fi
   if [ -e "$CONFIG/ntfy" ] || [ -e "$CONFIG/collie-token" ]; then
     FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \

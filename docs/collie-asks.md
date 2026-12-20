@@ -6,10 +6,11 @@ Collie stays inactive by default until `config/collie-token` (`0600`) is minted 
 ## Safety boundaries
 
 - Holds carrying `--security-destructive` (or a `[security-destructive]` reason marker) or missing 2 to 5 explicit `--choice <id>=<mode>:<label>` entries never post a Collie card; `bin/fm-captain-hold.sh choices` lists no choices for a security-destructive hold, so a card answer can never map onto one.
-- Each choice declares an explicit close mode (`done` for decision-only calls, `release` for work-item approvals).
+- Each choice declares an explicit close mode (`done` for decision-only calls, `release` for work-item approvals); only a selected choice closes or releases a hold, and a typed free-text reply never does.
+- A hold placed without `--choice` clears any earlier choices, because it asks a new question.
 - Away mode refuses `release` choices through `bin/fm-captain-hold.sh`'s `release_attended` check.
-- Re-holding a task with a new hold-set timestamp, or re-holding it as no longer card-eligible (security-destructive or without valid choices), retires the previous ask and removes its row from `state/procevent/collie-asks.tsv`.
-- A tracked ask's row is removed only after its captured answer is fed (`answers`/`reconciles`), or with a warning when Collie answers HTTP 404 or 410 for it.
+- Re-holding a task with a new hold-set timestamp or a different choice list, or re-holding it as no longer card-eligible (security-destructive or without valid choices), retires the previous ask and removes its row from `state/procevent/collie-asks.tsv`.
+- Every row is keyed by its ask's request id: it is removed only after that ask's own captured answer is fed (`answers`/`reconciles`), when that exact ask is retired, or with a warning when Collie answers HTTP 404 or 410 for it; a result for an ask that is no longer tracked is not captured.
 
 ## Setup and binding
 
