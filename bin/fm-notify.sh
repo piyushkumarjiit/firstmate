@@ -612,7 +612,7 @@ cmd_hook() {
       proj=$(fm_notify_resolve_project "$id" "$origin")
       plain=$(fm_notify_plain_summary "$reason")
       dkey="decision:$id:${occurrence:-1}"
-      if [ -n "$id" ] && [ "$cls" != "security_destructive" ] && [ -x "$SCRIPT_DIR/fm-collie-ask.sh" ]; then
+      if [ -n "$id" ] && [ -x "$SCRIPT_DIR/fm-collie-ask.sh" ]; then
         FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
           "$SCRIPT_DIR/fm-collie-ask.sh" post "$id" --fact "$plain" || true
       fi

@@ -65,7 +65,7 @@ Repeat and edge cases:
 - Re-holding released work starts a new timestamped lifecycle.
 - A closed task is refused rather than reopened.
 - `--until` stores the captain's own deferral date through tasks-axi's date gate.
-- `--security-destructive` records a `Captain hold security-destructive: 1` line under the hold-set stamp; a hold without the flag starts a lifecycle that does not carry it.
+- `--security-destructive`, or a `[security-destructive]` marker in the reason, records a `Captain hold security-destructive: 1` line under the hold-set stamp; a hold without the flag starts a lifecycle that does not carry it.
 - `--origin` resolves the backend origin identity before writing the hold-set stamp.
   The association lives on its own `Captain hold origin:` body line; [completion inventory checks](#recording-a-reviewed-inventory-complete) own how it is verified.
   The ordering above prevents an interrupted or refused backend hold from publishing the new association, even when an old captain hold is still active or date-expired.

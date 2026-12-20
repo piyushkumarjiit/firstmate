@@ -220,9 +220,8 @@ PY
   FM_HOME="$home" FM_COLLIE_POLL_WAIT=1 "$COLLIE_PROCEVENT" poll > "$result_file" \
     || fail "collie procevent poll failed"
   [ "$(FM_HOME="$home" "$COLLIE_PROCEVENT" classify "$result_file")" = "answered" ] || fail "unexpected classify"
-  if grep -q 'call-e2e-1' "$home/state/procevent/collie-asks.tsv" 2>/dev/null; then
-    fail "poll left the captured answered ask tracked, so an unbound source would re-wake on it forever"
-  fi
+  grep -q 'call-e2e-1' "$home/state/procevent/collie-asks.tsv" \
+    || fail "poll dropped the ask before its captured answer was fed, so a failed capture would lose the answer"
 
   local answers_out
   answers_out=$(FM_HOME="$home" "$COLLIE_PROCEVENT" answers "$result_file") \
@@ -276,10 +275,49 @@ PY
   close_out=$(printf '%s\n' "$answers_out2" | FM_HOME="$home" "$CAPTAIN_HOLD" answers --source "collie-asks")
   assert_contains "$close_out" "closed: call-e2e-2" "done mode did not close call-e2e-2"
 
+  # Escalating a still-held carded call to security-destructive retires its live card.
+  local esc_id esc_ask esc_flag
+  for esc_id in call-esc-flag call-esc-tag; do
+    run_captain "$home" hold "$esc_id" --title "Escalate $esc_id" --reason "Go ahead?" \
+      --choice "go=release:Go" --choice "skip=done:Skip" >/dev/null || fail "hold $esc_id failed"
+    esc_ask=$(awk -F'\t' -v id="$esc_id" '$2 == id { print $4 }' "$tsv_file")
+    [ -n "$esc_ask" ] || fail "$esc_id did not post a card before escalation"
+    if [ "$esc_id" = call-esc-flag ]; then
+      run_captain "$home" hold "$esc_id" --reason "Go ahead? (destructive)" --security-destructive >/dev/null \
+        || fail "flag escalation of $esc_id failed"
+    else
+      run_captain "$home" hold "$esc_id" --reason "[security-destructive] Go ahead?" >/dev/null \
+        || fail "tag escalation of $esc_id failed"
+    fi
+    python3 -I - "$srv_state" "$esc_ask" <<'PY' || fail "escalated $esc_id kept its live Collie card"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert sys.argv[2] in d["deletes"], d
+PY
+    if grep -q "$esc_id" "$tsv_file"; then
+      fail "escalated $esc_id is still tracked in collie-asks.tsv"
+    fi
+    esc_flag=$(FM_HOME="$home" "$CAPTAIN_HOLD" choices "$esc_id") || fail "choices $esc_id failed"
+    [ -z "$esc_flag" ] || fail "security-destructive $esc_id still offers remote choices: $esc_flag"
+  done
+
   pass "fm-collie-ask posts, retires on re-hold, and fm-procevent-collie routes done vs release"
 }
 
+test_collie_arm_refuses_unbound_source() {
+  local home out
+  home=$(new_collie_home collie-arm-unbound)
+  printf 'test-collie-token\n' > "$home/config/collie-token"
+  chmod 0600 "$home/config/collie-token"
+  if out=$(FM_HOME="$home" "$COLLIE_PROCEVENT" arm 2>&1); then
+    fail "arm succeeded while collie-asks is unbound: $out"
+  fi
+  assert_contains "$out" "not bound" "arm refusal did not name the missing binding"
+  pass "fm-procevent-collie arm refuses while collie-asks is unbound"
+}
+
 test_captain_hold_records_and_reads_choices_with_close_mode
+test_collie_arm_refuses_unbound_source
 test_collie_ask_refuses_security_destructive_and_choiceless_holds
 test_collie_ask_posts_and_procevent_routes_done_vs_release_and_refuses_away_release
 

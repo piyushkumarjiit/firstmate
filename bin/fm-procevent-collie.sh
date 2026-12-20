@@ -50,6 +50,8 @@ cmd_arm() {
     case "$1" in --for) shift; task=${1:-}; [ -n "$task" ] || usage ;; *) usage ;; esac; shift
   done
   read_token >/dev/null
+  FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" binding "$SOURCE_ID" >/dev/null 2>&1 \
+    || die "source $SOURCE_ID is not bound; run bin/fm-captain-hold.sh bind $SOURCE_ID first"
   if [ -n "$task" ]; then
     FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" register-task collie "$SOURCE_ID" "$task" -- "$SCRIPT_DIR/fm-procevent-collie.sh" poll || exit 1
   else
@@ -90,6 +92,7 @@ cmd_poll() {
       http_code=$(collie_curl "$tok" --silent --show-error --connect-timeout 5 --max-time "$((wait_sec + 5))" \
         -o "$resp_file" -w '%{http_code}' "$url/api/client/ask/$target_id?wait=$wait_sec" 2>/dev/null) || curl_rc=$?
       if [ "$curl_rc" -eq 0 ] && { [ "$http_code" = 404 ] || [ "$http_code" = 410 ]; }; then
+        printf 'fm-procevent-collie: warning: ask %s for %s returned HTTP %s; no longer tracking it\n' "$target_id" "$task_id" "$http_code" >&2
         tsv_remove_task "$task_id" || true
         continue
       fi
@@ -97,7 +100,6 @@ cmd_poll() {
       state_val=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("state","unknown"))' "$resp_file" 2>/dev/null || printf 'unknown')
       if [ "$state_val" != "open" ] && [ "$state_val" != "unknown" ]; then
         choices_tsv=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" choices "$task_id" 2>/dev/null || true)
-        tsv_remove_task "$task_id" || true
         printf '%s' "$choices_tsv" | python3 -I -c '
 import json, sys
 resp = json.load(open(sys.argv[1]))
@@ -126,8 +128,11 @@ cmd_silent() {
 }
 
 emit_choice_rows() {
-  local kind=$1 file=${2-}
+  local kind=$1 file=${2-} task_id state_val
   [ -n "$file" ] && [ -f "$file" ] && [ ! -L "$file" ] || die "result file does not exist: $file"
+  task_id=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("taskId",""))' "$file" 2>/dev/null || true)
+  state_val=$(cmd_classify "$file")
+  case "$state_val" in answered|dismissed|withdrawn|expired) [ -z "$task_id" ] || tsv_remove_task "$task_id" || true ;; esac
   python3 -I -c '
 import json, re, sys
 kind, path = sys.argv[1:3]
