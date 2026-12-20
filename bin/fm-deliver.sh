@@ -26,6 +26,13 @@ set -euo pipefail
 # path with optional `:S[-E]`), `run:`/`cmd:` (syntax-only, never executed), and
 # `count` (`N word`). `config/ignore-reasons` sets `warn` (default), `require`,
 # or `off`.
+#
+# Unless FM_DELIVER_FOREGROUND=1 or the caller passes `--wait`, `respond` adds
+# `--wait ${FM_DELIVER_RESPOND_WAIT:-30s}` and, while the run is still
+# executing, hands off to a background watcher. If respond is interrupted
+# (TERM/INT) after the run left the answered gate, or `sync` finds the status
+# file still holding a gate the run already left, the gate is resolved and a
+# background watcher is started so the next park or outcome is still recorded.
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
