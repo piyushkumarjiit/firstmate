@@ -118,6 +118,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-t3code-codex-env.sh` | Manage the T3 environment overlay on tracked Codex project configuration              |
 | `fm-extension.sh`        | Expose extension binding commands through the tracked shell and remote-home command boundary |
 | `fm-procevent.sh`        | Register, supervise, capture, classify, acknowledge, and safely retire built-in or explicitly bound process-event sources |
+| `fm-collie-ask.sh`       | Post non-security explicit-choice captain holds to Collie's program-ask API and retire superseded asks ([collie-asks.md](collie-asks.md)) |
+| `fm-procevent-collie.sh` | Built-in process-event adapter polling Collie program asks and routing `done` or `release` answers into `fm-captain-hold.sh answers` |
+| `fm-wave-gate.sh`        | Deterministic CI-on-main wave gate verifying signed charter digest, forge PR/Actions/Compare state, and test non-vacuity before unblocking next-wave tasks; exits 3 without counting a failure while CI is still pending |
 | `fm-procevent-remote-reply.sh` | Relay the remote-secondmate status stream through non-destructive process-event deltas |
 | `fm-procevent-quota.sh`  | Wake Firstmate when tracked quota drops below a threshold, is exhausted, or cannot be polled |
 | `fm-procevent-when.sh`   | Fire a trust-bound deterministic action at most once when its registered condition holds, then wake with the outcome |

@@ -21,6 +21,8 @@ Prefer holding the work item the question gates over minting a new row; create a
 The originating investigation or review is never its own inventory entry, so hold a separate task for the call and pass `--origin <origin-id>` so `complete` can check it.
 Put the question and its options in the hold reason, and keep one held task per genuine gate: a multi-question review is one held task pointing at its report, not a row per question. Represent that task with exactly one board card that consolidates its questions and options; never fan one task id into duplicate same-key cards.
 Register or re-hold through `bin/fm-captain-hold.sh hold`, which is idempotent per task id.
+Pass `--security-destructive` to `bin/fm-captain-hold.sh hold` whenever the decision covers destructive actions, irreversible data or history loss, secret or credential rotation or exposure, force-push or teardown discard, security gate waivers, or privilege and access-control changes.
+As a structural follow-up, `bin/fm-standin.sh`'s never-delegable classes and `bin/fm-teardown.sh --force` holds should auto-set `--security-destructive` in code so enforcement does not depend on caller memory.
 After inventorying the whole report and review surface, firstmate runs `bin/fm-captain-hold.sh complete` with every captain-held task id, or with `--none` when nothing waits on the captain.
 A scout may attest its own empty inventory only through the narrow command exception in its generated brief's Definition of done.
 For a non-empty inventory or a refused command, the scout reports to firstmate rather than writing metadata or backlog records.
@@ -94,5 +96,5 @@ The absence of a routed work item is not a divergence and the guard never requir
 
 ## Evidence status
 
-Measured: `tests/fm-bearings-snapshot.test.sh` (`test_decisions_open_ranks_in_flight_and_fresh_holds_ahead_of_due_today_wave`).
-Unproven: none.
+Measured: `tests/fm-bearings-snapshot.test.sh` (`test_decisions_open_ranks_in_flight_and_fresh_holds_ahead_of_due_today_wave`) and `tests/fm-session-start.test.sh` (`test_next_step_afk_digest_prints_reach_announced_for_ntfy_record`).
+Unproven: structural auto-flagging of `--security-destructive` in `bin/fm-standin.sh` and `bin/fm-teardown.sh --force`.

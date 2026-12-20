@@ -3483,4 +3483,32 @@ test_reemit_keeps_repair_ownership_with_the_lock_holder
 test_working_ledger_reload_prints_in_the_wake_queue_stage_and_stays_bounded
 test_working_ledger_reload_waits_for_a_live_update_and_gives_up_on_time
 
+test_next_step_afk_digest_prints_reach_announced_for_ntfy_record() {
+  local rec root home fakebin out reach_ann
+  rec=$(new_world ntfy-reach-digest)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  cat > "$home/config/ntfy" <<'EOF'
+server=https://ntfy.sh
+topic=fm-0123456789abcdef0123456789abcdef
+enabled=true
+EOF
+  chmod 0600 "$home/config/ntfy"
+  FM_HOME="$home" "$ROOT/bin/fm-afk-contract.sh" enter >/dev/null 2>&1 || fail "ntfy away entry failed"
+  reach_ann=$(FM_HOME="$home" "$ROOT/bin/fm-afk-contract.sh" field reach_announced 2>/dev/null)
+  [ -n "$reach_ann" ] || fail "expected non-empty reach_announced for ntfy record"
+
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+
+  assert_contains "$out" "present - away posture recorded at" "AFK digest did not name the away record"
+  assert_contains "$out" "$reach_ann" "AFK digest did not print reach_announced for ntfy record"
+  assert_not_contains "$out" "hold-for-return only" "AFK digest printed hold-for-return only for ntfy record"
+  pass "the AFK digest prints reach_announced for an away record with ntfy enabled"
+}
+
+test_next_step_afk_digest_prints_reach_announced_for_ntfy_record
+
 echo "# fm-session-start.test.sh: all assertions passed"

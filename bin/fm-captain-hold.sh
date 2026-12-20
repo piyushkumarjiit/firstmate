@@ -21,7 +21,9 @@
 #
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
-#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] [--security-destructive]
+#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] [--security-destructive] \
+#     [--choice <id>=<mode>:<label>]...
+#   fm-captain-hold.sh choices <task-id>
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
 #   fm-captain-hold.sh settle-pr <task-id> <PR-url>
@@ -953,6 +955,47 @@ write_hold_security_destructive() {  # <task-id> <shown-body>
   rm -f -- "$tmp"
 }
 
+write_hold_choices() {  # <task-id> <shown-body> <choice-spec>...
+  local id=$1 body=$2 stamp rest new_body tmp spec; shift 2
+  body=$(decode_shown_value "$body") || fail "could not decode the existing body for $id"
+  stamp=$(printf '%s\n' "$body" | sed -n 1p)
+  [ -n "$(body_hold_set_timestamp "$body")" ] || fail "task $id lost its hold-set stamp before recording choices"
+  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain choice: /' | awk 'NF || started { started = 1; print }')
+  new_body="$stamp"
+  [ -z "$rest" ] || new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
+  for spec in "$@"; do new_body=$(printf '%s\nCaptain choice: %s' "$new_body" "$spec"); done
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-choices.XXXXXX") || fail "cannot stage the hold choices"
+  if ! printf '%s\n' "$new_body" > "$tmp" || ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
+    rm -f -- "$tmp"; fail "could not record choices on $id"
+  fi
+  rm -f -- "$tmp"
+}
+
+validate_choice_spec() {  # <id=mode:label>
+  local spec=$1 cid rest cmode clabel
+  case "$spec" in *=*:*) ;; *) fail "--choice must be <id>=<mode>:<label>: $spec" ;; esac
+  cid=${spec%%=*}; rest=${spec#*=}; cmode=${rest%%:*}; clabel=${rest#*:}
+  case "$cid" in ''|*[!A-Za-z0-9_-]*) fail "--choice id must match ^[A-Za-z0-9_-]{1,32}\$: $cid" ;; esac
+  [ "${#cid}" -le 32 ] || fail "--choice id exceeds 32 chars: $cid"
+  case "$cmode" in done|release) ;; *) fail "--choice mode must be done or release: $cmode" ;; esac
+  [ -n "$clabel" ] && [ "${#clabel}" -le 80 ] || fail "--choice label must be 1..80 chars: $cid"
+  case "$clabel" in *$'\n'*|*$'\r'*|*$'\t'*) fail "--choice label must be single-line without tabs: $cid" ;; esac
+}
+
+command_choices() {
+  local id=${1:-} body line rest; [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+  validate_slug task-id "$id"; require_tasks_axi
+  task_show_or_fail "$id" "task $id does not exist"
+  body=$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)") || fail "could not decode body for $id"
+  ! body_hold_security_destructive "$body" || return 0
+  while IFS= read -r line; do
+    case "$line" in 'Captain choice: '*=*:*)
+      rest=${line#'Captain choice: '}
+      printf '%s\t%s\n' "${rest%%=*}" "${rest#*=}" | awk -F'\t' '{split($2,a,":"); sub(/^[^:]*:/,"",$2); print $1"\t"a[1]"\t"$2}'
+    ;; esac
+  done <<< "$body"
+}
+
 # The origin a hold was recorded for lives in the held task's own body, on a
 # line of its own, so `complete` can tell a call held for this origin from one
 # held for another. Omitting --origin leaves any existing association intact.
@@ -1201,6 +1244,7 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0 security_destructive=0
+  local -a choices=() choice_ids=()
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1211,12 +1255,29 @@ command_hold() {
       --origin) shift; origin=${1:-} ;;
       --until) shift; until=${1:-} ;;
       --security-destructive) security_destructive=1 ;;
+      --choice)
+        shift
+        [ "$#" -ge 1 ] || { usage >&2; exit 2; }
+        validate_choice_spec "$1"
+        local _cid=${1%%=*} _seen
+        for _seen in "${choice_ids[@]+"${choice_ids[@]}"}"; do
+          [ "$_seen" != "$_cid" ] || fail "duplicate --choice id: $_cid"
+        done
+        choice_ids+=("$_cid")
+        choices+=("$1")
+        ;;
       *) usage >&2; exit 2 ;;
     esac
     shift
   done
+  if [ "${#choices[@]}" -gt 0 ]; then
+    if [ "${#choices[@]}" -lt 2 ] || [ "${#choices[@]}" -gt 5 ]; then
+      fail "--choice requires between 2 and 5 choices (got ${#choices[@]})"
+    fi
+  fi
   validate_slug task-id "$id"
   [ -n "$reason" ] || fail "reason must not be empty"
+  case "$reason" in *"[security-destructive]"*) security_destructive=1 ;; esac
   # bin/fm-hold-reason-lib.sh owns the storage constraint and reversible encoding.
   stored_reason=$(fm_hold_reason_encode "$reason") || fail "could not encode the hold reason"
   if [ -n "$origin" ]; then
@@ -1314,7 +1375,12 @@ command_hold() {
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
-  if [ -e "$CONFIG/ntfy" ]; then
+  task_show_or_fail "$id" "task $id disappeared before recording choices"
+  if [ "${#choices[@]}" -gt 0 ] || { [ "$preserve_hold_set" = 0 ] \
+    && decode_shown_value "$(show_field "$show" body)" | grep -q '^Captain choice: '; }; then
+    write_hold_choices "$id" "$(show_field "$show" body)" "${choices[@]+"${choices[@]}"}"
+  fi
+  if [ -e "$CONFIG/ntfy" ] || [ -e "$CONFIG/collie-token" ]; then
     FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
       "$SCRIPT_DIR/fm-notify.sh" hook captain-hold "$id" "$reason" "$until" "$security_destructive" "$origin" "$occurrence" || true
   fi
@@ -1881,6 +1947,12 @@ reconcile_request_retire() {  # <task-id>
     || fail "could not retire the pending reconcile request for $1"
 }
 
+retire_collie_ask() {  # <task-id>
+  [ -e "$CONFIG/collie-token" ] || return 0
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/fm-procevent-collie.sh" retire "$1" >/dev/null 2>&1 || true
+}
+
 publish_parent_resolution_then_retire() {  # <task-id> <occurrence> <note>
   local id=$1 occurrence=$2 note=$3 request
   request=$(reconcile_request_path "$id")
@@ -1889,6 +1961,7 @@ publish_parent_resolution_then_retire() {  # <task-id> <occurrence> <note>
     fail "could not publish the answered captain-held task $id to its parent"
   fi
   reconcile_request_retire "$id"
+  retire_collie_ask "$id"
 }
 
 command_reconcile_requests() {
@@ -2071,6 +2144,7 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
   publish_parent_hold "$id" "$occurrence" resolved "PR $event: $url ($action)"
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] || fail "could not publish PR settlement for $id"
   reconcile_request_retire "$id"
+  retire_collie_ask "$id"
   rm -f -- "$policy"
   printf 'pr-settled: %s %s %s %s\n' "$id" "$url" "$event" "$action"
 }
@@ -2143,6 +2217,7 @@ reconcile_close() {
     [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
       || fail "could not publish the reconciled captain-held task $id to its parent"
     reconcile_request_retire "$id"
+    retire_collie_ask "$id"
     printf 'reconciled: %s\n' "$id"
     return 0
   fi
@@ -2166,6 +2241,7 @@ reconcile_close() {
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] \
     || fail "could not publish the reconciled captain-held task $id to its parent"
   reconcile_request_retire "$id"
+  retire_collie_ask "$id"
   printf 'reconciled: %s\n' "$id"
 }
 
@@ -2548,6 +2624,7 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
 
 case "${1:-}" in
   hold) shift; command_hold "$@" ;;
+  choices) shift; command_choices "$@" ;;
   answer) shift; command_answer "$@" ;;
   answers) shift; command_answers "$@" ;;
   reconcile-requests) shift; command_reconcile_requests "$@" ;;

@@ -94,6 +94,8 @@ config/wedge-alarm  optional away-mode wedge-alarm active-alert directives; LOCA
 config/watched-tools.json  optional list of the tools this home depends on, read by the update check armed with bin/fm-tool-update-check.sh; LOCAL, gitignored, firstmate-maintained but human-editable, and NOT inherited by secondmate homes; see docs/configuration.md "Watched tool updates"
 config/self-update-source  optional one-line "<remote> <branch>" that /updatefirstmate follows instead of origin, and nothing else does; LOCAL, gitignored, and not inherited; an unusable file stops the update, so report it to the captain and never edit or remove it; see docs/configuration.md "Self-update source"
 config/watch.env     optional home-local watcher tuning as exported shell assignments; LOCAL, gitignored, never removed by bootstrap; loaded by bin/fm-watch-arm.sh before x-mode.env; see docs/configuration.md "Relay (.env)"
+config/collie-token  optional local Collie `send`-level token (regular non-symlink, mode `0600`) enabling default-off Collie decision cards; LOCAL, gitignored, not inherited; see docs/collie-asks.md
+config/collie-url    optional local Collie base URL override (default `http://127.0.0.1:8787`); LOCAL, gitignored, not inherited; see docs/configuration.md "Collie decision cards"
 config/usage-warner  optional Claude usage-window thresholds for the opt-in macOS threshold warner armed with bin/fm-usage-warner.sh; LOCAL, gitignored, and NOT inherited by secondmate homes; see docs/configuration.md "Local Claude usage warner"
 config/x-mode.env    generated Relay watcher cadence; LOCAL, gitignored; source before arming watcher when present
 data/                personal fleet records; LOCAL, gitignored as a whole
@@ -162,7 +164,8 @@ state/               runtime records and signals; gitignored
   (not in this home) a local secondmate's Treehouse pool root is ${TREEHOUSE_ROOT:-$HOME/.treehouse}/fm-secondmate/<home-id>, outside this home, so a slot's ancestors never include this home's CLAUDE.md or AGENTS.md; the root home uses Treehouse's default pool (bin/fm-wake-lib.sh's fm_treehouse_spawn_root)
   pending-replies/   parent-owned secondmate pending-reply records (correlation id, delivery vs reply, recovery, escalation); fm-pending-reply-lib.sh
   t3code-sends/      T3 send request-id retention and accepted delivery outcomes; docs/t3code-backend.md "Current lifecycle and safety" owns the window and files
-  procevent/         registered process-to-event sources, one private record per canonical source id; written only by bin/fm-procevent.sh, and their presence alone keeps supervision required (`process-event-sources` skill)
+  procevent/         registered process-to-event sources, one private record per canonical source id; written only by bin/fm-procevent.sh, and their presence alone keeps supervision required (`process-event-sources` skill); `procevent/collie-asks.tsv` (mode `0600`) tracks active Collie program asks, one row per request id `fm-<task>-<hold-epoch>-<choice-digest>`, so a new hold epoch or a changed choice list starts a new ask; its sibling `procevent/collie-asks.lock` serializes every rewrite and append of that file
+  wave-gate-*.failures wave-gate-*.passed  per-wave deterministic CI-on-main gate failure counter and pass receipt written by bin/fm-wave-gate.sh
   procevent-inbox/   private captured results and their durable handled-acknowledgement markers; source output lives here and never in an event line
   decision-bindings/ private records marking a captured-answer source as feeding the keyed-answer intake, with a legacy origin on pre-collapse records; written only by bin/fm-captain-hold.sh bind, dropped by unbind and by source retirement (`process-event-sources` and `captain-hold-lifecycle` skills; docs/captain-hold-lifecycle.md)
   reconcile-requests/ private open obligations to re-check a captain call whose board selection was `reconcile`; written only by bin/fm-captain-hold.sh, retired by its verify-then-decide outcomes or a normal answer that settles the call (`process-event-sources` and `captain-hold-lifecycle` skills; docs/captain-hold-lifecycle.md)
@@ -202,5 +205,5 @@ state/               runtime records and signals; gitignored
 
 ## Evidence status
 
-- Measured: `bin/fm-doc-audience-check.sh` and `tests/fm-deliver.test.sh` (`config/ignore-reasons` policy enforcement).
+- Measured: `bin/fm-doc-audience-check.sh` and `tests/fm-deliver.test.sh` (`config/ignore-reasons` policy enforcement); `tests/fm-collie-cards.test.sh` and `tests/fm-wave-gate.test.sh` exercise `config/collie-token`, `config/collie-url`, `state/procevent/collie-asks.tsv`, and `state/wave-gate-*`.
 - Unproven: none.
