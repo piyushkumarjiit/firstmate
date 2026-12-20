@@ -31,6 +31,7 @@ fm_agy_pool_migrate_legacy_state() {
   local sys_dir="${FM_AGY_SYSTEM_STATE_DIR:-/var/lib/firstmate/agy-pool}"
   local legacy_dir="${FM_AGY_LEGACY_STATE_DIR:-/tmp/fm-agy-pool}"
   [[ "$state_dir" == "$sys_dir" && -d "$legacy_dir" && "$state_dir" != "$legacy_dir" ]] || return 0
+  [[ -e "$state_dir/.legacy-migrated" ]] && return 0
 
   local f base
   for f in "$legacy_dir"/*.state.json "$legacy_dir"/*.models.json "$legacy_dir"/conversations.tsv "$legacy_dir"/last-*; do
@@ -41,4 +42,5 @@ fm_agy_pool_migrate_legacy_state() {
       chmod 0644 "$state_dir/$base" 2>/dev/null || true
     fi
   done
+  : > "$state_dir/.legacy-migrated" 2>/dev/null || true
 }

@@ -3171,36 +3171,54 @@ EOF
 }
 
 test_shared_state_dir_resolver_consistent_and_operator_only_mode() {
-  local fdir sys_dir legacy_dir out_pool out_lib rc=0
+  local fdir sys_dir legacy_dir out rc f entry
   fdir="$TMP_ROOT/shared_state_resolver"
   sys_dir="$fdir/var-lib-agy-pool"
   legacy_dir="$fdir/legacy-tmp"
-  mkdir -p "$sys_dir" "$legacy_dir"
+  mkdir -p "$sys_dir" "$legacy_dir" "$fdir/bin"
+  printf 'gpro1\n' > "$fdir/pool.conf"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fdir/bin/agy"
+  chmod +x "$fdir/bin/agy"
+  local -a envs=(env -u FM_AGY_STATE_DIR FM_AGY_SYSTEM_STATE_DIR="$sys_dir" FM_AGY_LEGACY_STATE_DIR="$legacy_dir"
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" FM_AGY_USAGE_LOG="$fdir/usage.jsonl")
 
-  # Consistent resolution across pool, deliver, and setup via shared helper
-  out_lib=$(FM_AGY_STATE_DIR="" FM_AGY_SYSTEM_STATE_DIR="$sys_dir" bash -c '. "$1" && fm_agy_pool_state_dir' _ "$ROOT/bin/fm-agy-pool-state-lib.sh")
-  [ "$out_lib" = "$sys_dir" ] || fail "expected resolver to pick $sys_dir, got '$out_lib'"
-  out_pool=$(FM_AGY_STATE_DIR="" FM_AGY_SYSTEM_STATE_DIR="$sys_dir" FM_AGY_LEGACY_STATE_DIR="$legacy_dir" bash -c '. "$1" && . "$2" && fm_agy_pool_state_dir' _ "$ROOT/bin/fm-agy-pool-state-lib.sh" "$ROOT/bin/fm-agy-pool-state-lib.sh")
-  [ "$out_pool" = "$out_lib" ] || fail "resolver inconsistent: '$out_pool' vs '$out_lib'"
-
-  # Legacy /tmp migration copies state files with 0644
-  printf '{"user":"gpro1","exhausted":false}\n' > "$legacy_dir/gpro1.state.json"
+  printf '{"user":"gpro1","exhausted":true}\n' > "$legacy_dir/gpro1.state.json"
   printf '{"user":"gpro1","models":["gemini-3.8-flash-high"]}\n' > "$legacy_dir/gpro1.models.json"
   printf 'c1\tgpro1\n' > "$legacy_dir/conversations.tsv"
   printf 'gpro1\n' > "$legacy_dir/last-active"
   chmod 0666 "$legacy_dir/gpro1.state.json" "$legacy_dir/last-active"
-  FM_AGY_SYSTEM_STATE_DIR="$sys_dir" FM_AGY_LEGACY_STATE_DIR="$legacy_dir" bash -c '. "$1" && fm_agy_pool_migrate_legacy_state "$2"' _ "$ROOT/bin/fm-agy-pool-state-lib.sh" "$sys_dir"
+
+  # The pool entry point resolves the system dir and migrates legacy /tmp state into it with 0644
+  rc=0; out=$("${envs[@]}" bash "$POOL" --status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "pool --status failed ($rc): $out"
   for f in gpro1.state.json gpro1.models.json conversations.tsv last-active; do
     [ -f "$sys_dir/$f" ] || fail "expected migrated file $sys_dir/$f"
     [ "$(stat -c %a "$sys_dir/$f")" = "644" ] || fail "expected 644 on $sys_dir/$f, got $(stat -c %a "$sys_dir/$f")"
   done
 
-  # Unwritable /var/lib/firstmate/agy-pool fails closed (never falls back to /tmp)
+  # The migration is one-time: a reset is not undone by the next invocation
+  rc=0; out=$("${envs[@]}" bash "$POOL" --reset gpro1 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "pool --reset failed ($rc): $out"
+  "${envs[@]}" bash "$POOL" --status >/dev/null 2>&1
+  [ ! -e "$sys_dir/gpro1.state.json" ] || fail "legacy state was re-migrated after --reset: $(cat "$sys_dir/gpro1.state.json")"
+
+  # The setup entry point resolves the same system dir
+  out=$("${envs[@]}" bash "$ROOT/bin/fm-agy-pool-setup.sh" check 2>&1)
+  grep -qF "pool state readable: $sys_dir" <<<"$out" || fail "setup check did not use $sys_dir: $out"
+
+  # Every entry point fails closed (never falls back to /tmp) when the system dir is unwritable
   chmod 0555 "$sys_dir"
-  out_lib=$(FM_AGY_STATE_DIR="" FM_AGY_SYSTEM_STATE_DIR="$sys_dir" bash -c '. "$1" && fm_agy_pool_state_dir' _ "$ROOT/bin/fm-agy-pool-state-lib.sh" 2>&1) || rc=$?
+  for entry in "$POOL --status" "$ROOT/bin/fm-agy-pool-setup.sh check" "$ROOT/bin/fm-deliver.sh --help"; do
+    rc=0
+    # shellcheck disable=SC2086
+    out=$("${envs[@]}" bash $entry 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "$entry must fail closed on an unwritable system state dir"
+    grep -qF "Pool state directory '$sys_dir' exists but is not writable" <<<"$out" || fail "$entry: expected fail-closed error naming $sys_dir: $out"
+    grep -q "fm-agy-pool-provision.sh" <<<"$out" || fail "$entry: expected setup hint on unwritable state dir: $out"
+  done
   chmod 0755 "$sys_dir"
-  [ "$rc" -ne 0 ] || fail "unwritable system state dir must fail closed"
-  grep -q "fm-agy-pool-provision.sh" <<<"$out_lib" || fail "expected setup hint on unwritable state dir: $out_lib"
+  rc=0; out=$("${envs[@]}" bash "$ROOT/bin/fm-deliver.sh" --help 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "fm-deliver must start against a writable system state dir ($rc): $out"
 
   # Pool writes state/models files with 0644 (never 0666)
   local fx

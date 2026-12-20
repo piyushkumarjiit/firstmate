@@ -426,102 +426,68 @@ test_named_pool_entry_on_protected_file_is_detected() {
 }
 
 test_provision_installs_fqd_reporter_when_present_and_skips_when_absent() {
-  local fdir="$TMP_ROOT/fqd_prov" out rc=0
-  mkdir -p "$fdir/bin" "$fdir/home/gpro1/.gemini/config" "$fdir/etc" "$fdir/var-lib"
-  printf 'gpro1\n' > "$fdir/etc/pool.conf"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$fdir/bin/agy"
-  chmod +x "$fdir/bin/agy"
+  local fdir="$TMP_ROOT/fqd_prov" out rc=0 hooks
+  mkdir -p "$fdir/bin" "$fdir/home/gpro1/.gemini/config"
+  hooks="$fdir/home/gpro1/.gemini/config/hooks.json"
   printf '// reporter\n' > "$fdir/fqd-reporter.mjs"
-
-  # Stub commands so provisioner main can run unprivileged in a temp sandbox
-  cat > "$fdir/bin/id" <<'EOF'
-#!/usr/bin/env bash
-if [[ "${1:-}" == "-u" && "${2:-}" == "root" ]]; then echo 0; exit 0; fi
-if [[ "${1:-}" == "-u" ]]; then echo 1000; exit 0; fi
-if [[ "${1:-}" == "-gn" ]]; then echo staff; exit 0; fi
-if [[ "${1:-}" == "gpro1" ]]; then exit 0; fi
-/usr/bin/id "$@"
-EOF
-  cat > "$fdir/bin/getent" <<EOF
-#!/usr/bin/env bash
-if [[ "\${1:-}" == "group" ]]; then exit 0; fi
-if [[ "\${1:-}" == "passwd" && "\${2:-}" == "gpro1" ]]; then echo "gpro1:x:1001:1001::${fdir}/home/gpro1:/bin/bash"; exit 0; fi
-if [[ "\${1:-}" == "passwd" ]]; then echo "op:x:1000:1000::${fdir}/home/op:/bin/bash"; exit 0; fi
-/usr/bin/getent "\$@"
-EOF
-  cat > "$fdir/bin/usermod" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-  cat > "$fdir/bin/setfacl" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-  cat > "$fdir/bin/chown" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-  cat > "$fdir/bin/install" <<'EOF'
-#!/usr/bin/env bash
-mkdir -p "${@: -1}"
-EOF
   cat > "$fdir/bin/sudo" <<'EOF'
 #!/usr/bin/env bash
 while [[ $# -gt 0 ]]; do
   case "$1" in -H|-n) shift ;; -u) shift 2 ;; *) break ;; esac
 done
-if [[ "${1:-}" == "git" ]]; then
-  if [[ "${2:-}" == "config" && "${3:-}" == "--global" && "${4:-}" == "--get-all" ]]; then echo "*"; exit 0; fi
-  exit 0
-fi
-"$@"
+exec "$@"
 EOF
   cat > "$fdir/bin/node" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$fdir/node_calls.log"
-mkdir -p "$fdir/home/gpro1/.gemini/config"
-printf '{"hooks":{}}\n' > "$fdir/home/gpro1/.gemini/config/hooks.json"
+[[ -e "$fdir/node-fails" ]] && exit 3
+printf '{"hooks":{}}\n' > "$hooks"
 EOF
   chmod +x "$fdir/bin"/*
+  install_hook() {
+    PATH="$fdir/bin:$PATH" bash -c 'set -euo pipefail; . "$1"; fm_agy_pool_install_fqd_reporter gpro1 "$2" "$3"; echo CONTINUED' \
+      _ "$PROVISION" "$fdir/home/gpro1" "$1" 2>&1
+  }
 
-  # Verify the exact provisioner logic block for FQD reporter install + skip when hooks.json exists + skip when binary absent
-  out=$(PATH="$fdir/bin:$PATH" FM_AGY_FQD_REPORTER_BIN="$fdir/fqd-reporter.mjs" \
-    bash -c '
-      u=gpro1
-      u_home=$(getent passwd "$u" | cut -d: -f6)
-      FQD_REPORTER_BIN="$FM_AGY_FQD_REPORTER_BIN"
-      if [[ -f "$FQD_REPORTER_BIN" ]]; then
-        HOOKS_FILE="$u_home/.gemini/config/hooks.json"
-        if [[ -s "$HOOKS_FILE" ]]; then echo "present"; else sudo -H -u "$u" node "$FQD_REPORTER_BIN" --install --providers antigravity; echo "installed"; fi
-      fi
-    ') || rc=$?
-  [ "$rc" -eq 0 ] || fail "reporter install failed: $out"
-  [ "$out" = "installed" ] || fail "expected installed, got '$out'"
-  grep -q -- "$fdir/fqd-reporter.mjs --install --providers antigravity" "$fdir/node_calls.log" || fail "node not called with --install --providers antigravity"
+  : > "$fdir/node-fails"
+  out=$(install_hook "$fdir/fqd-reporter.mjs") || rc=$?
+  [[ $rc -eq 0 ]] && grep -q '^CONTINUED$' <<<"$out" || { fail "a failing reporter install aborted the provisioner (rc=$rc): $out"; return; }
+  grep -q 'install FAILED for gpro1' <<<"$out" || { fail "reporter failure not reported: $out"; return; }
+  [[ ! -s "$hooks" ]] || { fail "failed install left a hooks file"; return; }
+  rm -f "$fdir/node-fails" "$fdir/node_calls.log"
 
-  # Re-run: hooks.json exists -> skipped (no second node call)
+  out=$(install_hook "$fdir/fqd-reporter.mjs") || { fail "reporter install failed: $out"; return; }
+  [[ $(cat "$fdir/node_calls.log") == "$fdir/fqd-reporter.mjs --install --providers antigravity" ]] ||
+    { fail "node not called with the reporter install contract: $(cat "$fdir/node_calls.log")"; return; }
+  grep -q 'FQD reporter hook: installed' <<<"$out" || { fail "expected installed: $out"; return; }
+
   : > "$fdir/node_calls.log"
-  out=$(PATH="$fdir/bin:$PATH" FM_AGY_FQD_REPORTER_BIN="$fdir/fqd-reporter.mjs" \
-    bash -c '
-      u=gpro1
-      u_home=$(getent passwd "$u" | cut -d: -f6)
-      FQD_REPORTER_BIN="$FM_AGY_FQD_REPORTER_BIN"
-      if [[ -f "$FQD_REPORTER_BIN" ]]; then
-        HOOKS_FILE="$u_home/.gemini/config/hooks.json"
-        if [[ -s "$HOOKS_FILE" ]]; then echo "present"; else sudo -H -u "$u" node "$FQD_REPORTER_BIN" --install --providers antigravity; echo "installed"; fi
-      fi
-    ')
-  [ "$out" = "present" ] || fail "expected present on second run, got '$out'"
-  [ ! -s "$fdir/node_calls.log" ] || fail "node should not run when hooks.json is already non-empty"
+  out=$(install_hook "$fdir/fqd-reporter.mjs") || { fail "second run failed: $out"; return; }
+  grep -q 'FQD reporter hook: present' <<<"$out" || { fail "expected present on second run: $out"; return; }
+  [[ ! -s "$fdir/node_calls.log" ]] || { fail "node ran although hooks.json is already non-empty"; return; }
 
-  # Absent reporter binary: skipped cleanly
-  out=$(PATH="$fdir/bin:$PATH" FM_AGY_FQD_REPORTER_BIN="$fdir/nonexistent.mjs" \
-    bash -c '
-      FQD_REPORTER_BIN="$FM_AGY_FQD_REPORTER_BIN"
-      if [[ -f "$FQD_REPORTER_BIN" ]]; then echo "ran"; else echo "skipped"; fi
-    ')
-  [ "$out" = "skipped" ] || fail "expected skipped when reporter absent"
-  pass "provisioner installs FQD reporter when present, is idempotent, and skips when absent"
+  rm -f "$hooks"
+  out=$(install_hook "$fdir/nonexistent.mjs") || { fail "absent reporter failed: $out"; return; }
+  [[ "$out" == CONTINUED ]] || { fail "absent reporter should be skipped silently: $out"; return; }
+  [[ ! -s "$fdir/node_calls.log" ]] || { fail "node ran although the reporter is absent"; return; }
+  pass "provisioner installs FQD reporter when present, is idempotent, survives a failed install, and skips when absent"
 }
 
-fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses test_acl_plan_excludes_code_paths_and_gh test_integrity_refuses_group_writable_or_foreign_files test_repo_paths_overlapping_home_are_refused test_migration_is_idempotent test_named_pool_entry_on_protected_file_is_detected test_provision_installs_fqd_reporter_when_present_and_skips_when_absent
+test_provision_creates_operator_only_state_dir() {
+  local fdir="$TMP_ROOT/state_dir_prov" me grp out sd
+  sd="$fdir/var-lib/firstmate/agy-pool"
+  mkdir -p "$fdir"
+  me=$(id -un)
+  grp=$(id -gn)
+  out=$(bash -c 'set -euo pipefail; . "$1"; fm_agy_pool_ensure_state_dir "$2" "$3" "$4"' _ "$PROVISION" "$sd" "$me" "$grp" 2>&1) ||
+    { fail "state dir creation failed: $out"; return; }
+  [[ $(stat -c '%a %U' "$sd") == "755 $me" ]] || { fail "state dir must be 0755 owned by the operator, got $(stat -c '%a %U' "$sd")"; return; }
+  [[ $(stat -c %a "$fdir/var-lib/firstmate") == 755 ]] || { fail "state dir parent must be 0755"; return; }
+  chmod 0777 "$sd"
+  bash -c 'set -euo pipefail; . "$1"; fm_agy_pool_ensure_state_dir "$2" "$3" "$4"' _ "$PROVISION" "$sd" "$me" "$grp" >/dev/null 2>&1 ||
+    { fail "re-run failed"; return; }
+  [[ $(stat -c %a "$sd") == 755 ]] || { fail "re-run did not restore 0755"; return; }
+  pass "provisioner creates the pool state dir 0755 owned by the operator and restores the mode on re-run"
+}
+
+fm_test_run test_helper_resolution_returns_absolute_paths test_agy_bin_validation test_sudoers_rule_is_accepted_by_visudo test_help_prints_usage_and_exits_zero test_unknown_argument_is_rejected test_refuses_when_not_root test_conf_parsing_skips_comments_and_blank_lines test_example_conf_parses_to_placeholders test_operator_git_identity_copied test_override_file_wins_over_operator_identity test_missing_git_identity_refuses test_acl_plan_excludes_code_paths_and_gh test_integrity_refuses_group_writable_or_foreign_files test_repo_paths_overlapping_home_are_refused test_migration_is_idempotent test_named_pool_entry_on_protected_file_is_detected test_provision_installs_fqd_reporter_when_present_and_skips_when_absent test_provision_creates_operator_only_state_dir

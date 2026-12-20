@@ -439,6 +439,31 @@ fm_agy_pool_set_user_git_identity() {
   fi
 }
 
+# Creates the operator-only pool state directory $1 (mode 0755, owner $2,
+# group $3) under a 0755 parent.
+fm_agy_pool_ensure_state_dir() {
+  local dir="$1" owner="$2" group="$3"
+  mkdir -p "$(dirname "$dir")"
+  chmod 0755 "$(dirname "$dir")"
+  install -d -m 0755 -o "$owner" -g "$group" "$dir"
+}
+
+# Installs the optional FQD quota reporter hook for pool user $1 (home $2) with
+# reporter $3: skipped when the reporter is absent, left alone when the user's
+# hooks.json is already non-empty, and never fatal when the install fails.
+fm_agy_pool_install_fqd_reporter() {
+  local user="$1" home="$2" reporter="$3" hooks
+  [[ -f "$reporter" ]] || return 0
+  hooks="$home/.gemini/config/hooks.json"
+  if [[ -s "$hooks" ]]; then
+    echo "    -> FQD reporter hook: present ($hooks)"
+  elif sudo -H -u "$user" node "$reporter" --install --providers antigravity; then
+    echo "    -> FQD reporter hook: installed ($hooks)"
+  else
+    echo "    -> FQD reporter hook: install FAILED for $user" >&2
+  fi
+}
+
 fm_agy_pool_provision_usage() {
   sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
@@ -557,13 +582,10 @@ EOF
   getent group "$SHARED_GROUP" >/dev/null || groupadd "$SHARED_GROUP"
   usermod -aG "$SHARED_GROUP" "$PRIMARY_USER"
   setfacl -m "g:${SHARED_GROUP}:x" "$primary_home"
-  local sys_state_dir="${FM_AGY_SYSTEM_STATE_DIR:-/var/lib/firstmate/agy-pool}"
-  mkdir -p "$(dirname "$sys_state_dir")"
-  chmod 0755 "$(dirname "$sys_state_dir")"
-  install -d -m 0755 -o "$PRIMARY_USER" -g "$SHARED_GROUP" "$sys_state_dir"
+  fm_agy_pool_ensure_state_dir "${FM_AGY_SYSTEM_STATE_DIR:-/var/lib/firstmate/agy-pool}" "$PRIMARY_USER" "$SHARED_GROUP"
 
   # 2. Idempotently provision every user listed in POOL_CONF
-  local u u_home PROFILE_FILE TOKEN_FILE FQD_REPORTER_BIN HOOKS_FILE
+  local u u_home PROFILE_FILE TOKEN_FILE FQD_REPORTER_BIN
   FQD_REPORTER_BIN="${FM_AGY_FQD_REPORTER_BIN:-/usr/local/bin/fqd-quota-reporter.mjs}"
   for u in "${GPRO_USERS[@]}"; do
     if ! id "$u" >/dev/null 2>&1; then
@@ -593,16 +615,7 @@ EOF
     fi
     fm_agy_pool_set_user_git_identity "$u" "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
 
-    # Optional FQD quota reporter hook install (root provisioner only; setup check uses test -s)
-    if [[ -f "$FQD_REPORTER_BIN" ]]; then
-      HOOKS_FILE="$u_home/.gemini/config/hooks.json"
-      if [[ -s "$HOOKS_FILE" ]]; then
-        echo "    -> FQD reporter hook: present ($HOOKS_FILE)"
-      else
-        sudo -H -u "$u" node "$FQD_REPORTER_BIN" --install --providers antigravity
-        echo "    -> FQD reporter hook: installed ($HOOKS_FILE)"
-      fi
-    fi
+    fm_agy_pool_install_fqd_reporter "$u" "$u_home" "$FQD_REPORTER_BIN"
 
     # Check if OAuth token already exists so operator knows who still needs login
     TOKEN_FILE="$u_home/.gemini/antigravity-cli/antigravity-oauth-token"
