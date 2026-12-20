@@ -1,0 +1,14 @@
+# lab home: /tmp/fm-lab.QAGSWF
+$ ls -l --time-style=+%H:%M state/*.meta
+15:17 just-spawned.meta
+13:17 stale-queued.meta
+$ FM_HOME=$LAB bin/fm-progress-sweep.sh --all
+progressing	just-spawned	spawning-grace
+orphan	stale-queued	queued-ready
+orphan	no-meta	queued-ready
+rc=0
+# base commit 1b95206e sweep on the same home:
+orphan	just-spawned	queued-ready
+orphan	stale-queued	queued-ready
+orphan	no-meta	queued-ready
+rc=0

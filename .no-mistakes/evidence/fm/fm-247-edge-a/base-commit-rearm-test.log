@@ -1,0 +1,5 @@
+1..1
+grep: /tmp/fm-supervision-host.t9xd6u/handoff-no-rearm-resurface-loop/plain-arm.out: No such file or directory
+not ok - handoff pending arm spin-looped check: rearm-resurface: watcher: started pid=3769125 (beacon fresh)
+check: rearm-resurface
+rc=1
