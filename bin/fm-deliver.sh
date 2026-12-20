@@ -1463,7 +1463,7 @@ ir_classify() {  # <reason> -> prints "<checked> <class>"
 ir_policy_read() {
   local cfg="$FM_CONFIG/ignore-reasons" val=""
   IR_POLICY="warn"
-  [[ -n "$IR_IGNORE" ]] || return 0
+  [[ -n "$IR_IGNORE" || ${#AR_IDS[@]} -gt 0 ]] || return 0
   if [[ ! -e "$cfg" && ! -L "$cfg" ]]; then
     return 0
   fi
@@ -1613,11 +1613,10 @@ ir_capture_gate_key() {
 ir_log_ignored() {  # <drive_log>
   local dlog="$1" now idx
   now=$(date +%s)
-  if [[ "$IR_POLICY" != "off" && ${#IR_FINAL_IDS[@]} -gt 0 ]]; then
-    for idx in "${!IR_FINAL_IDS[@]}"; do
-      dlog_note "$dlog" "Ignored finding '${IR_FINAL_IDS[$idx]}' at gate '${IR_GATE_KEY}' [at=${now}] checked=${IR_FINAL_CHECKED[$idx]} class=${IR_FINAL_CLASS[$idx]}: ${IR_FINAL_REASONS[$idx]}"
-    done
-  fi
+  [[ "$IR_POLICY" != "off" ]] || return 0
+  for idx in "${!IR_FINAL_IDS[@]}"; do
+    dlog_note "$dlog" "Ignored finding '${IR_FINAL_IDS[$idx]}' at gate '${IR_GATE_KEY}' [at=${now}] checked=${IR_FINAL_CHECKED[$idx]} class=${IR_FINAL_CLASS[$idx]}: ${IR_FINAL_REASONS[$idx]}"
+  done
   for idx in "${!AR_FINAL_IDS[@]}"; do
     dlog_note "$dlog" "Ignored finding '${AR_FINAL_IDS[$idx]}' at gate '${IR_GATE_KEY}' [at=${now}] checked=${AR_FINAL_CHECKED[$idx]} class=${AR_FINAL_CLASS[$idx]}: ${AR_FINAL_REASONS[$idx]}"
   done
@@ -1965,6 +1964,12 @@ respond_run_left_gate() {
   fm_nm_run_is_executing "$st" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$st"
 }
 
+watch_run_in_background() {  # <log_offset> <reason>
+  # shellcheck disable=SC2094 # the background watcher reads the drive-log slice and appends its own progress to it
+  ( handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$1" ) </dev/null >> "$DRIVE_LOG" 2>&1 &
+  dlog_note "$DRIVE_LOG" "$2; watching it in background (PID $!), logging to $DRIVE_LOG"
+}
+
 resolve_open_gate_if_present() {
   local sfile="$1" dlog="$2"
   shift 2
@@ -2123,6 +2128,8 @@ case "$SUBCMD" in
     if [[ -f "$STATUS_FILE" && -n "$(open_gate_keys "$STATUS_FILE")" ]]; then
       if respond_run_left_gate "$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)" "$STATUS_FILE"; then
         resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" "--note=stale gate healed by sync: run already left gate" || true
+        export_role_env
+        watch_run_in_background "$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)" "Run left the healed gate"
       fi
     fi
     exit "$sync_rc"
@@ -2160,6 +2167,7 @@ case "$SUBCMD" in
         dlog_note "$DRIVE_LOG" "respond interrupted ($sig) but the run left the answered gate; resolving it before exit"
         ir_log_ignored "$DRIVE_LOG" || true
         resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" "${NORM_ARGS[@]}" || true
+        watch_run_in_background "$LOG_OFFSET" "Run left the answered gate after respond was interrupted"
       else
         dlog_note "$DRIVE_LOG" "respond interrupted ($sig); leaving the gate open"
       fi
@@ -2198,9 +2206,7 @@ case "$SUBCMD" in
       post_status=$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)
       if ! grep -q '^gate:' <<<"$post_status" &&
         { fm_nm_run_is_executing "$post_status" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$post_status"; }; then
-        # shellcheck disable=SC2094 # the background watcher reads the drive-log slice and appends its own progress to it
-        ( handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET" ) </dev/null >> "$DRIVE_LOG" 2>&1 &
-        dlog_note "$DRIVE_LOG" "Run still executing after respond; watching it in background (PID $!), logging to $DRIVE_LOG"
+        watch_run_in_background "$LOG_OFFSET" "Run still executing after respond"
       else
         handle_gate_or_outcome "$WORKTREE" "$STATUS_FILE" "$DRIVE_LOG" "$LOG_OFFSET"
       fi

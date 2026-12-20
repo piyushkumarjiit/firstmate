@@ -3588,6 +3588,89 @@ EOF2
   pass "sync heal records a distinct note instead of a fake respond"
 }
 
+watcher_mock_nm() {  # <tdir>
+  local tdir="$1"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+cmd="\${1:-} \${2:-}"
+if [[ "\$cmd" == "axi respond" ]]; then
+  touch "$tdir/respond_started"
+  sleep 10
+  exit 0
+elif [[ "\$cmd" == "axi status" ]]; then
+  if [[ -f "$tdir/parked" ]]; then
+    printf 'gate:\n  step: test\n  summary: tests failed\n'
+  else
+    printf 'run:\n  status: running\n'
+  fi
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+}
+
+wait_for_status_line() {  # <file> <regex>
+  local i=0
+  while ! grep -Eq "$2" "$1" 2>/dev/null && (( i < 150 )); do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  grep -Eq "$2" "$1" 2>/dev/null
+}
+
+test_respond_sigterm_after_gate_departure_keeps_watching_run() {
+  local tdir pid i=0
+  ir_setup sig_watch >/dev/null
+  tdir="$TMP_ROOT/sig_watch"
+  watcher_mock_nm "$tdir"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_CONFIG_OVERRIDE="$tdir/config" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_REATTACH_PAUSE=0 \
+    "$DELIVER" sig_watch respond --action fix >/dev/null 2>&1 &
+  pid=$!
+  while [[ ! -f "$tdir/respond_started" ]] && (( i < 50 )); do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$tdir/respond_started" ] || { kill "$pid" 2>/dev/null || true; fail "respond did not start in time"; }
+  kill -TERM "$pid"
+  wait "$pid" 2>/dev/null || true
+  grep -q '^resolved .*\[key=gate-review\]' "$tdir/state/sig_watch.status" || \
+    fail "SIGTERM after gate departure must resolve gate-review: $(cat "$tdir/state/sig_watch.status")"
+  touch "$tdir/parked"
+  wait_for_status_line "$tdir/state/sig_watch.status" '^needs-decision .*\[key=gate-test\]' || \
+    fail "run parking after an interrupted respond must be recorded: $(cat "$tdir/state/sig_watch.status")"
+  pass "SIGTERM after gate departure keeps watching the run and records its next park"
+}
+
+test_sync_heal_keeps_watching_run() {
+  local tdir rc=0
+  ir_setup sync_watch >/dev/null
+  tdir="$TMP_ROOT/sync_watch"
+  watcher_mock_nm "$tdir"
+  FM_DELIVER_REATTACH_PAUSE=0 deliver_env "$tdir" "$DELIVER" sync_watch sync >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "sync failed when healing gate: $rc"
+  grep -q '^resolved .*\[key=gate-review\]' "$tdir/state/sync_watch.status" || \
+    fail "sync must heal stale gate-review: $(cat "$tdir/state/sync_watch.status")"
+  touch "$tdir/parked"
+  wait_for_status_line "$tdir/state/sync_watch.status" '^needs-decision .*\[key=gate-test\]' || \
+    fail "run parking after a sync heal must be recorded: $(cat "$tdir/state/sync_watch.status")"
+  pass "sync heal keeps watching the run and records its next park"
+}
+
+test_respond_approve_reason_respects_off_policy() {
+  local tdir sha
+  sha=$(ir_setup ar_off)
+  tdir="$TMP_ROOT/ar_off"
+  printf 'off\n' > "$tdir/config/ignore-reasons"
+  ir_run_respond ar_off --action approve --approve-reason "f1:sha $sha" >/dev/null 2>&1 || \
+    fail "approve with approve-reason must still succeed when ignore-reasons is off"
+  assert_contains "$(cat "$tdir/nm.log")" "--action approve" "approve action sent with off policy"
+  assert_not_contains "$(cat "$tdir/data/ar_off/drive.log")" "Ignored finding" "off policy must suppress approve-reason ignore events"
+  pass "approve-reason respects config/ignore-reasons off"
+}
+
 test_respond_approve_reason_validates_strips_and_logs() {
   local tdir sha dlog rc=0
   sha=$(ir_setup ar_test)
@@ -3716,4 +3799,7 @@ fm_test_run \
   test_respond_sigterm_after_gate_departure_writes_resolved \
   test_sync_heals_stale_open_gate_after_interrupted_respond \
   test_sync_heal_note_does_not_claim_firstmate_responded \
+  test_respond_sigterm_after_gate_departure_keeps_watching_run \
+  test_sync_heal_keeps_watching_run \
+  test_respond_approve_reason_respects_off_policy \
   test_respond_approve_reason_validates_strips_and_logs
