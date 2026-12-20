@@ -987,6 +987,7 @@ command_choices() {
   validate_slug task-id "$id"; require_tasks_axi
   task_show_or_fail "$id" "task $id does not exist"
   body=$(decode_shown_value "$(show_field "$TASK_SHOW_OUTPUT" body)") || fail "could not decode body for $id"
+  ! body_hold_security_destructive "$body" || return 0
   while IFS= read -r line; do
     case "$line" in 'Captain choice: '*=*:*)
       rest=${line#'Captain choice: '}
@@ -1276,6 +1277,7 @@ command_hold() {
   fi
   validate_slug task-id "$id"
   [ -n "$reason" ] || fail "reason must not be empty"
+  case "$reason" in *"[security-destructive]"*) security_destructive=1 ;; esac
   # bin/fm-hold-reason-lib.sh owns the storage constraint and reversible encoding.
   stored_reason=$(fm_hold_reason_encode "$reason") || fail "could not encode the hold reason"
   if [ -n "$origin" ]; then

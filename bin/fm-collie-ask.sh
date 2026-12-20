@@ -47,7 +47,7 @@ cmd_post() {
     shift
   done
 
-  local tok rc=0 url show_out meta is_sec hold_epoch title choices_out choice_count
+  local tok rc=0 url show_out meta hold_epoch title choices_out choice_count
   tok=$(read_token) || rc=$?
   [ "$rc" -ne 2 ] || return 0; [ "$rc" -eq 0 ] || exit "$rc"
   url=$(read_url)
@@ -61,30 +61,31 @@ for line in txt.splitlines():
         try: txt += "\n" + json.loads(s[5:].strip())
         except Exception: pass
         break
-is_sec = "1" if re.search(r"^Captain hold security-destructive:\s*1\b", txt, re.M) else "0"
 m = re.search(r"Captain hold set:\s*([0-9T:\-]+Z)", txt)
 ep = str(int(datetime.datetime.fromisoformat(m.group(1).replace("Z", "+00:00")).timestamp())) if m else "0"
 mt = re.search(r"^\s*title:\s*(.+)$", txt, re.M)
 ttl = mt.group(1).strip() if mt else ""
-print(f"{is_sec}\t{ep}\t{ttl}")
-' 2>/dev/null || printf '0\t0\t')
-  IFS=$'\t' read -r is_sec hold_epoch title <<< "$meta"
-  [ "$is_sec" != "1" ] || return 0
+print(f"{ep}\t{ttl}")
+' 2>/dev/null || printf '0\t')
+  IFS=$'\t' read -r hold_epoch title <<< "$meta"
   choices_out=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" choices "$task_id" 2>/dev/null || true)
   choice_count=$(printf '%s\n' "$choices_out" | awk 'NF { c++ } END { print c + 0 }')
-  [ "$choice_count" -ge 2 ] && [ "$choice_count" -le 5 ] || return 0
+  local eligible=0
+  [ "$choice_count" -lt 2 ] || [ "$choice_count" -gt 5 ] || eligible=1
 
   local tsv="$STATE/procevent/collie-asks.tsv" prev_line prev_req prev_epoch prev_aid tmp
   if [ -f "$tsv" ]; then
     prev_line=$(awk -F'\t' -v id="$task_id" '$2 == id { print; exit }' "$tsv")
     if [ -n "$prev_line" ]; then
       IFS=$'\t' read -r prev_req _ prev_epoch prev_aid <<< "$prev_line"
-      [ "$prev_epoch" != "$hold_epoch" ] || return 0
+      [ "$eligible" = 0 ] || [ "$prev_epoch" != "$hold_epoch" ] || return 0
       collie_curl "$tok" --silent --connect-timeout 3 --max-time 5 -o /dev/null -X DELETE \
         "$url/api/client/ask/${prev_aid:-$prev_req}" >/dev/null 2>&1 || true
       tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-collie-tsv.XXXXXX") && awk -F'\t' -v id="$task_id" '$2 != id' "$tsv" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$tsv"
     fi
   fi
+
+  [ "$eligible" = 1 ] || return 0
 
   local req_id="fm-${task_id}-${hold_epoch}" payload resp_file http_code curl_rc=0 ask_id
   payload=$(printf '%s' "$choices_out" | python3 -I -c '
