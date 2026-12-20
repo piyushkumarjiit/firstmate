@@ -389,9 +389,53 @@ test_collie_arm_refuses_unbound_source() {
   pass "fm-procevent-collie arm refuses while collie-asks is unbound"
 }
 
+test_collie_ask_posts_option_labels_exactly_as_declared() {
+  # Oracle: the card option labels are the --choice labels the captain call declared,
+  # verbatim and in order; a stray line ending from the choices listing must not leak in.
+  local home body_file port_file srv_pid port tries=0
+  home=$(new_collie_home collie-labels)
+  body_file="$TMP_ROOT/collie-labels-post.json"
+  port_file="$TMP_ROOT/collie-labels.port"
+  python3 -I - "$body_file" "$port_file" <<'PY' &
+import http.server, json, sys
+body_path, port_path = sys.argv[1:3]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        b = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        with open(body_path, "wb") as f: f.write(b)
+        out = json.dumps({"id": "ask-1"}).encode()
+        self.send_response(201); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+with open(port_path, "w") as f: f.write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+  srv_pid=$!
+  # shellcheck disable=SC2064
+  trap "kill $srv_pid 2>/dev/null || true" RETURN
+  while [ ! -s "$port_file" ] && [ "$tries" -lt 40 ]; do sleep 0.1; tries=$((tries + 1)); done
+  [ -s "$port_file" ] || fail "label mock Collie server did not start"
+  port=$(cat "$port_file")
+  printf 'test-collie-token\n' > "$home/config/collie-token"
+  chmod 0600 "$home/config/collie-token"
+  printf 'http://127.0.0.1:%s\n' "$port" > "$home/config/collie-url"
+
+  run_captain "$home" hold call-labels --title "Pick a database" --reason "Which database?" \
+    --choice "pg=done:Postgres" --choice "lite=done:SQLite" --choice "later=release:Decide later" >/dev/null \
+    || fail "hold call-labels failed"
+  [ -s "$body_file" ] || fail "no Collie card was posted for call-labels"
+  python3 -I - "$body_file" <<'PY' || fail "posted option labels differ from the declared --choice labels"
+import json, sys
+labels = [o["label"] for o in json.load(open(sys.argv[1]))["options"]]
+assert labels == ["Postgres", "SQLite", "Decide later"], labels
+PY
+  pass "fm-collie-ask posts option labels exactly as the --choice labels declare"
+}
+
 test_captain_hold_records_and_reads_choices_with_close_mode
 test_collie_arm_refuses_unbound_source
 test_collie_ask_refuses_security_destructive_and_choiceless_holds
 test_collie_ask_posts_and_procevent_routes_done_vs_release_and_refuses_away_release
+test_collie_ask_posts_option_labels_exactly_as_declared
 
 echo "# fm-collie-cards.test.sh: all assertions passed"
