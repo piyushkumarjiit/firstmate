@@ -3567,6 +3567,27 @@ EOF
   pass "sync heals stale open gate when run already left gate"
 }
 
+test_sync_heal_note_does_not_claim_firstmate_responded() {
+  local tdir rc=0 st
+  ir_setup sync_note >/dev/null
+  tdir="$TMP_ROOT/sync_note"
+  cat > "$tdir/bin/no-mistakes" <<'EOF2'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-}" == "axi status" ]]; then
+  printf 'run:\n  status: running\n'
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+  deliver_env "$tdir" "$DELIVER" sync_note sync >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "sync failed when healing gate: $rc"
+  st=$(cat "$tdir/state/sync_note.status")
+  assert_contains "$st" "[key=gate-review]: stale gate healed by sync" "sync heal note names the sync heal"
+  assert_not_contains "$st" "firstmate responded" "sync heal must not claim a respond was sent"
+  assert_not_contains "$(cat "$tdir/data/sync_note/drive.log")" "firstmate responded" "sync heal drive log must not claim a respond"
+  pass "sync heal records a distinct note instead of a fake respond"
+}
+
 test_respond_approve_reason_validates_strips_and_logs() {
   local tdir sha dlog rc=0
   sha=$(ir_setup ar_test)
@@ -3694,4 +3715,5 @@ fm_test_run \
   test_respond_nonblocking_injects_wait_and_resolves_on_timeout \
   test_respond_sigterm_after_gate_departure_writes_resolved \
   test_sync_heals_stale_open_gate_after_interrupted_respond \
+  test_sync_heal_note_does_not_claim_firstmate_responded \
   test_respond_approve_reason_validates_strips_and_logs

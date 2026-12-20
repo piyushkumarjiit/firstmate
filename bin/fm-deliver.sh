@@ -1836,7 +1836,7 @@ for p in parts:
         run) run_id="${val%;}" ;;
         wait) wait_dur="${val%;}" ;;
         add-finding|add_finding) add_finding="${val%;}" ;;
-        ignore-reason|ignore_reason)
+        ignore-reason|ignore_reason|approve-reason|approve_reason)
           local nxt nxt_clean
           while (( i + 1 < ${#tokens[@]} )); do
             nxt="${tokens[$((i + 1))]}"
@@ -1852,28 +1852,14 @@ for p in parts:
             i=$((i + 1))
             val="${val} ${nxt}"
           done
-          ir_add_kv "${val%;}" || return 1
+          if [[ "${key,,}" == approve* ]]; then
+            ar_add_kv "${val%;}" || return 1
+          else
+            ir_add_kv "${val%;}" || return 1
+          fi
           ;;
         ignore-reasons-file|ignore_reasons_file)
           ir_read_reasons_file "${val%;}" || return 1
-          ;;
-        approve-reason|approve_reason)
-          local nxt nxt_clean
-          while (( i + 1 < ${#tokens[@]} )); do
-            nxt="${tokens[$((i + 1))]}"
-            [[ "$nxt" == *=* ]] && break
-            if [[ -z "$action" ]]; then
-              nxt_clean="${nxt%;}"
-              nxt_clean="${nxt_clean%,}"
-              nxt_clean="${nxt_clean%:}"
-              case "${nxt_clean,,}" in
-                approve|fix|skip|yes) break ;;
-              esac
-            fi
-            i=$((i + 1))
-            val="${val} ${nxt}"
-          done
-          ar_add_kv "${val%;}" || return 1
           ;;
         yes)
           echo "error: --yes is banned in fm-deliver.sh respond" >&2
@@ -1987,7 +1973,7 @@ resolve_open_gate_if_present() {
   open_gate_key_list=$(open_gate_keys "$sfile")
   [[ -n "$open_gate_key_list" ]] || return 0
 
-  local action="" findings="" ignore="" prev=""
+  local action="" findings="" ignore="" note_override="" prev=""
   for arg in "$@"; do
     case "$prev" in
       --action) action="$arg"; prev="" ;;
@@ -1998,6 +1984,7 @@ resolve_open_gate_if_present() {
           --action=*) action="${arg#*=}" ;;
           --findings=*) findings="${arg#*=}" ;;
           --ignore=*) ignore="${arg#*=}" ;;
+          --note=*) note_override="${arg#*=}" ;;
           --action|--findings|--ignore) prev="$arg" ;;
         esac
         ;;
@@ -2013,7 +2000,7 @@ resolve_open_gate_if_present() {
     details="ignore=$ignore"
   fi
 
-  local note="firstmate responded ${action:-action}"
+  local note="${note_override:-firstmate responded ${action:-action}}"
   if [[ -n "$details" ]]; then
     note="$note $details"
   fi
@@ -2135,7 +2122,7 @@ case "$SUBCMD" in
     ( cd "$WORKTREE" && no-mistakes axi sync "$@" ) || sync_rc=$?
     if [[ -f "$STATUS_FILE" && -n "$(open_gate_keys "$STATUS_FILE")" ]]; then
       if respond_run_left_gate "$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)" "$STATUS_FILE"; then
-        resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" || true
+        resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" "--note=stale gate healed by sync: run already left gate" || true
       fi
     fi
     exit "$sync_rc"
