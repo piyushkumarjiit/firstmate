@@ -1,0 +1,93 @@
+=== S1: supervisor-form respond (non-foreground) injects --wait 30s; wait elapses (nm rc=1) with run left gate -> gate resolved + watcher records next park
+respond exit=0
+--- status file:
+done [at=90]: committed 099b4e60b2aadb3b1b8576cf6ad5b0ead70bdaf7
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797802855] [key=gate-review]: firstmate responded approve
+--- nm calls:
+axi respond --action approve --wait 30s
+axi status
+axi status
+RESULT S1 watcher recorded gate-test park: yes
+
+=== S2: SIGTERM mid-respond after run left gate -> resolved + watcher records next park, exit 143
+respond exit=143
+--- status file:
+done [at=90]: committed 099b4e60b2aadb3b1b8576cf6ad5b0ead70bdaf7
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797802867] [key=gate-review]: firstmate responded fix findings=f1,f2
+--- nm calls:
+axi respond --action fix --findings f1,f2 --wait 30s
+axi status
+axi status
+--- drive log:
+2026-12-20T21:41:07Z [fm-deliver] respond interrupted (TERM) but the run left the answered gate; resolving it before exit
+2026-12-20T21:41:07Z [fm-deliver] Resolved gate 'gate-review': firstmate responded fix findings=f1,f2
+2026-12-20T21:41:07Z [fm-deliver] Run left the answered gate after respond was interrupted; watching it in background (PID 288342), logging to /tmp/fm-lab.9aNiFR/data/labtask/drive.log
+RESULT S2 watcher recorded gate-test park: yes
+
+=== S3 (adversarial): SIGTERM mid-respond while run still parked at gate -> gate left open
+respond exit=143
+--- status file:
+done [at=90]: committed 099b4e60b2aadb3b1b8576cf6ad5b0ead70bdaf7
+needs-decision [at=100] [key=gate-review]: f1, f2
+--- nm calls:
+axi respond --action approve --wait 30s
+axi status
+--- fm-deliver procs alive: 0
+2026-12-20T21:41:09Z [fm-deliver] respond interrupted (TERM); leaving the gate open
+RESULT S3 gate still open: yes
+
+=== S4a (adversarial): sync while still at gate-review -> no heal
+sync ok
+sync exit=0
+--- status file:
+done [at=90]: committed 099b4e60b2aadb3b1b8576cf6ad5b0ead70bdaf7
+needs-decision [at=100] [key=gate-review]: f1, f2
+--- nm calls:
+axi sync
+axi status
+RESULT S4a not healed: yes
+
+=== S4b: sync after run left gate -> heal note + watcher records next park
+sync ok
+sync exit=0
+--- status file:
+done [at=90]: committed 099b4e60b2aadb3b1b8576cf6ad5b0ead70bdaf7
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797802871] [key=gate-review]: stale gate healed by sync: run already left gate
+--- nm calls:
+axi sync
+axi status
+2026-12-20T21:41:11Z [fm-deliver] Resolved gate 'gate-review': stale gate healed by sync: run already left gate
+2026-12-20T21:41:11Z [fm-deliver] Run left the healed gate; watching it in background (PID 293001), logging to /tmp/fm-lab.9aNiFR/data/labtask/drive.log
+RESULT S4b watcher recorded gate-test park: yes
+
+=== S5: approve-reason flag + supervisor form, stripped before nm, logged as Ignored finding
+exit=0
+exit=0
+--- status file:
+done [at=90]: committed 099b4e60b2aadb3b1b8576cf6ad5b0ead70bdaf7
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797802872] [key=gate-review]: firstmate responded approve
+needs-decision [at=150] [key=gate-review]: f2
+needs-decision [at=1797802872] [key=gate-review]: unspecified findings
+resolved [at=1797802872] [key=gate-review]: firstmate responded approve
+--- nm calls:
+axi respond --action approve --wait 30s
+axi status
+axi status
+axi respond --action approve --wait 30s
+axi status
+2026-12-20T21:41:12Z [fm-deliver] Ignored finding 'f1' at gate 'gate-review' [at=1797802872] checked=verified class=sha: sha 099b4e60b2aadb3b1b8576cf6ad5b0ead70bdaf7
+2026-12-20T21:41:12Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797802872] checked=syntax class=count: count 0 callers
+
+=== S6 (adversarial): approve-reason with fix / with [fm-deliver] injection / with off policy
+error: --approve-reason requires --action approve (got 'fix')
+fix+approve-reason exit=1
+error: approve reason for 'f1' must not contain '[fm-deliver]'
+injection exit=1
+--- nm calls (expect none):
+off exit=0
+Ignored-finding lines under off: 0
+lab removed

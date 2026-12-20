@@ -1,0 +1,13 @@
+1..11
+ok - non-foreground respond injects --wait and resolves gate on wait timeout
+ok - SIGTERM during respond resolves open gate when run already left gate
+ok - sync heals stale open gate when run already left gate
+ok - sync heal records a distinct note instead of a fake respond
+ok - SIGTERM after gate departure keeps watching the run and records its next park
+ok - sync heal keeps watching the run and records its next park
+ok - approve-reason respects config/ignore-reasons off
+ok - approve-reason validates, strips before nm, and logs in IGNORED_RE format
+ok - flag-mode ignore-reason is stripped, verified, and logged
+ok - ignored finding is recorded when run left gate and falls back to gate unknown
+ok - ignored finding is not recorded when respond fails
+FM_TEST_COMPLETE
