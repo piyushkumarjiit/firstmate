@@ -352,6 +352,34 @@ test_wave_gate_counts_failure_when_an_unrelated_run_is_still_incomplete() {
   pass "wave gate counts a failed job even while an unrelated run is still incomplete"
 }
 
+test_wave_gate_waits_when_the_jobs_request_fails_for_an_in_progress_run() {
+  # Oracle: a transient forge API error says nothing about CI health. When the only
+  # run on the merge commit is still in_progress and its jobs request errors, the
+  # gate must wait (exit 3) and leave the failure counter untouched.
+  local home api_dir stub_bin charter rc
+  home=$(make_wave_home jobs-error)
+  api_dir="$TMP_ROOT/api-jobs-error"
+  stub_bin="$TMP_ROOT/bin-jobs-error"
+  seed_api_fixtures "$api_dir"
+  printf '{"workflow_runs":[{"id":503,"status":"in_progress"}]}\n' > "$api_dir/runs.json"
+  make_gh_stub "$stub_bin" "$api_dir"
+  charter="$TMP_ROOT/charter-jobs-error.md"
+  printf 'Jobs error charter\n' > "$charter"
+  run_captain "$home" hold charter-e --title "Approve charter" --reason "Sign" >/dev/null
+  run_captain "$home" answer charter-e --decision-file "$charter" >/dev/null
+  (cd "$home" && tasks-axi add w1-e "PR" --repo app) >/dev/null
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-e.meta"
+  (cd "$home" && tasks-axi add w2-e "Next" --repo app --blocked-by w1-e) >/dev/null
+
+  rc=0
+  PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-e --job acceptance-e2e \
+    --wave-tasks w1-e --next-tasks w2-e >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 3 ] || fail "jobs-request error on an in-progress run should exit 3, got $rc"
+  [ ! -s "$home/state/wave-gate-app-w1.failures" ] || fail "jobs-request error advanced the failure counter"
+  pass "wave gate waits when the jobs request fails for an in-progress run"
+}
+
 test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api
 test_wave_gate_finds_required_job_on_a_later_jobs_page
 test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit
@@ -359,5 +387,6 @@ test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures
 test_wave_gate_unblocks_a_next_task_that_was_really_blocked_by_the_wave
 test_wave_gate_waits_without_counting_failure_while_ci_is_pending
 test_wave_gate_counts_failure_when_an_unrelated_run_is_still_incomplete
+test_wave_gate_waits_when_the_jobs_request_fails_for_an_in_progress_run
 
 echo "# fm-wave-gate.test.sh: all assertions passed"
