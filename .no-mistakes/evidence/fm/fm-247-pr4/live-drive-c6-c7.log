@@ -1,0 +1,87 @@
+
+=== C6.0 mock Collie server on 127.0.0.1 (synthetic) ===
+port=37351
+
+=== C6.1 no token: card-eligible hold posts nothing (live activation stays off) ===
+hold rc=0
+{"posts": [], "deletes": []}
+
+=== C6.2 token minted: hold with 2 choices posts a card ===
+hold rc=0
+{"posts": ["fm-dec-b-1797744021-6b6d1d63b5bb"], "deletes": []}
+{"question": "Which window for the deploy?", "options": [{"label": "Morning"}, {"label": "Evening"}], "requestId": "fm-dec-b-1797744021-6b6d1d63b5bb", "details": "Which window for the deploy?"}
+TSV:
+fm-dec-b-1797744021-6b6d1d63b5bb	dec-b	1797744021	ask-1
+tsv mode=600
+
+=== C6.3 security-destructive hold with choices: no card ===
+hold rc=0
+{"posts": ["fm-dec-b-1797744021-6b6d1d63b5bb"], "deletes": []}
+choices(dec-sec)=[]
+
+=== C6.4 phone answer: tap option 1 on dec-b card -> poll -> answers -> hold settled ===
+poll rc=0
+{"requestId": "fm-dec-b-1797744021-6b6d1d63b5bb", "taskId": "dec-b", "askId": "ask-1", "state": "answered", "answer": {"choice": "option", "option": 1}, "choices": [{"id": "am", "mode": "done", "label": "Morning"}, {"id": "pm", "mode": "release", "label": "Evening"}]}
+answers rows: dec-b	am	Morning	done
+closed: dec-b
+answers: closed=1 skipped=0
+answers rc=0
+TSV after:
+  hold_reason: "fm-hold-v1:V2hpY2ggd2luZG93IGZvciB0aGUgZGVwbG95Pw=="
+  hold_kind: captain
+  hold_until: "-"
+  body: "Resolution recorded by fm-captain-hold.\nDecision digest: ce359d527c967ad86dae6e6c1e2394a5e1c422e2698cabb16842663683756397\nResolution mode: answered\n\nCaptain decision:\nCaptain answered this call through collie-asks.\nTask: dec-b\nAnswer: am\nAnswer as shown to the captain: Morning\n\nCaptain choice: am=done:Morning\nCaptain choice: pm=release:Evening"
+
+=== C6.5 answer in session -> Collie card retired (DELETE) and TSV row removed ===
+TSV before:
+fm-dec-c-1797744046-6c8091ce1ee3	dec-c	1797744046	ask-2
+{"posts": ["fm-dec-b-1797744021-6b6d1d63b5bb", "fm-dec-c-1797744046-6c8091ce1ee3"], "deletes": []}
+answer rc=0
+TSV after:
+{"posts": ["fm-dec-b-1797744021-6b6d1d63b5bb", "fm-dec-c-1797744046-6c8091ce1ee3"], "deletes": ["ask-2"]}
+
+=== C6.6 adversarial: typed free-text reply on a card does not close hold ===
+poll rc=0
+answers rows: []
+dec-d still open? yes
+
+=== C7.0 gh stub (logs every call) + charter + wave tasks ===
+
+=== C7.1 no Actions run yet -> pending exit 3, counter untouched ===
+fm-wave-gate: waiting: no Actions runs yet for head_sha=abc123; retry later
+rc=3 failures=none
+
+=== C7.2 job in_progress -> pending exit 3 (twice), counter untouched, no hold ===
+fm-wave-gate: waiting: CI job 'e2e' has not completed on abc123; retry later
+rc=3 failures=none
+fm-wave-gate: waiting: CI job 'e2e' has not completed on abc123; retry later
+rc=3 failures=none
+w2-a held? no
+
+=== C7.3 adversarial: failed job + unrelated waiting run -> failure exit 1 (not masked as pending) ===
+fm-wave-gate: CI job 'e2e' did not succeed on abc123
+rc=1 failures=1
+
+=== C7.4 second failure -> exit 2 and captain hold on first next task ===
+fm-wave-gate: CI job 'e2e' did not succeed on abc123
+rc=2 failures=2
+w2-a held? yes
+
+=== C7.5 CI green -> pass exit 0, next task unblocked, receipt written ===
+passed: app/w1 (abc123)
+rc=0 failures=0
+passed_at=2026-12-20T05:21:26Z
+project=app
+wave=w1
+last_merge_sha=abc123
+job=e2e
+  blocked: no
+  blocked_by: none
+
+=== C7.6 never merges: every gh call issued by the gate ===
+api --paginate repos/org/app/actions/runs/7/jobs?per_page=100
+api --paginate repos/org/app/actions/runs/8/jobs?per_page=100
+api --paginate repos/org/app/actions/runs?head_sha=abc123&per_page=100
+api repos/org/app/compare/base0...abc123
+api repos/org/app/pulls/10
+no merge or write API calls

@@ -1,0 +1,7 @@
+ok - fm-captain-hold records, validates, and reads --choice <id>=<mode>:<label>
+ok - fm-procevent-collie arm refuses while collie-asks is unbound
+ok - fm-collie-ask refuses silently when token missing, security-destructive, or choiceless
+fm-procevent-collie: warning: ask ask-999 for call-ghost returned HTTP 404; no longer tracking it
+ok - fm-collie-ask posts, retires on re-hold, and fm-procevent-collie routes done vs release
+ok - fm-collie-ask posts option labels exactly as the --choice labels declare
+# fm-collie-cards.test.sh: all assertions passed

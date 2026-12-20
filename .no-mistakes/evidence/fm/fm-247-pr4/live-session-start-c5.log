@@ -1,0 +1,10 @@
+### A: away entered WITHOUT ntfy -> hold-for-return only
+enter rc=0
+68:   That wake is automatic supervision, not the captain's return: drain and handle it under the away posture, and never run the return from it.
+119:present - away posture recorded at 2026-12-20T05:21:46Z (hold-for-return only; bin/fm-afk-contract.sh readback for the mandate); no daemon runs, the ordinary supervision session continues.
+### B: ntfy configured, away entered -> digest reads back reach_announced
+enter rc=0
+reach_channels=ntfy
+reach_announced=ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone.
+68:   That wake is automatic supervision, not the captain's return: drain and handle it under the away posture, and never run the return from it.
+119:present - away posture recorded at 2026-12-20T05:22:10Z (ntfy phone paging is active; decisions, reviews and urgent alerts reach your phone.; bin/fm-afk-contract.sh readback for the mandate); no daemon runs, the ordinary supervision session continues.
