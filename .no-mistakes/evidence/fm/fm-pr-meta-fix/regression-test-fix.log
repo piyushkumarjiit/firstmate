@@ -1,0 +1,4 @@
+ok - pr_open= and valid pr_open_head= after pr= parse
+ok - invalid pr_open_head= after pr= is refused
+ok - unrelated unknown and disallowed lines after pr= are refused
+# all fm-pr-meta-identity tests passed

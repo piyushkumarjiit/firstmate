@@ -1,0 +1,29 @@
+== arm: fm-pr-check.sh task-a https://github.com/o/r/pull/1
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-a.check.sh
+arm rc=0
+== state/task-a.meta
+window=firstmate:fm-task-a
+endpoint_task_id=task-a
+worktree=/tmp/fm-lab.TYgymJ/wt
+kind=ship
+pr=https://github.com/o/r/pull/1
+pr_head=b2b64b85953cf722197a801f76eecf113a463112
+control_relaunch_tx=114614.20261024T230110Z.26328
+pr_open=https://github.com/o/r/pull/2
+pr_open_head=b2b64b85953cf722197a801f76eecf113a463112
+== fm-watch.sh one check sweep (forge reports MERGED)
+check: rejected unauthenticated state checks: /tmp/fm-lab.TYgymJ/state/task-a.check.sh
+watch rc=0
+== watch stderr (tail)
+== poll artifacts left
+task-a.check.sh
+task-a.meta
+task-a.pr-poll
+task-a.pr-poll-registration
