@@ -567,7 +567,7 @@ load_fqd_snapshot() {
     .accounts[]
     | select(.provider == "antigravity" and .source == "local_linux" and ($host == "" or .linuxHost == $host))
     | (.fetchedAt | to_ep) as $fep
-    | select($max_age == 0 or ((if .ageSeconds != null then (.ageSeconds | tonumber? // 0) elif $fep > 0 then ($now - $fep) else 0 end) <= $max_age))
+    | select($max_age == 0 or ((if .ageSeconds != null then (.ageSeconds | tonumber? // null) elif $fep > 0 then ($now - $fep) else null end) as $age | $age != null and $age <= $max_age))
     | .linuxUser as $u
     | (if (.operational == true and .status == "ok" and .hold == null and .advisoryCooldown == null) then 1 else 0 end) as $elig
     | ([.availableModels[]? | if type == "string" then . else (.id // .modelId // .name // empty) end] | join(",")) as $mods
@@ -2286,9 +2286,14 @@ CATALOG_DRIFT_RE='invalid model selection .*not recognized'
 RETRIED_AFTER_QUOTA=0
 RETRIED_AFTER_DRIFT=0
 STDIN_BUF=""
-if [[ ! -t 0 && "$IS_INTERACTIVE" -eq 0 && "${AGY_ARGS[0]:-}" != models ]]; then
-  STDIN_BUF=$(mktemp)
-  cat > "$STDIN_BUF"
+if [[ ! -t 0 && "$IS_INTERACTIVE" -eq 0 ]]; then
+  for a in "${AGY_ARGS[@]}"; do
+    if [[ "$a" == --input-format || "$a" == --input-format=* ]]; then
+      STDIN_BUF=$(mktemp)
+      cat > "$STDIN_BUF"
+      break
+    fi
+  done
 fi
 MAX_ATTEMPTS=$(( ${#GPRO_USERS[@]} + 2 ))
 ATTEMPT=0

@@ -3217,8 +3217,9 @@ test_shared_state_dir_resolver_consistent_and_operator_only_mode() {
     grep -q "fm-agy-pool-provision.sh" <<<"$out" || fail "$entry: expected setup hint on unwritable state dir: $out"
   done
   chmod 0755 "$sys_dir"
-  rc=0; out=$("${envs[@]}" bash "$ROOT/bin/fm-deliver.sh" --help 2>&1) || rc=$?
-  [ "$rc" -eq 0 ] || fail "fm-deliver must start against a writable system state dir ($rc): $out"
+  out=$("${envs[@]}" bash "$ROOT/bin/fm-deliver.sh" --help 2>&1)
+  grep -q '^Usage: ' <<<"$out" || fail "fm-deliver must start against a writable system state dir: $out"
+  ! grep -q 'Pool state directory' <<<"$out" || fail "fm-deliver refused a writable system state dir: $out"
 
   # Pool writes state/models files with 0644 (never 0666)
   local fx
@@ -3233,6 +3234,54 @@ EOF
   [ "$(stat -c %a "$fx/state/gpro1.state.json")" = "644" ] || fail "state.json must be 0644, got $(stat -c %a "$fx/state/gpro1.state.json")"
   [ "$(stat -c %a "$fx/state/gpro1.models.json")" = "644" ] || fail "models.json must be 0644, got $(stat -c %a "$fx/state/gpro1.models.json")"
   pass "shared state-dir resolver is consistent, fails closed when unwritable, migrates legacy state, and writes 0644"
+}
+
+test_fqd_max_age_treats_unknown_age_as_missing_and_holds_floor() {
+  local fdir max_age
+  for max_age in 300 0; do
+    fdir=$(make_fqd_pool_fixture "fqd_unknown_age_$max_age" "gpro1,gpro2")
+    cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"windows":[{"id":"gemini_weekly","remainingPct":90,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]},
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro2","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":"unknown","fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":90,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+    FM_TEST_USAGE_PCT_gpro1=10 FM_TEST_USAGE_PCT_gpro2=10 \
+      FM_AGY_FQD_MAX_AGE=$max_age run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+    if [ "$max_age" -gt 0 ]; then
+      [ "$FQD_RC" -eq 75 ] || fail "FQD readings of unknown age must count as missing under a max age (exit 75), got $FQD_RC: $FQD_ERR"
+      [ ! -s "$fdir/agy_calls.log" ] || fail "no agy call should run when unknown-age FQD readings fall back to live <=15%"
+    else
+      [ "$FQD_RC" -eq 0 ] || fail "with max age off, the FQD reading routes as before, got $FQD_RC: $FQD_ERR"
+    fi
+  done
+  pass "fm-agy-fqd-max-age treats FQD readings of unknown age as missing so the 15% floor holds"
+}
+
+test_noninteractive_prompt_without_input_format_does_not_block_on_open_stdin() {
+  local fdir rc=0 writer
+  fdir=$(make_fqd_pool_fixture open_stdin "gpro1")
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  mkfifo "$fdir/stdin.fifo"
+  sleep 30 > "$fdir/stdin.fifo" &
+  writer=$!
+  (cd "$fdir" && TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf" \
+    AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" \
+    FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=auto \
+    FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162" \
+    FM_AGY_FQD_CONF="/nonexistent" FM_AGY_FQD_CACERT="/nonexistent" \
+    FM_TEST_FQD_JSON="$fdir/fqd.json" FM_TEST_AGY_LOG="$fdir/agy_calls.log" \
+    timeout 15 bash "$POOL" --model gemini-4-hydrogen-high -p hello <"$fdir/stdin.fifo" >"$fdir/out.log" 2>&1) || rc=$?
+  kill "$writer" 2>/dev/null || true
+  [ "$rc" -ne 124 ] || fail "a -p call without --input-format blocked on an open stdin: $(cat "$fdir/out.log")"
+  [ -s "$fdir/agy_calls.log" ] || fail "agy did not start for a -p call with an open stdin (rc=$rc)"
+  pass "a non-interactive -p call without --input-format does not buffer or block on an open stdin"
 }
 
 test_usage_log_readers_tolerate_truncated_jsonl_line() {
@@ -3481,4 +3530,6 @@ fm_test_run \
   test_usage_log_readers_tolerate_truncated_jsonl_line \
   test_catalog_drift_rotates_noninteractive_call_and_filters_fqd_and_live_catalogs \
   test_is_authenticated_uses_home_base_override \
-  test_fqd_max_age_treats_stale_reading_as_missing_and_holds_floor
+  test_fqd_max_age_treats_stale_reading_as_missing_and_holds_floor \
+  test_fqd_max_age_treats_unknown_age_as_missing_and_holds_floor \
+  test_noninteractive_prompt_without_input_format_does_not_block_on_open_stdin

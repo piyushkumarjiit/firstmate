@@ -1540,8 +1540,7 @@ SH
   pass "fm-spawn: FQD fallback waiting marker extends wait under FM_AGY_SELECT_TIMEOUT and fails distinctly"
 }
 
-test_agy_fqd_fallback_wait_stops_on_pool_selection_error
-test_agy_start_failure_persists_redacted_last_pane_and_busy_verdict() {
+test_agy_fqd_fallback_wait_stops_on_pool_selection_error() {
   local id rec out rc real_tmux start elapsed
   id="agy-fqd-wait-err-$$"
   rec=$(make_agy_spawn_case fqdwaiterr "$id")
