@@ -118,17 +118,23 @@ for p in pages(sys.stdin.read()):
 ci_pending() { printf 'fm-wave-gate: waiting: %s; retry later\n' "$1" >&2; exit 3; }
 [ -n "$runs" ] || ci_pending "no Actions runs yet for head_sha=$last_merge_sha"
 
-job_state=missing
+job_state=missing run_incomplete=0
 while read -r rid run_status <&3; do
   jobs_json=$(fm_gh_exec "$CONFIG" "$PROJECT" gh api --paginate "repos/$target_repo/actions/runs/$rid/jobs?per_page=100" 2>/dev/null) || continue
   run_job=$(printf '%s' "$jobs_json" | python3 -I -c "$JSON_PAGES_PY"'
 js = [j for p in pages(sys.stdin.read()) for j in p.get("jobs") or [] if j.get("name") == sys.argv[1]]
 if any(j.get("status") == "completed" and j.get("conclusion") == "success" for j in js): print("success")
-elif any(j.get("status") != "completed" for j in js) or (not js and sys.argv[2] != "completed"): print("pending")
-else: print("failed")' "$JOB_NAME" "$run_status" 2>/dev/null || true)
-  [ "$run_job" != success ] || { job_state=success; break; }
-  [ "$run_job" != pending ] || job_state=pending
+elif any(j.get("status") != "completed" for j in js): print("pending")
+elif js: print("failed")
+else: print("missing")' "$JOB_NAME" 2>/dev/null || true)
+  case "$run_job" in
+    success) job_state=success; break ;;
+    pending) job_state=pending ;;
+    failed) [ "$job_state" = pending ] || job_state=failed ;;
+    *) [ "$run_status" = completed ] || run_incomplete=1 ;;
+  esac
 done 3<<< "$runs"
+[ "$job_state" != missing ] || [ "$run_incomplete" -eq 0 ] || job_state=pending
 [ "$job_state" != pending ] || ci_pending "CI job '$JOB_NAME' has not completed on $last_merge_sha"
 [ "$job_state" = success ] || record_failure "CI job '$JOB_NAME' did not succeed on $last_merge_sha"
 

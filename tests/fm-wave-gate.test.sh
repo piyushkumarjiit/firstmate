@@ -44,6 +44,9 @@ if [ "\${1:-}" = "api" ]; then
     "repos/org/app/actions/runs?head_sha="*)
       cat "$state_dir/runs.json"
       ;;
+    repos/org/app/actions/runs/502/jobs*)
+      cat "$state_dir/jobs-502.json"
+      ;;
     repos/org/app/actions/runs/501/jobs*)
       cat "$state_dir/jobs.json"
       if [ "\$paginate" = 1 ] && [ -f "$state_dir/jobs-page2.json" ]; then
@@ -318,11 +321,43 @@ test_wave_gate_waits_without_counting_failure_while_ci_is_pending() {
   pass "wave gate waits (exit 3) without counting queued, in-progress, or missing CI runs as failures"
 }
 
+test_wave_gate_counts_failure_when_an_unrelated_run_is_still_incomplete() {
+  # Oracle: the gate is about the named --job. A completed acceptance-e2e with
+  # conclusion=failure is a real CI failure even when another workflow run on the
+  # same commit (for example a deploy waiting for environment approval, status
+  # "waiting") has no such job. Exit 1 and a counter of 1, not a pending exit 3.
+  local home api_dir stub_bin charter rc
+  home=$(make_wave_home unrelated-pending)
+  api_dir="$TMP_ROOT/api-unrelated-pending"
+  stub_bin="$TMP_ROOT/bin-unrelated-pending"
+  seed_api_fixtures "$api_dir"
+  printf '{"workflow_runs":[{"id":502,"status":"waiting"},{"id":501,"status":"completed"}]}\n' > "$api_dir/runs.json"
+  printf '{"jobs":[{"name":"deploy","status":"waiting","conclusion":null}]}\n' > "$api_dir/jobs-502.json"
+  printf '{"jobs":[{"name":"acceptance-e2e","status":"completed","conclusion":"failure"}]}\n' > "$api_dir/jobs.json"
+  make_gh_stub "$stub_bin" "$api_dir"
+  charter="$TMP_ROOT/charter-unrelated-pending.md"
+  printf 'Unrelated pending charter\n' > "$charter"
+  run_captain "$home" hold charter-u --title "Approve charter" --reason "Sign" >/dev/null
+  run_captain "$home" answer charter-u --decision-file "$charter" >/dev/null
+  (cd "$home" && tasks-axi add w1-u "PR" --repo app) >/dev/null
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-u.meta"
+  (cd "$home" && tasks-axi add w2-u "Next" --repo app --blocked-by w1-u) >/dev/null
+
+  rc=0
+  PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-u --job acceptance-e2e \
+    --wave-tasks w1-u --next-tasks w2-u >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "failed job beside an unrelated incomplete run should exit 1, got $rc"
+  [ "$(tr -dc '0-9' < "$home/state/wave-gate-app-w1.failures")" = 1 ] || fail "failure counter should be 1"
+  pass "wave gate counts a failed job even while an unrelated run is still incomplete"
+}
+
 test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api
 test_wave_gate_finds_required_job_on_a_later_jobs_page
 test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit
 test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures
 test_wave_gate_unblocks_a_next_task_that_was_really_blocked_by_the_wave
 test_wave_gate_waits_without_counting_failure_while_ci_is_pending
+test_wave_gate_counts_failure_when_an_unrelated_run_is_still_incomplete
 
 echo "# fm-wave-gate.test.sh: all assertions passed"
