@@ -1,0 +1,3 @@
+released task-x1: 0 agy process(es)
+ok - force teardown on a captain-held task retains its --pr stamp without running the forge merge-state check
+rc=0

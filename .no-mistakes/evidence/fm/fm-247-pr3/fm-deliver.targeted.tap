@@ -1,0 +1,5 @@
+1..2
+ok - fm-deliver exports FM_HOME into the no-mistakes pipeline environment
+ok - classify_blocker marks at-risk-commit refusal as custody, never quota
+FM_TEST_COMPLETE
+rc=0

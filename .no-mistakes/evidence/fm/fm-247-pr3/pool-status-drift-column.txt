@@ -1,0 +1,13 @@
+$ bin/fm-agy-pool.sh --status   # gpro1 has one active + one expired drift entry; usage log ends with a truncated JSONL line
+limits: 2 hydrogen and 2 neon accounts in use at once, 3 agents per account (<lab>/gpro-limits.conf)
+ACCOUNT     STATUS         REMAINING        RESET_AT               CHECKED_AT                 CATALOG_TIER       AGENTS   DRIFT_COOLDOWN
+gpro1       MISSING_USER   80%              2026-12-19T15:00:00Z   2026-12-19T10:00:00Z       unknown            0/3      gemini-4-neon(7000s)
+gpro2       MISSING_USER   unknown          unknown                unknown                    unknown            0/3      none
+rc=0
+
+$ same on base commit 712527b8 (before change)
+limits: 2 hydrogen and 2 neon accounts in use at once, 3 agents per account (<lab>/gpro-limits.conf)
+ACCOUNT     STATUS         REMAINING        RESET_AT               CHECKED_AT                 CATALOG_TIER       AGENTS
+gpro1       MISSING_USER   unknown          unknown                unknown                    unknown            0/3
+gpro2       MISSING_USER   unknown          unknown                unknown                    unknown            0/3
+rc=0

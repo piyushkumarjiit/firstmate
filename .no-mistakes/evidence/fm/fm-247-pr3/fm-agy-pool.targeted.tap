@@ -1,0 +1,18 @@
+1..12
+ok - shared state-dir resolver is consistent, fails closed when unwritable, migrates legacy state, and writes 0644
+gpro1       READY          75%              2026-12-20T00:00:00Z   2026-12-17T01:00:00+00:00  unknown            0/3      none
+gpro2       READY          62%              2026-12-20T00:00:00Z   2026-12-17T02:00:00+00:00  unknown            0/3      none
+ok - usage log readers tolerate truncated JSONL lines without aborting
+gpro1       READY          90%              2026-12-27T03:22:10Z   2026-12-19T21:22:14-06:00  reserved (neon)    0/3      gemini-4-neon-medium(7188s)
+ok - catalog drift rotates non-interactive calls, filters FQD and live catalogs, shows in --status, and never rotates pinned calls
+ok - is_authenticated uses pool_user_home with FM_AGY_HOME_BASE override
+ok - fm-agy-fqd-max-age treats stale FQD readings as missing so the 15% floor holds
+ok - fm-agy-fqd-max-age treats FQD readings of unknown age as missing so the 15% floor holds
+ok - a non-interactive -p call without --input-format does not buffer or block on an open stdin
+ok - stdin prompt is replayed to the next account after a quota rotation
+ok - FQD ranks stale-but-known accounts first and treats an empty account list as unavailable
+ok - FQD happy-path selects highest quota with zero live /usage calls and no live-query.lock
+ok - --status subcommand reads usage log without network or agy invocation
+ok - --conversation pins the call to the owning account and exits 75 when that account is exhausted
+FM_TEST_COMPLETE
+rc=0

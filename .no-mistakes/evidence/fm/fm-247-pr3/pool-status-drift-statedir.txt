@@ -1,0 +1,26 @@
+$ bin/fm-agy-pool.sh status   # gpro1 has an active drift cooldown, usage log ends in a truncated JSONL line
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] ERROR: No eligible account in <lab>/pool.conf for model 'default' above 0% remaining quota.
+rc=75
+
+$ ls -l state dir after status
+775 <lab>/state
+664 <lab>/state/gpro1.drift.json
+644 <lab>/state/select.lock
+
+$ FM_AGY_SYSTEM_STATE_DIR=<read-only dir> bin/fm-agy-pool.sh status   # provisioned dir not writable -> fail closed
+[fm-agy-pool] ERROR: Pool state directory '<lab>/ro' exists but is not writable by agentic; run 'sudo bin/fm-agy-pool-provision.sh' to fix operator ownership and permissions.
+rc=1
+
+$ FM_AGY_SYSTEM_STATE_DIR=<operator dir>, legacy /tmp-style dir has state -> one-time migration at 0644
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] ERROR: No eligible account in <lab>/pool.conf for model 'default' above 0% remaining quota.
+rc=75
+775 <lab>/sys
+644 <lab>/sys/gpro1.state.json
+644 <lab>/sys/select.lock
+.
+..
+.legacy-migrated
+gpro1.state.json
+select.lock
