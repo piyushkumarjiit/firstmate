@@ -756,7 +756,7 @@ acknowledged_handback() {  # [extra output lines]; returns only when disabled
   printf '%s\n' "$GEN" > "$tmp" && mv -f "$tmp" "$STATE/.supervision-handoff-pending" || exit 1
   if ! fm_wake_append check "supervision-handoff:$GEN" \
     "check: supervision-handoff - the host handed supervision to main; drain, handle, and acknowledge this hand-back" \
-    || ! fm_recovery_marker_publish "$STATE/.watcher-down" downtime >/dev/null; then
+    || ! fm_recovery_marker_handback "$STATE/.watcher-down" >/dev/null; then
     emit "$@" 'supervision-host: the acknowledged hand-back could not be recorded'
     exit 1
   fi

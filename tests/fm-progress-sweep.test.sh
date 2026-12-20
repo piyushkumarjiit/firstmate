@@ -373,6 +373,12 @@ full_lane_env() {
     "FM_FAKE_CREW_STATE_lane3=state: working · source: pane · busy"
 }
 
+source_watch() {  # [watch_path]
+  local watch=${1:-$WATCH}
+  # shellcheck source=bin/fm-watch.sh
+  . "$watch"
+}
+
 test_sweep_full_lane_capacity_is_a_reason() {
   local home out line envs=()
   home=$(make_home pred-lanes-full)
@@ -385,8 +391,7 @@ test_sweep_full_lane_capacity_is_a_reason() {
     export PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
       FM_CREW_STATE_BIN="$home/fakebin/fm-crew-state.sh"
     export "${envs[@]}"
-    # shellcheck source=bin/fm-watch.sh
-    . "$WATCH"
+    source_watch
     progress_orphans_enqueue
     [ "$?" -eq 1 ] || { printf 'heartbeat found an orphan: %s\n' "$PROGRESS_ORPHAN_REASON"; exit 1; }
   ) || fail "the heartbeat must stay silent for a home at its lane cap"
@@ -418,8 +423,7 @@ settle_status_history() {  # <home>
   done
   (
     export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
-    # shellcheck source=bin/fm-watch.sh
-    . "$WATCH"
+    source_watch
     heartbeat_scan_finds_actionable || :
     mark_all_captain_relevant_surfaced
   ) >/dev/null 2>&1 || fail "could not record the status history as surfaced"
@@ -469,8 +473,7 @@ test_heartbeat_requeue_skips_unacknowledged_orphan() {
   reason=$(
     export PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
       FM_CREW_STATE_BIN="$home/fakebin/fm-crew-state.sh"
-    # shellcheck source=bin/fm-watch.sh
-    . "$WATCH"
+    source_watch
     progress_orphans_enqueue || exit $?
     printf '%s\n' "$PROGRESS_ORPHAN_REASON"
   ) || fail "the heartbeat sweep must still report a still-orphaned item"
@@ -515,8 +518,7 @@ test_heartbeat_bounds_a_hung_sweep() {
   start=$(date +%s)
   reason=$(
     export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_PROGRESS_SWEEP_TIMEOUT_SECS=2
-    # shellcheck source=bin/fm-watch.sh
-    . "$home/bin/fm-watch.sh"
+    source_watch "$home/bin/fm-watch.sh"
     progress_orphans_enqueue || exit $?
     printf '%s\n' "$PROGRESS_ORPHAN_REASON"
   ) || fail "a hung sweep must still wake the heartbeat"
@@ -553,6 +555,22 @@ test_heartbeat_sweep_is_off_without_the_switch() {
   pass "without config/progress-sweep the heartbeat raises no progress-orphan wake"
 }
 
+test_sweep_queued_with_fresh_meta_is_spawning_grace_and_stale_meta_orphans() {
+  local home out
+  home=$(make_home pred-spawning-grace)
+  axi "$home" add spawning-row "Spawning unit" --repo demo
+  axi "$home" add stale-queued "Stale queued unit" --repo demo
+  printf 'kind=ship\n' > "$home/state/spawning-row.meta"
+  printf 'kind=ship\n' > "$home/state/stale-queued.meta"
+  touch -d '2 hours ago' "$home/state/stale-queued.meta"
+  out=$(run_sweep "$home") || fail "sweep failed: $out"
+  assert_equals "progressing spawning-grace" "$(row_of "$out" spawning-row)" \
+    "a Queued row with a fresh state/<id>.meta must emit progressing spawning-grace"
+  assert_equals "orphan queued-ready" "$(row_of "$out" stale-queued)" \
+    "a Queued row with a stale state/<id>.meta past GRACE must still emit orphan queued-ready"
+  pass "sweep: Queued row with fresh meta is spawning-grace while stale meta orphans"
+}
+
 fm_test_run \
   test_sweep_flags_oct31_dead_worker_and_unlanded_work \
   test_sweep_paused_held_blocked_rows_have_reasons \
@@ -571,4 +589,5 @@ fm_test_run \
   test_heartbeat_requeue_skips_unacknowledged_orphan \
   test_heartbeat_absorbs_paused_held_blocked_rows \
   test_heartbeat_bounds_a_hung_sweep \
-  test_heartbeat_sweep_is_off_without_the_switch
+  test_heartbeat_sweep_is_off_without_the_switch \
+  test_sweep_queued_with_fresh_meta_is_spawning_grace_and_stale_meta_orphans

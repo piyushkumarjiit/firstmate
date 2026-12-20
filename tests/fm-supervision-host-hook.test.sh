@@ -749,6 +749,117 @@ test_acknowledged_handoff_succeeds_when_fm_home_is_unexported() {
   pass "host+hook: acknowledged hand-back succeeds when FM_HOME is set only as a shell variable"
 }
 
+test_handoff_retry_defaults_herdr_session_when_unset() {
+  local home doorbell record
+  home=$(make_primary_home handoff-herdr-default-session)
+  : > "$home/config/supervision-handoff-ack"
+  printf '❯ \n' > "$home/screen"
+  printf 'idle\n' > "$home/herdr-status"
+  cat > "$home/fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+set -u
+lock_pid() { cat "$FM_HOME/state/.lock"; }
+agent_status() { cat "$FM_HOME/herdr-status" 2>/dev/null || printf 'idle\n'; }
+arg_value() {
+  local flag=$1
+  shift
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "$flag" ]; then printf '%s\n' "$2"; return 0; fi
+    shift
+  done
+  return 1
+}
+case "${1:-}" in
+  status)
+    printf '{"server":{"running":true}}\n' ;;
+  agent)
+    [ "${2:-}" = get ] || exit 1
+    printf '{"result":{"agent":{"agent":"claude","agent_status":"%s","agent_session":{"agent":"claude"}}}}\n' "$(agent_status)" ;;
+  pane)
+    case "${2:-}" in
+      process-info)
+        pane=$(arg_value --pane "$@") || exit 1
+        fg=$(ps -o pgid= -p "$(lock_pid)" 2>/dev/null | tr -d ' ')
+        printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"claude","argv0":"claude"}]}}}\n' \
+          "$pane" "$(lock_pid)" "$fg" "$(lock_pid)" ;;
+      read) cat "$FM_HOME/screen" ;;
+      send-text)
+        shift 3
+        text=$1
+        sess=$(arg_value --session "$@") || sess=missing
+        printf 'session=%s send-text %s\n' "$sess" "$text" >> "$FM_HOME/submits"
+        printf '❯ %s\n' "$text" > "$FM_HOME/screen" ;;
+      send-keys)
+        shift 3
+        key=$1
+        sess=$(arg_value --session "$@") || sess=missing
+        printf 'session=%s send-keys %s\n' "$sess" "$key" >> "$FM_HOME/submits"
+        [ "$key" != enter ] || { printf 'working\n' > "$FM_HOME/herdr-status"; printf '❯ \n' > "$FM_HOME/screen"; } ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+exit 0
+SH
+  chmod +x "$home/fakebin/herdr"
+  (
+    unset HERDR_SESSION
+    HERDR_ENV=1 HERDR_PANE_ID=w1:p1 \
+      FM_SUPERVISION_HANDOFF_RETRY_SECONDS=1 start_hook_session "$home"
+  )
+  turn_end "$home"
+  wait_until 150 watcher_live "$home" || fail "herdr default session: no initial watcher"
+  append_status "$home" 'which export format?' needs-decision
+  wait_until_deadline 60 hook_exited "$home" || fail "herdr default session: no hand-back"
+  wait_until 150 grep -q $'\tretry\t.*\tempty$' "$home/state/.supervision-handoff.log" \
+    || fail "herdr default session: doorbell did not deliver when HERDR_SESSION was unset: $(cat "$home/state/.supervision-handoff.log" 2>/dev/null)"
+  assert_re '^session=default send-text ' "$home/submits" "herdr default session: expected --session default"
+  doorbell=$(grep 'send-text ' "$home/submits" | head -1)
+  record=$(printf '%s\n' "$doorbell" | grep -o '/[^ ]*/operational-inbox/[^ ]*\.msg')
+  [ -n "$record" ] && [ -f "$record" ] || fail "herdr default session: no durable operational record"
+  stop_home_processes "$home"
+  pass "host+hook: hand-back retry defaults HERDR_SESSION to default and delivers doorbell"
+}
+
+test_handoff_pending_arm_does_not_loop_rearm_resurface() {
+  local home arm_out arm_pid rc
+  home=$(make_primary_home handoff-no-rearm-resurface-loop)
+  : > "$home/config/supervision-handoff-ack"
+  start_hook_session "$home"
+  turn_end "$home"
+  wait_until 150 watcher_live "$home" || fail "no initial watcher"
+  append_status "$home" 'which export format?' needs-decision
+  wait_until_deadline 60 hook_exited "$home" || fail "no hand-back"
+  [ -f "$home/state/.supervision-handoff-pending" ] || fail "missing .supervision-handoff-pending"
+  # Stop the active watcher and arm a plain replacement fm-watch-arm.sh while
+  # .supervision-handoff-pending still awaits main ack (matching the sole queued
+  # supervision-handoff row). It must NOT immediately wake check: rearm-resurface.
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$home/bin/fm-watch-arm.sh" --stop >/dev/null 2>&1 || true
+  arm_out="$home/plain-arm.out"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    "$home/bin/fm-watch-arm.sh" >"$arm_out" 2>&1 &
+  arm_pid=$!
+  wait_until 150 grep -Eq '^watcher: (started|attached) pid=[0-9]+' "$arm_out" \
+    || fail "plain replacement arm did not confirm healthy watcher: $(cat "$arm_out" 2>/dev/null)"
+  sleep 2
+  if grep -q 'check: rearm-resurface' "$arm_out" 2>/dev/null; then
+    kill -TERM "$arm_pid" 2>/dev/null || true
+    wait "$arm_pid" 2>/dev/null || true
+    stop_home_processes "$home"
+    fail "handoff pending arm spin-looped check: rearm-resurface: $(cat "$arm_out")"
+  fi
+  if ! kill -0 "$arm_pid" 2>/dev/null; then
+    wait "$arm_pid"
+    rc=$?
+    stop_home_processes "$home"
+    fail "plain replacement arm exited prematurely (rc=$rc): $(cat "$arm_out")"
+  fi
+  kill -TERM "$arm_pid" 2>/dev/null || true
+  wait "$arm_pid" 2>/dev/null || true
+  stop_home_processes "$home"
+  pass "host+hook: replacement arm does not loop check: rearm-resurface while .supervision-handoff-pending awaits main ack"
+}
+
 fm_test_run \
   test_main_only_close_after_handled_turn_restores_inherited_handling \
   test_main_only_close_after_handled_turn_delivers_restore_failure \
@@ -776,4 +887,6 @@ fm_test_run \
   test_next_park_takes_over_the_cycle_a_pass_through_left_for_main \
   test_a_park_stopped_mid_take_over_leaves_the_take_over_to_the_next_park \
   test_unrecorded_successor_is_stopped_rather_than_left_for_main \
-  test_acknowledged_handoff_succeeds_when_fm_home_is_unexported
+  test_acknowledged_handoff_succeeds_when_fm_home_is_unexported \
+  test_handoff_retry_defaults_herdr_session_when_unset \
+  test_handoff_pending_arm_does_not_loop_rearm_resurface

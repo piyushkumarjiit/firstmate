@@ -35,6 +35,7 @@
 #                   plain hold for a dated hold with no kind)
 #   paused          the status log's current declared paused: wait
 #   captain-held    the status log's verified captain-held transfer
+#   spawning-grace  queued row with a fresh state/<id>.meta under FM_PROGRESS_GRACE_SECS
 #   grace           under FM_PROGRESS_GRACE_SECS (default 600) since the newest
 #                   of the status log, the task record, or a steering-inbox
 #                   message - so a just-answered worker has time to restart
@@ -333,6 +334,10 @@ while IFS=$'\t' read -r id kind repo _title; do
   if [ "$away_full" -eq 1 ]; then emit progressing "$id" away-capacity-full; continue; fi
   if [ "$lane_full" -eq 1 ]; then emit progressing "$id" lane-capacity-full; continue; fi
   if project_full "$repo"; then emit progressing "$id" project-capacity-full; continue; fi
+  if [ -f "$STATE/$id.meta" ] && [ "$(newest_anchor_age "$id")" -lt "$GRACE" ]; then
+    emit progressing "$id" spawning-grace
+    continue
+  fi
   emit orphan "$id" queued-ready
 done < <(printf '%s\n' "$ready_out" | listing_rows ready 1)
 
