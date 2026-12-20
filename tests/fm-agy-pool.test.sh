@@ -3170,6 +3170,296 @@ EOF
   pass "concurrent FQD launches serialize via select.lock hand-off without overfilling"
 }
 
+test_shared_state_dir_resolver_consistent_and_operator_only_mode() {
+  local fdir sys_dir legacy_dir out rc f entry
+  fdir="$TMP_ROOT/shared_state_resolver"
+  sys_dir="$fdir/var-lib-agy-pool"
+  legacy_dir="$fdir/legacy-tmp"
+  mkdir -p "$sys_dir" "$legacy_dir" "$fdir/bin"
+  printf 'gpro1\n' > "$fdir/pool.conf"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fdir/bin/agy"
+  chmod +x "$fdir/bin/agy"
+  local -a envs=(env -u FM_AGY_STATE_DIR FM_AGY_SYSTEM_STATE_DIR="$sys_dir" FM_AGY_LEGACY_STATE_DIR="$legacy_dir"
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" FM_AGY_USAGE_LOG="$fdir/usage.jsonl")
+
+  printf '{"user":"gpro1","exhausted":true}\n' > "$legacy_dir/gpro1.state.json"
+  printf '{"user":"gpro1","models":["gemini-3.8-flash-high"]}\n' > "$legacy_dir/gpro1.models.json"
+  printf 'c1\tgpro1\n' > "$legacy_dir/conversations.tsv"
+  printf 'gpro1\n' > "$legacy_dir/last-active"
+  chmod 0666 "$legacy_dir/gpro1.state.json" "$legacy_dir/last-active"
+
+  # The pool entry point resolves the system dir and migrates legacy /tmp state into it with 0644
+  rc=0; out=$("${envs[@]}" bash "$POOL" --status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "pool --status failed ($rc): $out"
+  for f in gpro1.state.json gpro1.models.json conversations.tsv last-active; do
+    [ -f "$sys_dir/$f" ] || fail "expected migrated file $sys_dir/$f"
+    [ "$(stat -c %a "$sys_dir/$f")" = "644" ] || fail "expected 644 on $sys_dir/$f, got $(stat -c %a "$sys_dir/$f")"
+  done
+
+  # The migration is one-time: a reset is not undone by the next invocation
+  rc=0; out=$("${envs[@]}" bash "$POOL" --reset gpro1 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "pool --reset failed ($rc): $out"
+  "${envs[@]}" bash "$POOL" --status >/dev/null 2>&1
+  [ ! -e "$sys_dir/gpro1.state.json" ] || fail "legacy state was re-migrated after --reset: $(cat "$sys_dir/gpro1.state.json")"
+
+  # The setup entry point resolves the same system dir
+  out=$("${envs[@]}" bash "$ROOT/bin/fm-agy-pool-setup.sh" check 2>&1)
+  grep -qF "pool state readable: $sys_dir" <<<"$out" || fail "setup check did not use $sys_dir: $out"
+
+  # Every entry point fails closed (never falls back to /tmp) when the system dir is unwritable
+  chmod 0555 "$sys_dir"
+  for entry in "$POOL --status" "$ROOT/bin/fm-agy-pool-setup.sh check" "$ROOT/bin/fm-deliver.sh --help"; do
+    rc=0
+    # shellcheck disable=SC2086
+    out=$("${envs[@]}" bash $entry 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "$entry must fail closed on an unwritable system state dir"
+    grep -qF "Pool state directory '$sys_dir' exists but is not writable" <<<"$out" || fail "$entry: expected fail-closed error naming $sys_dir: $out"
+    grep -q "fm-agy-pool-provision.sh" <<<"$out" || fail "$entry: expected setup hint on unwritable state dir: $out"
+  done
+  chmod 0755 "$sys_dir"
+  out=$("${envs[@]}" bash "$ROOT/bin/fm-deliver.sh" --help 2>&1)
+  grep -q '^Usage: ' <<<"$out" || fail "fm-deliver must start against a writable system state dir: $out"
+  ! grep -q 'Pool state directory' <<<"$out" || fail "fm-deliver refused a writable system state dir: $out"
+
+  # Pool writes state/models files with 0644 (never 0666)
+  local fx
+  fx=$(make_fqd_pool_fixture state_perm "gpro1")
+  rm -rf "$fx/state"
+  mkdir -p "$fx/state"
+  cat > "$fx/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  run_fqd_pool "$fx" "$fx/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 0 ] || fail "pool run failed ($FQD_RC): $FQD_ERR"
+  [ "$(stat -c %a "$fx/state/gpro1.state.json")" = "644" ] || fail "state.json must be 0644, got $(stat -c %a "$fx/state/gpro1.state.json")"
+  [ "$(stat -c %a "$fx/state/gpro1.models.json")" = "644" ] || fail "models.json must be 0644, got $(stat -c %a "$fx/state/gpro1.models.json")"
+  pass "shared state-dir resolver is consistent, fails closed when unwritable, migrates legacy state, and writes 0644"
+}
+
+test_fqd_max_age_treats_unknown_age_as_missing_and_holds_floor() {
+  local fdir max_age
+  for max_age in 300 0; do
+    fdir=$(make_fqd_pool_fixture "fqd_unknown_age_$max_age" "gpro1,gpro2")
+    cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"windows":[{"id":"gemini_weekly","remainingPct":90,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]},
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro2","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":"unknown","fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":90,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+    FM_TEST_USAGE_PCT_gpro1=10 FM_TEST_USAGE_PCT_gpro2=10 \
+      FM_AGY_FQD_MAX_AGE=$max_age run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+    if [ "$max_age" -gt 0 ]; then
+      [ "$FQD_RC" -eq 75 ] || fail "FQD readings of unknown age must count as missing under a max age (exit 75), got $FQD_RC: $FQD_ERR"
+      [ ! -s "$fdir/agy_calls.log" ] || fail "no agy call should run when unknown-age FQD readings fall back to live <=15%"
+    else
+      [ "$FQD_RC" -eq 0 ] || fail "with max age off, the FQD reading routes as before, got $FQD_RC: $FQD_ERR"
+    fi
+  done
+  pass "fm-agy-fqd-max-age treats FQD readings of unknown age as missing so the 15% floor holds"
+}
+
+test_noninteractive_prompt_without_input_format_does_not_block_on_open_stdin() {
+  local fdir rc=0 writer
+  fdir=$(make_fqd_pool_fixture open_stdin "gpro1")
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  mkfifo "$fdir/stdin.fifo"
+  sleep 30 > "$fdir/stdin.fifo" &
+  writer=$!
+  (cd "$fdir" && TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf" \
+    AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" \
+    FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=auto \
+    FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162" \
+    FM_AGY_FQD_CONF="/nonexistent" FM_AGY_FQD_CACERT="/nonexistent" \
+    FM_TEST_FQD_JSON="$fdir/fqd.json" FM_TEST_AGY_LOG="$fdir/agy_calls.log" \
+    timeout 15 bash "$POOL" --model gemini-4-hydrogen-high -p hello <"$fdir/stdin.fifo" >"$fdir/out.log" 2>&1) || rc=$?
+  kill "$writer" 2>/dev/null || true
+  [ "$rc" -ne 124 ] || fail "a -p call without --input-format blocked on an open stdin: $(cat "$fdir/out.log")"
+  [ -s "$fdir/agy_calls.log" ] || fail "agy did not start for a -p call with an open stdin (rc=$rc)"
+  pass "a non-interactive -p call without --input-format does not buffer or block on an open stdin"
+}
+
+test_usage_log_readers_tolerate_truncated_jsonl_line() {
+  local fdir out rc=0
+  fdir=$(make_fqd_pool_fixture torn_usage "gpro1,gpro2")
+  cat > "$fdir/usage.jsonl" <<'EOF'
+{"ts":"2026-12-17T01:00:00+00:00","provider":"google-ai-pro-direct","user":"gpro1","model":"gemini-4-hydrogen-high","task":"t1","event":"usage_check","group":"Gemini Models","gemini_min_pct":75,"reset":"2026-12-20T00:00:00Z","decision":"start"}
+{"ts":"2026-12-17T01:02:03+00:00","user":"gpro1"
+{"ts":"2026-12-17T02:00:00+00:00","provider":"google-ai-pro-direct","user":"gpro2","model":"gemini-4-hydrogen-high","task":"t2","event":"quota_end","group":"Gemini Models","gemini_min_pct":62,"reset":"2026-12-20T00:00:00Z"}
+EOF
+  out=$(TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    bash "$POOL" --status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "--status must tolerate truncated JSONL line, got $rc: $out"
+  grep -E 'gpro1[[:space:]].*75%' <<<"$out" || fail "expected gpro1 75% despite torn line: $out"
+  grep -E 'gpro2[[:space:]].*62%' <<<"$out" || fail "expected gpro2 62% after torn line: $out"
+  pass "usage log readers tolerate truncated JSONL lines without aborting"
+}
+
+test_catalog_drift_rotates_noninteractive_call_and_filters_fqd_and_live_catalogs() {
+  local fdir rc=0 out status_out
+  fdir=$(make_fqd_pool_fixture drift_test "gpro1,gpro2")
+  cat > "$fdir/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+user=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -u) user="$2"; shift 2 ;;
+    -n|-H) shift ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+if [[ "${1:-}" == "test" ]]; then
+  exit 0
+fi
+if [[ "${1:-}" == "/usr/bin/env" ]]; then
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -u) shift 2 ;;
+      *=*) shift ;;
+      *) break ;;
+    esac
+  done
+fi
+case "${1:-}" in
+  *agy) shift ;;
+  *) exit 0 ;;
+esac
+if [[ "${1:-}" == "models" ]]; then
+  printf 'gemini-4-neon-medium\ngemini-3.8-flash-high\n'
+  exit 0
+fi
+if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
+  printf 'Gemini Models\tWeekly\t80%%\t2099-01-01T00:00:00Z\n'
+  exit 0
+fi
+stdin_data=$(timeout 2 cat 2>/dev/null || true)
+printf '%s\t%s\n' "$user" "$stdin_data" >> "$FM_TEST_DRIFT_LOG"
+if [[ "$user" == "gpro1" && "${FM_TEST_DRIFT_FAIL_GPRO1:-1}" == "1" ]]; then
+  echo 'invalid model selection (--model "gemini-4-neon-medium" --effort ""): model "gemini-4-neon-medium" not recognized' >&2
+  exit 1
+fi
+exit 0
+EOF
+  chmod +x "$fdir/bin/sudo"
+
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":90,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-neon-medium"}]},
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro2","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-neon-medium"}]}
+  ]
+}
+EOF
+
+  # 1. Non-interactive unpinned call rotates once from gpro1 to gpro2 with stdin preserved
+  out=$(printf 'review prompt payload\n' | TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=auto FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162" \
+    FM_AGY_FQD_CONF="/nonexistent" FM_AGY_FQD_CACERT="/nonexistent" \
+    FM_TEST_FQD_JSON="$fdir/fqd.json" FM_TEST_DRIFT_LOG="$fdir/drift_calls.log" \
+    FM_AGY_DRIFT_COOLDOWN_SEC=7200 \
+    bash "$POOL" --model gemini-4-neon-medium --input-format stream-json 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "drift rotation must succeed on gpro2, got $rc: $out"
+  grep -q '^gpro1[[:space:]]review prompt payload' "$fdir/drift_calls.log" || fail "gpro1 call missing stdin"
+  grep -q '^gpro2[[:space:]]review prompt payload' "$fdir/drift_calls.log" || fail "gpro2 rotated call missing stdin"
+  [ -f "$fdir/state/gpro1.drift.json" ] || fail "expected gpro1.drift.json"
+  [ "$(stat -c %a "$fdir/state/gpro1.drift.json")" = "644" ] || fail "drift.json must be 0644"
+  jq -e '(.models // []) | index("gemini-4-neon-medium") != null' "$fdir/state/gpro1.models.json" >/dev/null || fail "models.json must never be mutated"
+  grep -q '"event":"catalog_drift"' "$fdir/usage.jsonl" || fail "expected catalog_drift event in usage.jsonl"
+
+  # 2. --status displays active drift cooldown
+  status_out=$(TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    bash "$POOL" --status 2>&1)
+  grep -E 'gpro1[[:space:]].*gemini-4-neon-medium\(' <<<"$status_out" || fail "--status must show drift cooldown: $status_out"
+
+  # 3. Drifted gpro1 is skipped on subsequent FQD AND live-catalog calls
+  : > "$fdir/drift_calls.log"
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=live FM_AGY_PACING_SEC=0 \
+    FM_TEST_DRIFT_LOG="$fdir/drift_calls.log" \
+    timeout 15 bash "$POOL" --model gemini-4-neon-medium -p check </dev/null >/dev/null 2>&1 || fail "live catalog call must skip drifted gpro1 and pick gpro2"
+  grep -q '^gpro1[[:space:]]' "$fdir/drift_calls.log" && fail "drifted gpro1 must be skipped under live catalog"
+  grep -q '^gpro2[[:space:]]' "$fdir/drift_calls.log" || fail "gpro2 must be picked under live catalog"
+
+  # 4. --user pinned call exits with original code and does not rotate
+  rm -f "$fdir/state/gpro1.drift.json"
+  : > "$fdir/drift_calls.log"
+  rc=0
+  TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" AGY_BIN="$fdir/bin/agy" \
+    FM_AGY_STATE_DIR="$fdir/state" FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=auto FM_AGY_FQD_URL="https://fqd.test.invalid" FM_AGY_FQD_HOST="192.168.2.162" \
+    FM_AGY_FQD_CONF="/nonexistent" FM_AGY_FQD_CACERT="/nonexistent" \
+    FM_TEST_FQD_JSON="$fdir/fqd.json" FM_TEST_DRIFT_LOG="$fdir/drift_calls.log" \
+    timeout 15 bash "$POOL" --user gpro1 --model gemini-4-neon-medium -p pinned </dev/null >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "pinned --user call must exit with original code 1, got $rc"
+  [ "$(wc -l < "$fdir/drift_calls.log")" -eq 1 ] || fail "pinned --user call must not rotate (got $(wc -l < "$fdir/drift_calls.log") lines: $(cat "$fdir/drift_calls.log"))"
+  [ -f "$fdir/state/gpro1.drift.json" ] || fail "pinned --user call must still record drift cooldown"
+  pass "catalog drift rotates non-interactive calls, filters FQD and live catalogs, shows in --status, and never rotates pinned calls"
+}
+
+test_is_authenticated_uses_home_base_override() {
+  local fdir rc=0
+  fdir="$TMP_ROOT/home_base_auth"
+  mkdir -p "$fdir/home/gpro1/.gemini/antigravity-cli" "$fdir/bin" "$fdir/state"
+  printf 'gpro1\n' > "$fdir/pool.conf"
+  printf 'tok\n' > "$fdir/home/gpro1/.gemini/antigravity-cli/antigravity-oauth-token"
+  cat > "$fdir/bin/id" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$fdir/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n|-H) shift ;;
+    -u) shift 2 ;;
+    *) break ;;
+  esac
+done
+"$@"
+EOF
+  chmod +x "$fdir/bin/id" "$fdir/bin/sudo"
+  PATH="$fdir/bin:$PATH" POOL_CONF="$fdir/pool.conf" FM_AGY_HOME_BASE="$fdir/home" FM_AGY_STATE_DIR="$fdir/state" \
+    bash "$POOL" --check-account gpro1 >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "is_authenticated must honor FM_AGY_HOME_BASE (got rc=$rc)"
+  pass "is_authenticated uses pool_user_home with FM_AGY_HOME_BASE override"
+}
+
+test_fqd_max_age_treats_stale_reading_as_missing_and_holds_floor() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_max_age "gpro1,gpro2")
+  # gpro1 has stale ageSeconds=400 (>300) at 90%; gpro2 has fresh ageSeconds=10 at 10% (<=15% floor).
+  # Live fallback for gpro1 reports 10% (<=15% floor), so neither should be routed!
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":400,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":90,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]},
+    {"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro2","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":10,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  FM_TEST_USAGE_PCT_gpro1=10 FM_TEST_USAGE_PCT_gpro2=10 \
+    FM_AGY_FQD_MAX_AGE=300 run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  [ "$FQD_RC" -eq 75 ] || fail "stale FQD reading (>max_age) must fall back to live and respect 15% floor (exit 75), got $FQD_RC: $FQD_ERR"
+  [ ! -s "$fdir/agy_calls.log" ] || fail "no agy call should run when stale FQD falls back to live <=15%"
+  pass "fm-agy-fqd-max-age treats stale FQD readings as missing so the 15% floor holds"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -3235,4 +3525,11 @@ fm_test_run \
   test_fqd_missing_without_cache_uses_whole_selection_live_fallback \
   test_fqd_unknown_non_reserved_account_keeps_neon_reservation \
   test_select_lock_waiter_prints_marker_with_fqd_reachable \
-  test_fqd_concurrent_launches
+  test_fqd_concurrent_launches \
+  test_shared_state_dir_resolver_consistent_and_operator_only_mode \
+  test_usage_log_readers_tolerate_truncated_jsonl_line \
+  test_catalog_drift_rotates_noninteractive_call_and_filters_fqd_and_live_catalogs \
+  test_is_authenticated_uses_home_base_override \
+  test_fqd_max_age_treats_stale_reading_as_missing_and_holds_floor \
+  test_fqd_max_age_treats_unknown_age_as_missing_and_holds_floor \
+  test_noninteractive_prompt_without_input_format_does_not_block_on_open_stdin

@@ -38,5 +38,5 @@ When `--force` tears down a non-scout ship with a recorded PR URL, `bin/fm-teard
 
 ## Evidence status
 
-Measured: `tests/fm-teardown.test.sh` (`test_force_teardown_ship_merged_pr_keeps_merged_stamp`, `test_force_teardown_ship_closed_pr_records_discarded_with_url_and_excludes_landed`, `test_force_teardown_ship_unreadable_forge_records_unverified_not_merged`, `test_teardown_done_silently_unblocks_dependent_open_tasks`).
-Unproven: the retained captain-held `--force` path keeping its `--pr` stamp has no dedicated regression test.
+Measured: `tests/fm-teardown.test.sh` (`test_force_teardown_ship_merged_pr_keeps_merged_stamp`, `test_force_teardown_ship_closed_pr_records_discarded_with_url_and_excludes_landed`, `test_force_teardown_ship_unreadable_forge_records_unverified_not_merged`, `test_force_teardown_captain_held_retains_pr_stamp_without_forge_check`, `test_teardown_done_silently_unblocks_dependent_open_tasks`).
+Unproven: none.

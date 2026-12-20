@@ -34,9 +34,15 @@
 #   3. models    model availability and Neon reservation come from per-account
 #                cached `agy models` catalogs under FM_AGY_STATE_DIR; legacy
 #                /etc/firstmate/gpro-models.conf is ignored.
-#   4. run-log   the operator can read the pool usage log and per-run logs.
+#   4. run-log   the operator can read the pool usage log and per-run logs;
+#                when the pool state dir is the provisioned
+#                /var/lib/firstmate/agy-pool, it must be operator-owned, not
+#                group/world-writable, with no group/world-writable state files.
 #   5. nm-config reports the no-mistakes reviewer/fixer configuration for
 #                Gemini runs. Check only: the operator config is never edited.
+#   6. fqd-reporter when the FQD quota reporter is installed, each pool
+#                account has a non-empty ~/.gemini/config/hooks.json
+#                (check only; provision installs it).
 #
 # Environment overrides (tests and non-default homes):
 #   POOL_CONF                       pool account list
@@ -44,6 +50,10 @@
 #   FM_NM_WORKTREES                 default $NM_HOME or ~/.no-mistakes, + /worktrees
 #   FM_NM_CONFIG                    default $NM_HOME or ~/.no-mistakes, + /config.yaml
 #   FM_AGY_USAGE_LOG, FM_AGY_STATE_DIR   pool run-log locations
+#   FM_AGY_SYSTEM_STATE_DIR         provisioned pool state dir
+#                                   (default /var/lib/firstmate/agy-pool)
+#   FM_AGY_FQD_REPORTER_BIN         FQD quota reporter
+#                                   (default /usr/local/bin/fqd-quota-reporter.mjs)
 #   FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE, FM_PROJECTS_OVERRIDE
 #                                   this home and the state/, data/, and
 #                                   projects/ directories the steps grant
@@ -56,6 +66,8 @@ set -uo pipefail
 SETUP_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SETUP_DIR/fm-timeout-lib.sh"
+# shellcheck source=bin/fm-agy-pool-state-lib.sh
+. "$SETUP_DIR/fm-agy-pool-state-lib.sh"
 
 MODE=check
 case "${1:-}" in
@@ -71,7 +83,8 @@ NM_BASE="${NM_HOME:-$HOME/.no-mistakes}"
 NM_WORKTREES="${FM_NM_WORKTREES:-$NM_BASE/worktrees}"
 NM_CONFIG="${FM_NM_CONFIG:-$NM_BASE/config.yaml}"
 USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
-STATE_DIR="${FM_AGY_STATE_DIR:-/tmp/fm-agy-pool}"
+STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
+FQD_REPORTER_BIN="${FM_AGY_FQD_REPORTER_BIN:-/usr/local/bin/fqd-quota-reporter.mjs}"
 FM_HOME_DIR="${FM_HOME:-$(cd "$SETUP_DIR/.." && pwd)}"
 FM_STATE_DIR="${FM_STATE_OVERRIDE:-$FM_HOME_DIR/state}"
 FM_DATA_DIR="${FM_DATA_OVERRIDE:-$FM_HOME_DIR/data}"
@@ -370,11 +383,25 @@ step_run_log() {
   else
     need_root "usage log directory $(dirname "$USAGE_LOG") missing" "sudo install -d -m 1777 '$(dirname "$USAGE_LOG")'"
   fi
+  local sys_state_dir="${FM_AGY_SYSTEM_STATE_DIR:-/var/lib/firstmate/agy-pool}"
   if [[ -d "$STATE_DIR" ]]; then
     if [[ -r "$STATE_DIR" && -x "$STATE_DIR" ]]; then ok "pool state readable: $STATE_DIR"
     else miss "pool state dir $STATE_DIR not readable by $OPERATOR"; fi
+    if [[ "$STATE_DIR" == "$sys_state_dir" ]]; then
+      local dir_owner bad_files
+      dir_owner=$(stat -c '%U' "$STATE_DIR" 2>/dev/null || true)
+      if [[ "$dir_owner" != "$OPERATOR" ]] || [[ -n "$(find "$STATE_DIR" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
+        need_root "pool state dir $STATE_DIR must be owned by $OPERATOR with mode 0755 (not group/world-writable)" "sudo bin/fm-agy-pool-provision.sh"
+      else
+        ok "pool state dir $STATE_DIR is operator-only (0755)"
+      fi
+      bad_files=$(find "$STATE_DIR" -maxdepth 1 -type f -perm /022 2>/dev/null | head -n 1 || true)
+      if [[ -n "$bad_files" ]]; then
+        miss "pool state file $bad_files is group/world-writable (expected 0644)"
+      fi
+    fi
   elif [[ $MODE == apply ]]; then
-    mkdir -p "$STATE_DIR" && chmod 1777 "$STATE_DIR" 2>/dev/null && fixed "created $STATE_DIR"
+    mkdir -p "$STATE_DIR" && chmod 0755 "$STATE_DIR" 2>/dev/null && fixed "created $STATE_DIR"
   else
     ok "pool state dir not created yet (pool creates it on first run)"
   fi
@@ -411,6 +438,28 @@ step_nm_config() {
   echo "info    firstmate's own repo sets disable_project_settings, which no-mistakes refuses for antigravity gate agents: keep Gemini gates off the firstmate repo"
 }
 
+# --- 6. optional FQD quota reporter hook presence (via permitted test only) --
+step_fqd_reporter() {
+  if [[ ! -e "$FQD_REPORTER_BIN" ]]; then
+    ok "FQD quota reporter not installed ($FQD_REPORTER_BIN); hook check skipped"
+    return
+  fi
+  local u user_home rc
+  for u in "${POOL_USERS[@]}"; do
+    id "$u" >/dev/null 2>&1 || continue
+    user_home=$(getent passwd "$u" 2>/dev/null | cut -d: -f6 || true)
+    [[ -n "$user_home" ]] || user_home="/home/$u"
+    run_as "$u" /usr/bin/test -s "$user_home/.gemini/config/hooks.json"; rc=$?
+    if [[ $rc -eq 127 ]]; then
+      return
+    elif [[ $rc -eq 0 ]]; then
+      ok "FQD reporter hook present for $u"
+    else
+      miss "FQD reporter hook missing for $u ($user_home/.gemini/config/hooks.json); fix: sudo bin/fm-agy-pool-provision.sh"
+    fi
+  done
+}
+
 echo "fm-agy-pool-setup: mode=$MODE operator=$OPERATOR pool=${POOL_USERS[*]:-<none>}"
 step_acl
 step_task_paths
@@ -420,6 +469,7 @@ step_operator_push_auth
 step_models
 step_run_log
 step_nm_config
+step_fqd_reporter
 
 if (( PROBLEMS > 0 )); then
   echo "result: $PROBLEMS item(s) need attention"

@@ -5,7 +5,7 @@ Gemini work runs from separate Linux accounts through the pool launcher, so the 
 ## First-time provisioning
 
 Run `sudo bin/fm-agy-pool-provision.sh` first.
-It creates the isolated Linux pool users listed in `/etc/firstmate/gpro-pool.conf` ([example](examples/gpro-pool.conf.example)), the shared group, the system `agy` copy, the ACLs, and the sudoers rule.
+It creates the isolated Linux pool users listed in `/etc/firstmate/gpro-pool.conf` ([example](examples/gpro-pool.conf.example)), the shared group, the system `agy` copy, the operator-only `/var/lib/firstmate/agy-pool` state directory (`0755`), the ACLs, and the sudoers rule, and installs the optional FQD quota reporter hook per pool account when `/usr/local/bin/fqd-quota-reporter.mjs` is present.
 Running `sudo bin/fm-agy-pool-provision.sh` also migrates hosts provisioned by older versions: it takes back the whole-home write grant they gave the pool group and prints an `ok` or `changed` line for each path it checks. Until it has run, `bin/fm-deliver.sh` refuses to deliver from any project whose `.git` or `.git/config` a pool account can still write.
 Its header owns the full setup order, the environment variables, adding or removing an account, and how to undo.
 
@@ -22,7 +22,8 @@ Its header owns the full setup order, the environment variables, adding or remov
 - No GitHub credential in any pool account: `apply` removes a pool account's ACL on the operator's `gh` config directory and the git credential helper an older setup pointed at the operator's `gh` login, and `check` reports either one, or an operator `hosts.yml` a pool account can read.
 - The operator account's own push credentials (check only): a working `gh` login and a git credential helper, because `fm-deliver` runs no-mistakes, and so the push, as the operator. A failed push reports a blocker naming these `operator push credentials` check lines.
 - Model discovery via per-account cached `agy models` catalogs under `FM_AGY_STATE_DIR` (accounts whose catalog lists any Neon model are reserved for Neon preference, while legacy `/etc/firstmate/gpro-models.conf` is ignored).
-- Operator read access to the pool usage log and per-run logs.
+- Operator read access to the pool usage log and per-run logs, plus operator-only ownership (`0755`/`0644`) on `/var/lib/firstmate/agy-pool` when provisioned.
+- Optional FQD quota reporter hook presence (`~/.gemini/config/hooks.json`, checked via `/usr/bin/test -s` when `/usr/local/bin/fqd-quota-reporter.mjs` exists on the host).
 - A report of the no-mistakes reviewer and fixer configuration for Gemini runs, including whether `agent_path_override.antigravity` points at `bin/agy-pool/nm-agy`.
   That file is edited by hand; this step is check-only and the script never writes the no-mistakes config.
 

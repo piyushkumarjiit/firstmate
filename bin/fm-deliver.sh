@@ -28,18 +28,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 FM_HOME="${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+export FM_HOME
 FM_STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 FM_DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 FM_CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 DISPATCH_CONFIG="$FM_CONFIG/crew-dispatch.json"
 POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
-AGY_STATE_DIR="${FM_AGY_STATE_DIR:-/tmp/fm-agy-pool}"
 
 # Source shared Firstmate libraries
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-brief-heading-lib.sh"
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-agy-pool-state-lib.sh"
+AGY_STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
 
 dlog_note() {  # <drive_log> <message>
   printf '%s [fm-deliver] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" >> "$1"
@@ -935,6 +938,9 @@ classify_blocker() {
   elif grep -Eiq 'owns conversation .* cannot take the call' <<<"$text"; then
     BLOCKER_KIND=conversation-owner
     BLOCKER_TEXT="the account that owns this agent conversation cannot take the call now; wait until it is free or its quota resets, then retry with FM_DELIVER_RETRY=1"
+  elif grep -Eiq 'refusing to reconcile private mirror ref .*at-risk commit\(s\) contain content absent from live head' <<<"$text"; then
+    BLOCKER_KIND=custody
+    BLOCKER_TEXT="no-mistakes refused to reconcile at-risk commit(s) in the private mirror ref; inspect with 'bin/fm-deliver.sh status <task>' and reconcile custody before retrying with FM_DELIVER_RETRY=1"
   elif grep -Eiq "$QUOTA_EXHAUSTION_RE" <<<"$text"; then
     BLOCKER_KIND=quota
     BLOCKER_TEXT="every allowed account and fallback model is out of quota; wait for the quota reset, then retry with FM_DELIVER_RETRY=1"

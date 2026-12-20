@@ -48,6 +48,12 @@
 #   FM_CONFIG_OVERRIDE
 #                   override for the home's config/ directory
 #                   (default: <FM_HOME>/config)
+#   FM_AGY_SYSTEM_STATE_DIR
+#                   operator-only pool state directory
+#                   (default /var/lib/firstmate/agy-pool)
+#   FM_AGY_FQD_REPORTER_BIN
+#                   optional FQD quota reporter
+#                   (default /usr/local/bin/fqd-quota-reporter.mjs)
 #
 # WHAT EACH STEP DOES
 #   0. Creates POOL_CONF with placeholder users if missing; reads the active
@@ -56,13 +62,16 @@
 #      refusing before mutating anything if either is missing); installs the "acl"
 #      package if setfacl is absent; copies SOURCE_AGY_BIN to AGY_BIN (mode 0755,
 #      root-owned) when absent or changed.
-#   1. Ensures SHARED_GROUP exists, adds PRIMARY_USER to it, and grants the group
-#      traverse (x) on PRIMARY_USER's home directory.
+#   1. Ensures SHARED_GROUP exists, adds PRIMARY_USER to it, grants the group
+#      traverse (x) on PRIMARY_USER's home directory, and creates the pool state
+#      directory FM_AGY_SYSTEM_STATE_DIR owned by PRIMARY_USER, mode 0755.
 #   2. For each pool user: creates it (home, bash shell, SHARED_GROUP member) or
 #      verifies it; appends to its ~/.bashrc an "unset" of API-key and proxy
 #      variables (so agy uses the subscription login) and "umask 0002"; sets git
 #      safe.directory '*' and the resolved operator user.name and user.email;
-#      reports whether its OAuth token exists. Also sets safe.directory '*' for
+#      installs the FQD quota reporter hook when FM_AGY_FQD_REPORTER_BIN exists
+#      and the user's ~/.gemini/config/hooks.json is empty (a failed install
+#      only warns); reports whether its OAuth token exists. Also sets safe.directory '*' for
 #      PRIMARY_USER.
 #   3. Permission plan (also the migration for hosts provisioned by older
 #      versions, which granted SHARED_GROUP write on the whole firstmate home):
@@ -104,6 +113,8 @@
 #   sudo setfacl -R -b <repo path>      (each REPO_PATHS entry, state/, data/,
 #                                        and .git subdirectory, to drop the ACLs)
 #   sudo rm /etc/firstmate/gpro-pool.conf
+#   sudo rm -r /var/lib/firstmate/agy-pool   (pool state; the pool then falls
+#                                        back to /tmp/fm-agy-pool)
 
 set -euo pipefail
 
@@ -439,6 +450,31 @@ fm_agy_pool_set_user_git_identity() {
   fi
 }
 
+# Creates the operator-only pool state directory $1 (mode 0755, owner $2,
+# group $3) under a 0755 parent.
+fm_agy_pool_ensure_state_dir() {
+  local dir="$1" owner="$2" group="$3"
+  mkdir -p "$(dirname "$dir")"
+  chmod 0755 "$(dirname "$dir")"
+  install -d -m 0755 -o "$owner" -g "$group" "$dir"
+}
+
+# Installs the optional FQD quota reporter hook for pool user $1 (home $2) with
+# reporter $3: skipped when the reporter is absent, left alone when the user's
+# hooks.json is already non-empty, and never fatal when the install fails.
+fm_agy_pool_install_fqd_reporter() {
+  local user="$1" home="$2" reporter="$3" hooks
+  [[ -f "$reporter" ]] || return 0
+  hooks="$home/.gemini/config/hooks.json"
+  if [[ -s "$hooks" ]]; then
+    echo "    -> FQD reporter hook: present ($hooks)"
+  elif sudo -H -u "$user" node "$reporter" --install --providers antigravity; then
+    echo "    -> FQD reporter hook: installed ($hooks)"
+  else
+    echo "    -> FQD reporter hook: install FAILED for $user" >&2
+  fi
+}
+
 fm_agy_pool_provision_usage() {
   sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
@@ -553,13 +589,15 @@ EOF
   echo "GIT_IDENTITY : $FM_AGY_POOL_GIT_NAME <$FM_AGY_POOL_GIT_EMAIL> ($FM_AGY_POOL_GIT_SOURCE)"
   echo "================================="
 
-  # 1. Ensure shared group and home traverse ACL exist
+  # 1. Ensure shared group, home traverse ACL, and operator-only pool state dir exist
   getent group "$SHARED_GROUP" >/dev/null || groupadd "$SHARED_GROUP"
   usermod -aG "$SHARED_GROUP" "$PRIMARY_USER"
   setfacl -m "g:${SHARED_GROUP}:x" "$primary_home"
+  fm_agy_pool_ensure_state_dir "${FM_AGY_SYSTEM_STATE_DIR:-/var/lib/firstmate/agy-pool}" "$PRIMARY_USER" "$SHARED_GROUP"
 
   # 2. Idempotently provision every user listed in POOL_CONF
-  local u PROFILE_FILE TOKEN_FILE
+  local u u_home PROFILE_FILE TOKEN_FILE FQD_REPORTER_BIN
+  FQD_REPORTER_BIN="${FM_AGY_FQD_REPORTER_BIN:-/usr/local/bin/fqd-quota-reporter.mjs}"
   for u in "${GPRO_USERS[@]}"; do
     if ! id "$u" >/dev/null 2>&1; then
       useradd -m -s /bin/bash -G "$SHARED_GROUP" "$u"
@@ -568,8 +606,10 @@ EOF
       usermod -aG "$SHARED_GROUP" "$u"
       echo "[=] Verified existing user: $u"
     fi
+    u_home=$(getent passwd "$u" | cut -d: -f6 || true)
+    [[ -n "$u_home" ]] || u_home="/home/$u"
 
-    PROFILE_FILE="/home/$u/.bashrc"
+    PROFILE_FILE="$u_home/.bashrc"
     if ! grep -q "unset GEMINI_API_KEY GOOGLE_API_KEY" "$PROFILE_FILE" 2>/dev/null; then
       {
         echo ""
@@ -586,8 +626,10 @@ EOF
     fi
     fm_agy_pool_set_user_git_identity "$u" "$FM_AGY_POOL_GIT_NAME" "$FM_AGY_POOL_GIT_EMAIL"
 
+    fm_agy_pool_install_fqd_reporter "$u" "$u_home" "$FQD_REPORTER_BIN"
+
     # Check if OAuth token already exists so operator knows who still needs login
-    TOKEN_FILE="/home/${u}/.gemini/antigravity-cli/antigravity-oauth-token"
+    TOKEN_FILE="$u_home/.gemini/antigravity-cli/antigravity-oauth-token"
     if [[ -f "$TOKEN_FILE" ]]; then
       echo "    -> OAuth status: AUTHENTICATED ($TOKEN_FILE)"
     else

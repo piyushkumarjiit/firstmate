@@ -3415,6 +3415,46 @@ EOF
   pass "ignored finding is recorded when run left gate and falls back to gate unknown"
 }
 
+test_deliver_exports_fm_home_to_pipeline() {
+  local tdir rc=0 out
+  ir_setup fm_home_exp >/dev/null
+  tdir="$TMP_ROOT/fm_home_exp"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+printf 'NM_FM_HOME=%s\n' "\${FM_HOME:-UNSET}" > "$tdir/nm_env.log"
+printf 'run:\n  status: running\n'
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  out=$(env -u FM_HOME FM_MAIN_USER="$(id -un)" PATH="$tdir/bin:$PATH" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    bash "$DELIVER" fm_home_exp status 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "deliver status failed: $rc $out"
+  grep -q "^NM_FM_HOME=$ROOT\$" "$tdir/nm_env.log" || fail "expected exported FM_HOME=$ROOT in no-mistakes env, got: $(cat "$tdir/nm_env.log")"
+  pass "fm-deliver exports FM_HOME into the no-mistakes pipeline environment"
+}
+
+test_classify_blocker_marks_at_risk_commit_as_custody_not_quota() {
+  setup_fixture custody_blk >/dev/null
+  local tdir="$TMP_ROOT/custody_blk" nmhome="$TMP_ROOT/custody_blk/nmhome"
+  mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state" "$nmhome/logs/RUN1"
+  cat > "$tdir/bin/no-mistakes" <<'EOF'
+#!/usr/bin/env bash
+cmd="${1:-} ${2:-}"
+if [[ "$cmd" == "axi status" ]]; then
+  printf 'run:\n  id: "RUN1"\n  status: failed\noutcome: failed\n'
+elif [[ "$cmd" == "axi run" ]]; then
+  echo 'Error: refusing to reconcile private mirror ref refs/heads/main: 2 at-risk commit(s) contain content absent from live head abc1234: def5678. Clears on any of: push, reset'
+  exit 1
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  NM_HOME="$nmhome" deliver_env "$tdir" "$DELIVER" custody_blk run >/dev/null 2>&1 || true
+  [ -f "$tdir/state/custody_blk.nm-blocker" ] || fail "expected blocker file for at-risk-commit refusal"
+  grep -q '^kind=custody$' "$tdir/state/custody_blk.nm-blocker" || fail "expected kind=custody, got: $(cat "$tdir/state/custody_blk.nm-blocker")"
+  grep -q '^blocked ' "$tdir/state/custody_blk.status" || fail "expected blocked status line: $(cat "$tdir/state/custody_blk.status")"
+  pass "classify_blocker marks at-risk-commit refusal as custody, never quota"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3499,4 +3539,6 @@ fm_test_run \
   test_respond_ignore_without_reason_warns_and_keeps_compat \
   test_respond_ignore_reason_policy_config \
   test_respond_ignore_reason_not_recorded_when_respond_fails \
-  test_respond_ignore_reason_recorded_when_run_left_gate
+  test_respond_ignore_reason_recorded_when_run_left_gate \
+  test_deliver_exports_fm_home_to_pipeline \
+  test_classify_blocker_marks_at_risk_commit_as_custody_not_quota
