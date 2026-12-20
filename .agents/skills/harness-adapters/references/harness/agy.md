@@ -62,7 +62,7 @@ See `../../../../../docs/supervision-protocols/agy.md` for the complete supervis
 ## Account pool quota
 
 Account selection reads pool quota first from the local FQD snapshot (a read-only `GET /api/quota`; the pool never posts to FQD), which carries no provider-ban risk; `bin/fm-agy-pool.sh`'s header owns the `FM_AGY_QUOTA_SOURCE`, `FM_AGY_FQD_MAX_AGE`, and `FM_AGY_FQD_*` settings.
-When `FM_AGY_FQD_MAX_AGE` is set (default `0` opt-in; recommended `300` seconds), readings older than that age are treated as missing so the 15% quota floor holds if FQD's reporter stops refreshing.
+When `FM_AGY_FQD_MAX_AGE` is set (default `0` opt-in; recommended `300` seconds), readings older than that age, or of unknown age, are treated as missing so the 15% quota floor holds if FQD's reporter stops refreshing.
 An account FQD marks non-operational, errored, held, or cooling down is skipped without being recorded as exhausted.
 When FQD is unreachable, lists none of the pool's accounts, or leaves a needed account with neither an FQD nor a cached reading, selection falls back to paced live checks and the launch pane prints `Waiting for account selection (FQD fallback, paced live quota checks)`; the same marker appears after waiting `FM_AGY_LOCK_MARKER_WAIT` seconds (default 10) on the host-wide selection lock.
 While that marker shows, `bin/fm-spawn.sh` extends its 120s start wait (`FM_AGY_READY_TIMEOUT`) to `FM_AGY_SELECT_TIMEOUT` (default 900s), and a pool `ERROR:` line fails the spawn immediately.

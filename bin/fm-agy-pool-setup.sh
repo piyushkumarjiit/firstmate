@@ -34,9 +34,15 @@
 #   3. models    model availability and Neon reservation come from per-account
 #                cached `agy models` catalogs under FM_AGY_STATE_DIR; legacy
 #                /etc/firstmate/gpro-models.conf is ignored.
-#   4. run-log   the operator can read the pool usage log and per-run logs.
+#   4. run-log   the operator can read the pool usage log and per-run logs;
+#                when the pool state dir is the provisioned
+#                /var/lib/firstmate/agy-pool, it must be operator-owned, not
+#                group/world-writable, with no group/world-writable state files.
 #   5. nm-config reports the no-mistakes reviewer/fixer configuration for
 #                Gemini runs. Check only: the operator config is never edited.
+#   6. fqd-reporter when the FQD quota reporter is installed, each pool
+#                account has a non-empty ~/.gemini/config/hooks.json
+#                (check only; provision installs it).
 #
 # Environment overrides (tests and non-default homes):
 #   POOL_CONF                       pool account list
@@ -44,6 +50,10 @@
 #   FM_NM_WORKTREES                 default $NM_HOME or ~/.no-mistakes, + /worktrees
 #   FM_NM_CONFIG                    default $NM_HOME or ~/.no-mistakes, + /config.yaml
 #   FM_AGY_USAGE_LOG, FM_AGY_STATE_DIR   pool run-log locations
+#   FM_AGY_SYSTEM_STATE_DIR         provisioned pool state dir
+#                                   (default /var/lib/firstmate/agy-pool)
+#   FM_AGY_FQD_REPORTER_BIN         FQD quota reporter
+#                                   (default /usr/local/bin/fqd-quota-reporter.mjs)
 #   FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE, FM_PROJECTS_OVERRIDE
 #                                   this home and the state/, data/, and
 #                                   projects/ directories the steps grant

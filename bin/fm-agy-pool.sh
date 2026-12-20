@@ -25,7 +25,8 @@ set -euo pipefail
 #   FM_AGY_FQD_HOST       FQD linuxHost filter override
 #   FM_AGY_FQD_CACERT     FQD TLS CA cert path (default /etc/fqd/caddy-root.crt)
 #   FM_AGY_FQD_TIMEOUT    FQD GET timeout seconds (default 3)
-#   FM_AGY_FQD_MAX_AGE    Max age in seconds for FQD readings before treating as missing (default 0, disabled; recommended 300)
+#   FM_AGY_FQD_MAX_AGE    Max age in seconds for FQD readings before treating as missing;
+#                         a reading of unknown age then also counts as missing (default 0, disabled; recommended 300)
 #   FM_AGY_LOCK_MARKER_WAIT Seconds to wait on select.lock before printing the
 #                         selection waiting marker (default 10)
 #   FM_AGY_WINDOW_SEC     Fallback reset window seconds (default 18000)

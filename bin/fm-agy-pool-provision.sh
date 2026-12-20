@@ -48,6 +48,12 @@
 #   FM_CONFIG_OVERRIDE
 #                   override for the home's config/ directory
 #                   (default: <FM_HOME>/config)
+#   FM_AGY_SYSTEM_STATE_DIR
+#                   operator-only pool state directory
+#                   (default /var/lib/firstmate/agy-pool)
+#   FM_AGY_FQD_REPORTER_BIN
+#                   optional FQD quota reporter
+#                   (default /usr/local/bin/fqd-quota-reporter.mjs)
 #
 # WHAT EACH STEP DOES
 #   0. Creates POOL_CONF with placeholder users if missing; reads the active
@@ -56,13 +62,16 @@
 #      refusing before mutating anything if either is missing); installs the "acl"
 #      package if setfacl is absent; copies SOURCE_AGY_BIN to AGY_BIN (mode 0755,
 #      root-owned) when absent or changed.
-#   1. Ensures SHARED_GROUP exists, adds PRIMARY_USER to it, and grants the group
-#      traverse (x) on PRIMARY_USER's home directory.
+#   1. Ensures SHARED_GROUP exists, adds PRIMARY_USER to it, grants the group
+#      traverse (x) on PRIMARY_USER's home directory, and creates the pool state
+#      directory FM_AGY_SYSTEM_STATE_DIR owned by PRIMARY_USER, mode 0755.
 #   2. For each pool user: creates it (home, bash shell, SHARED_GROUP member) or
 #      verifies it; appends to its ~/.bashrc an "unset" of API-key and proxy
 #      variables (so agy uses the subscription login) and "umask 0002"; sets git
 #      safe.directory '*' and the resolved operator user.name and user.email;
-#      reports whether its OAuth token exists. Also sets safe.directory '*' for
+#      installs the FQD quota reporter hook when FM_AGY_FQD_REPORTER_BIN exists
+#      and the user's ~/.gemini/config/hooks.json is empty (a failed install
+#      only warns); reports whether its OAuth token exists. Also sets safe.directory '*' for
 #      PRIMARY_USER.
 #   3. Permission plan (also the migration for hosts provisioned by older
 #      versions, which granted SHARED_GROUP write on the whole firstmate home):
@@ -104,6 +113,8 @@
 #   sudo setfacl -R -b <repo path>      (each REPO_PATHS entry, state/, data/,
 #                                        and .git subdirectory, to drop the ACLs)
 #   sudo rm /etc/firstmate/gpro-pool.conf
+#   sudo rm -r /var/lib/firstmate/agy-pool   (pool state; the pool then falls
+#                                        back to /tmp/fm-agy-pool)
 
 set -euo pipefail
 
