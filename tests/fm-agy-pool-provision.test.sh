@@ -451,7 +451,9 @@ EOF
 
   : > "$fdir/node-fails"
   out=$(install_hook "$fdir/fqd-reporter.mjs") || rc=$?
-  [[ $rc -eq 0 ]] && grep -q '^CONTINUED$' <<<"$out" || { fail "a failing reporter install aborted the provisioner (rc=$rc): $out"; return; }
+  if ! { [[ $rc -eq 0 ]] && grep -q '^CONTINUED$' <<<"$out"; }; then
+    fail "a failing reporter install aborted the provisioner (rc=$rc): $out"; return
+  fi
   grep -q 'install FAILED for gpro1' <<<"$out" || { fail "reporter failure not reported: $out"; return; }
   [[ ! -s "$hooks" ]] || { fail "failed install left a hooks file"; return; }
   rm -f "$fdir/node-fails" "$fdir/node_calls.log"
