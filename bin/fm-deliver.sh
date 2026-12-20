@@ -20,6 +20,8 @@ set -euo pipefail
 #
 # `respond --ignore` accepts `--ignore-reason ID:REASON` and
 # `--ignore-reasons-file PATH` (supervisor `ignore-reason=` / `ignore-reasons-file=`).
+# `respond --action approve` accepts `--approve-reason ID:REASON` (supervisor
+# `approve-reason=`).
 # Checkable reason classes: `sha` (local commit), `path` (worktree-contained
 # path with optional `:S[-E]`), `run:`/`cmd:` (syntax-only, never executed), and
 # `count` (`N word`). `config/ignore-reasons` sets `warn` (default), `require`,
@@ -151,7 +153,8 @@ Subcommands:
                      Re-arm after each relaunch (fm-spawn does this for pool
                      builds); FM_DELIVER_AUTOSTART=off disables it
   respond            Send gate response (--action, --findings, --ignore,
-                     --ignore-reason ID:REASON, --ignore-reasons-file PATH)
+                     --ignore-reason ID:REASON, --ignore-reasons-file PATH,
+                     --approve-reason ID:REASON)
   status             Show no-mistakes axi status for task worktree, then a
                      `fix_rounds: <n>` line (informational only) and, once
                      n >= the fix-ladder threshold (default 2) with a gate open
@@ -1227,11 +1230,20 @@ IR_FINAL_IDS=()
 IR_FINAL_CHECKED=()
 IR_FINAL_CLASS=()
 IR_FINAL_REASONS=()
+AR_IDS=()
+AR_REASONS=()
+AR_FINAL_IDS=()
+AR_FINAL_CHECKED=()
+AR_FINAL_CLASS=()
+AR_FINAL_REASONS=()
+_PARSED_REASON_ID=""
+_PARSED_REASON_VAL=""
+_SANITIZED_REASON=""
 
-ir_add_kv() {  # <ID:REASON>
-  local kv="$1" id reason existing
+_reason_parse_kv() {  # <label> <ID:REASON>
+  local label="$1" kv="$2" id reason
   if [[ "$kv" != *:* ]]; then
-    echo "error: ignore-reason must be ID:REASON" >&2
+    echo "error: ${label} must be ID:REASON" >&2
     return 1
   fi
   id="${kv%%:*}"
@@ -1240,14 +1252,54 @@ ir_add_kv() {  # <ID:REASON>
     echo "error: invalid finding id '$id'" >&2
     return 1
   fi
+  _PARSED_REASON_ID="$id"
+  _PARSED_REASON_VAL="$reason"
+}
+
+_reason_sanitize() {  # <label> <id> <reason>
+  local label="$1" id="$2" reason="$3"
+  if [[ "$reason" == *[$'\001'-$'\010'$'\012'-$'\037'$'\177']* ]]; then
+    echo "error: ${label} for '$id' contains invalid control characters" >&2
+    return 1
+  fi
+  reason="${reason//$'\t'/ }"
+  reason="${reason#"${reason%%[![:space:]]*}"}"
+  reason="${reason%"${reason##*[![:space:]]}"}"
+  if [[ "$reason" == *"[fm-deliver]"* ]]; then
+    echo "error: ${label} for '$id' must not contain '[fm-deliver]'" >&2
+    return 1
+  fi
+  if (( ${#reason} > 200 )); then
+    echo "error: ${label} for '$id' exceeds 200 chars" >&2
+    return 1
+  fi
+  _SANITIZED_REASON="$reason"
+}
+
+ir_add_kv() {  # <ID:REASON>
+  local existing
+  _reason_parse_kv "ignore-reason" "$1" || return 1
   for existing in "${IR_IDS[@]+"${IR_IDS[@]}"}"; do
-    if [[ "$existing" == "$id" ]]; then
-      echo "error: duplicate ignore reason for '$id'" >&2
+    if [[ "$existing" == "$_PARSED_REASON_ID" ]]; then
+      echo "error: duplicate ignore reason for '$_PARSED_REASON_ID'" >&2
       return 1
     fi
   done
-  IR_IDS+=("$id")
-  IR_REASONS+=("$reason")
+  IR_IDS+=("$_PARSED_REASON_ID")
+  IR_REASONS+=("$_PARSED_REASON_VAL")
+}
+
+ar_add_kv() {  # <ID:REASON>
+  local existing
+  _reason_parse_kv "approve-reason" "$1" || return 1
+  for existing in "${AR_IDS[@]+"${AR_IDS[@]}"}"; do
+    if [[ "$existing" == "$_PARSED_REASON_ID" ]]; then
+      echo "error: duplicate approve reason for '$_PARSED_REASON_ID'" >&2
+      return 1
+    fi
+  done
+  AR_IDS+=("$_PARSED_REASON_ID")
+  AR_REASONS+=("$_PARSED_REASON_VAL")
 }
 
 ir_read_reasons_file() {  # <path>
@@ -1438,9 +1490,17 @@ ir_validate_and_check() {
   IR_FINAL_CHECKED=()
   IR_FINAL_CLASS=()
   IR_FINAL_REASONS=()
+  AR_FINAL_IDS=()
+  AR_FINAL_CHECKED=()
+  AR_FINAL_CLASS=()
+  AR_FINAL_REASONS=()
 
   if (( ${#IR_IDS[@]} > 0 )) && [[ "$IR_ACTION" != "fix" ]]; then
     echo "error: --ignore-reason requires --action fix (got '$IR_ACTION')" >&2
+    return 1
+  fi
+  if (( ${#AR_IDS[@]} > 0 )) && [[ "$IR_ACTION" != "approve" ]]; then
+    echo "error: --approve-reason requires --action approve (got '$IR_ACTION')" >&2
     return 1
   fi
 
@@ -1463,22 +1523,21 @@ ir_validate_and_check() {
       echo "error: ignore reason given for '$id' which is not in --ignore" >&2
       return 1
     fi
-    if [[ "$reason" == *[$'\001'-$'\010'$'\012'-$'\037'$'\177']* ]]; then
-      echo "error: ignore reason for '$id' contains invalid control characters" >&2
-      return 1
-    fi
-    reason="${reason//$'\t'/ }"
-    reason="${reason#"${reason%%[![:space:]]*}"}"
-    reason="${reason%"${reason##*[![:space:]]}"}"
-    if [[ "$reason" == *"[fm-deliver]"* ]]; then
-      echo "error: ignore reason for '$id' must not contain '[fm-deliver]'" >&2
-      return 1
-    fi
-    if (( ${#reason} > 200 )); then
-      echo "error: ignore reason for '$id' exceeds 200 chars" >&2
-      return 1
-    fi
-    IR_REASONS[idx]="$reason"
+    _reason_sanitize "ignore reason" "$id" "$reason" || return 1
+    IR_REASONS[idx]="$_SANITIZED_REASON"
+  done
+
+  for idx in "${!AR_IDS[@]}"; do
+    id="${AR_IDS[$idx]}"
+    reason="${AR_REASONS[$idx]}"
+    _reason_sanitize "approve reason" "$id" "$reason" || return 1
+    reason="$_SANITIZED_REASON"
+    AR_REASONS[idx]="$reason"
+    read -r chk cls < <(ir_classify "$reason")
+    AR_FINAL_IDS+=("$id")
+    AR_FINAL_CHECKED+=("$chk")
+    AR_FINAL_CLASS+=("$cls")
+    AR_FINAL_REASONS+=("$reason")
   done
 
   ir_policy_read || return 1
@@ -1553,10 +1612,14 @@ ir_capture_gate_key() {
 
 ir_log_ignored() {  # <drive_log>
   local dlog="$1" now idx
-  [[ "$IR_POLICY" != "off" && ${#IR_FINAL_IDS[@]} -gt 0 ]] || return 0
   now=$(date +%s)
-  for idx in "${!IR_FINAL_IDS[@]}"; do
-    dlog_note "$dlog" "Ignored finding '${IR_FINAL_IDS[$idx]}' at gate '${IR_GATE_KEY}' [at=${now}] checked=${IR_FINAL_CHECKED[$idx]} class=${IR_FINAL_CLASS[$idx]}: ${IR_FINAL_REASONS[$idx]}"
+  if [[ "$IR_POLICY" != "off" && ${#IR_FINAL_IDS[@]} -gt 0 ]]; then
+    for idx in "${!IR_FINAL_IDS[@]}"; do
+      dlog_note "$dlog" "Ignored finding '${IR_FINAL_IDS[$idx]}' at gate '${IR_GATE_KEY}' [at=${now}] checked=${IR_FINAL_CHECKED[$idx]} class=${IR_FINAL_CLASS[$idx]}: ${IR_FINAL_REASONS[$idx]}"
+    done
+  fi
+  for idx in "${!AR_FINAL_IDS[@]}"; do
+    dlog_note "$dlog" "Ignored finding '${AR_FINAL_IDS[$idx]}' at gate '${IR_GATE_KEY}' [at=${now}] checked=${AR_FINAL_CHECKED[$idx]} class=${AR_FINAL_CLASS[$idx]}: ${AR_FINAL_REASONS[$idx]}"
   done
 }
 
@@ -1571,6 +1634,16 @@ normalize_respond_args() {
   IR_GATE_KEY="unknown"
   IR_IDS=()
   IR_REASONS=()
+  IR_FINAL_IDS=()
+  IR_FINAL_CHECKED=()
+  IR_FINAL_CLASS=()
+  IR_FINAL_REASONS=()
+  AR_IDS=()
+  AR_REASONS=()
+  AR_FINAL_IDS=()
+  AR_FINAL_CHECKED=()
+  AR_FINAL_CLASS=()
+  AR_FINAL_REASONS=()
   if [[ $# -eq 0 ]]; then
     echo "error: fm-deliver.sh respond requires an action (approve, fix, or skip)" >&2
     return 1
@@ -1666,6 +1739,14 @@ for p in parts:
         --ignore-reasons-file)
           (( i + 1 < ${#tokens[@]} )) || { echo "error: --ignore-reasons-file requires PATH" >&2; return 1; }
           ir_read_reasons_file "${tokens[$((i + 1))]}" || return 1
+          i=$((i + 1))
+          ;;
+        --approve-reason=*)
+          ar_add_kv "${tok#*=}" || return 1
+          ;;
+        --approve-reason)
+          (( i + 1 < ${#tokens[@]} )) || { echo "error: --approve-reason requires ID:REASON" >&2; return 1; }
+          ar_add_kv "${tokens[$((i + 1))]}" || return 1
           i=$((i + 1))
           ;;
         *)
@@ -1775,6 +1856,24 @@ for p in parts:
           ;;
         ignore-reasons-file|ignore_reasons_file)
           ir_read_reasons_file "${val%;}" || return 1
+          ;;
+        approve-reason|approve_reason)
+          local nxt nxt_clean
+          while (( i + 1 < ${#tokens[@]} )); do
+            nxt="${tokens[$((i + 1))]}"
+            [[ "$nxt" == *=* ]] && break
+            if [[ -z "$action" ]]; then
+              nxt_clean="${nxt%;}"
+              nxt_clean="${nxt_clean%,}"
+              nxt_clean="${nxt_clean%:}"
+              case "${nxt_clean,,}" in
+                approve|fix|skip|yes) break ;;
+              esac
+            fi
+            i=$((i + 1))
+            val="${val} ${nxt}"
+          done
+          ar_add_kv "${val%;}" || return 1
           ;;
         yes)
           echo "error: --yes is banned in fm-deliver.sh respond" >&2
@@ -2032,22 +2131,63 @@ case "$SUBCMD" in
     ;;
   sync)
     wt_unchanged "$WORKTREE" || exit 1
-    ( cd "$WORKTREE" && no-mistakes axi sync "$@" )
-    exit $?
+    sync_rc=0
+    ( cd "$WORKTREE" && no-mistakes axi sync "$@" ) || sync_rc=$?
+    if [[ -f "$STATUS_FILE" && -n "$(open_gate_keys "$STATUS_FILE")" ]]; then
+      if respond_run_left_gate "$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)" "$STATUS_FILE"; then
+        resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" || true
+      fi
+    fi
+    exit "$sync_rc"
     ;;
   respond)
     normalize_respond_args "$@"
     ir_validate_and_check || exit 1
     ir_capture_gate_key
 
+    has_wait=0
+    for arg in "${NORM_ARGS[@]}"; do
+      case "$arg" in
+        --wait|--wait=*) has_wait=1; break ;;
+      esac
+    done
+    if [[ "${FM_DELIVER_FOREGROUND:-0}" != "1" && "$has_wait" -eq 0 ]]; then
+      NORM_ARGS+=(--wait "${FM_DELIVER_RESPOND_WAIT:-30s}")
+    fi
+
     export_role_env
     LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
     dlog_note "$DRIVE_LOG" "Running respond in $WORKTREE: no-mistakes axi respond ${NORM_ARGS[*]}"
     respond_rc=0
+    RESPOND_CHILD_PID=""
+    respond_on_signal() {
+      local sig="$1" sig_rc=143
+      [[ "$sig" == "INT" ]] && sig_rc=130
+      trap - TERM INT
+      if [[ -n "${RESPOND_CHILD_PID:-}" ]]; then
+        kill "$RESPOND_CHILD_PID" 2>/dev/null || true
+        wait "$RESPOND_CHILD_PID" 2>/dev/null || true
+        RESPOND_CHILD_PID=""
+      fi
+      if respond_run_left_gate "$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)" "$STATUS_FILE"; then
+        dlog_note "$DRIVE_LOG" "respond interrupted ($sig) but the run left the answered gate; resolving it before exit"
+        ir_log_ignored "$DRIVE_LOG" || true
+        resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" "${NORM_ARGS[@]}" || true
+      else
+        dlog_note "$DRIVE_LOG" "respond interrupted ($sig); leaving the gate open"
+      fi
+      exit "$sig_rc"
+    }
     # Responding can take a full fix round, so the tab shows working for it.
     report_herdr_deliver_state working "responding" || true
     nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
-    ( cd "$WORKTREE" && no-mistakes axi respond "${NORM_ARGS[@]}" ) >> "$DRIVE_LOG" 2>&1 || respond_rc=$?
+    trap 'respond_on_signal TERM' TERM
+    trap 'respond_on_signal INT' INT
+    ( cd "$WORKTREE" && exec no-mistakes axi respond "${NORM_ARGS[@]}" ) >> "$DRIVE_LOG" 2>&1 &
+    RESPOND_CHILD_PID=$!
+    wait "$RESPOND_CHILD_PID" || respond_rc=$?
+    trap - TERM INT
+    RESPOND_CHILD_PID=""
     if [[ "$respond_rc" -ne 0 ]]; then
       nm_guard "$WORKTREE" "$STATUS_FILE" || exit 1
       # An answer no-mistakes accepted can still exit nonzero, and the run then

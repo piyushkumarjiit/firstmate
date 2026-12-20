@@ -3158,7 +3158,7 @@ ir_run_respond() {
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
     FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
     FM_CONFIG_OVERRIDE="$tdir/config" FM_MAIN_USER="$(id -un)" \
-    "$DELIVER" "$task" respond "$@"
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" "$task" respond "$@"
 }
 
 test_respond_ignore_reason_flag_is_stripped_and_logged() {
@@ -3455,6 +3455,155 @@ EOF
   pass "classify_blocker marks at-risk-commit refusal as custody, never quota"
 }
 
+test_respond_nonblocking_injects_wait_and_resolves_on_timeout() {
+  local tdir rc=0
+  ir_setup nb_wait >/dev/null
+  tdir="$TMP_ROOT/nb_wait"
+  mkdir -p "$tdir/state" "$tdir/data/nb_wait"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+cmd="\${1:-} \${2:-}"
+shift 2 || true
+if [[ "\$cmd" == "axi respond" ]]; then
+  printf 'respond %s\n' "\$*" >> "$tdir/nm.log"
+  exit 1
+elif [[ "\$cmd" == "axi status" ]]; then
+  if [[ -f "$tdir/done_flag" ]]; then
+    printf 'run:\n  status: passed\noutcome: passed\n'
+  else
+    touch "$tdir/done_flag"
+    printf 'run:\n  status: running\n'
+  fi
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  FM_DELIVER_FOREGROUND=0 FM_DELIVER_RESPOND_WAIT=1s deliver_env "$tdir" env FM_DELIVER_FOREGROUND=0 "$DELIVER" nb_wait respond --action approve >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "expected respond to exit 0 when run left gate after wait elapsed, got $rc"
+  assert_contains "$(cat "$tdir/nm.log")" "--wait 1s" "non-foreground respond without --wait must inject --wait 1s"
+  grep -q '^resolved .*\[key=gate-review\]: firstmate responded approve' "$tdir/state/nb_wait.status" || \
+    fail "expected resolved gate-review in status: $(cat "$tdir/state/nb_wait.status")"
+
+  : > "$tdir/nm.log"
+  rm -f "$tdir/done_flag"
+  echo "needs-decision [at=200] [key=gate-review]: f1" >> "$tdir/state/nb_wait.status"
+  FM_DELIVER_RESPOND_WAIT=1s deliver_env "$tdir" env FM_DELIVER_FOREGROUND=0 "$DELIVER" nb_wait respond --action approve --wait 5s >/dev/null 2>&1 || rc=$?
+  assert_contains "$(cat "$tdir/nm.log")" "--wait 5s" "explicit --wait must be preserved"
+  assert_not_contains "$(cat "$tdir/nm.log")" "--wait 1s" "explicit --wait must not inject default wait"
+
+  : > "$tdir/nm.log"
+  rm -f "$tdir/done_flag"
+  echo "needs-decision [at=201] [key=gate-review]: f1" >> "$tdir/state/nb_wait.status"
+  FM_DELIVER_RESPOND_WAIT=1s deliver_env "$tdir" "$DELIVER" nb_wait respond --action approve >/dev/null 2>&1 || rc=$?
+  assert_not_contains "$(cat "$tdir/nm.log")" "--wait" "foreground respond must not inject --wait"
+  pass "non-foreground respond injects --wait and resolves gate on wait timeout"
+}
+
+test_respond_sigterm_after_gate_departure_writes_resolved() {
+  local tdir pid i=0
+  ir_setup sig_resp >/dev/null
+  tdir="$TMP_ROOT/sig_resp"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+cmd="\${1:-} \${2:-}"
+if [[ "\$cmd" == "axi respond" ]]; then
+  touch "$tdir/respond_started"
+  sleep 10
+  exit 0
+elif [[ "\$cmd" == "axi status" ]]; then
+  printf 'run:\n  status: running\n'
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" \
+    FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_CONFIG_OVERRIDE="$tdir/config" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" \
+    "$DELIVER" sig_resp respond --action approve >/dev/null 2>&1 &
+  pid=$!
+  while [[ ! -f "$tdir/respond_started" ]] && (( i < 50 )); do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$tdir/respond_started" ] || { kill "$pid" 2>/dev/null || true; fail "respond did not start in time"; }
+  kill -TERM "$pid"
+  wait "$pid" 2>/dev/null || true
+  grep -q '^resolved .*\[key=gate-review\]: firstmate responded approve' "$tdir/state/sig_resp.status" || \
+    fail "SIGTERM after gate departure must resolve open gate: $(cat "$tdir/state/sig_resp.status")"
+  pass "SIGTERM during respond resolves open gate when run already left gate"
+}
+
+test_sync_heals_stale_open_gate_after_interrupted_respond() {
+  local tdir rc=0
+  ir_setup sync_heal >/dev/null
+  tdir="$TMP_ROOT/sync_heal"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+cmd="\${1:-} \${2:-}"
+if [[ "\$cmd" == "axi status" ]]; then
+  if [[ -f "$tdir/still_at_gate" ]]; then
+    printf 'gate:\n  step: review\n'
+  else
+    printf 'run:\n  status: running\n'
+  fi
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+
+  touch "$tdir/still_at_gate"
+  deliver_env "$tdir" "$DELIVER" sync_heal sync >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "sync failed when at gate: $rc"
+  if grep -q '^resolved .*\[key=gate-review\]' "$tdir/state/sync_heal.status"; then
+    fail "sync must not resolve gate-review while still at gate-review"
+  fi
+
+  rm -f "$tdir/still_at_gate"
+  deliver_env "$tdir" "$DELIVER" sync_heal sync >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "sync failed when healing gate: $rc"
+  grep -q '^resolved .*\[key=gate-review\]' "$tdir/state/sync_heal.status" || \
+    fail "sync must heal stale open gate when run left gate: $(cat "$tdir/state/sync_heal.status")"
+  pass "sync heals stale open gate when run already left gate"
+}
+
+test_respond_approve_reason_validates_strips_and_logs() {
+  local tdir sha dlog rc=0
+  sha=$(ir_setup ar_test)
+  tdir="$TMP_ROOT/ar_test"
+
+  FM_AGY_STATE_DIR="$tdir/agy-state" ir_run_respond ar_test --action approve --approve-reason "f1:sha $sha" >/dev/null 2>&1
+  assert_contains "$(cat "$tdir/nm.log")" "--action approve" "approve action sent"
+  assert_not_contains "$(cat "$tdir/nm.log")" "--approve-reason" "approve-reason must be stripped before nm"
+  assert_not_contains "$(cat "$tdir/nm.log")" "f1:sha" "approve-reason value must be stripped before nm"
+  dlog=$(cat "$tdir/data/ar_test/drive.log")
+  assert_contains "$dlog" "Ignored finding 'f1' at gate 'gate-review'" "approve-reason logged in IGNORED_RE format"
+  assert_contains "$dlog" "checked=verified class=sha: sha $sha" "approve-reason classified via ir_classify"
+
+  echo "needs-decision [at=101] [key=gate-review]: f2" >> "$tdir/state/ar_test.status"
+  : > "$tdir/nm.log"
+  : > "$tdir/data/ar_test/drive.log"
+  FM_AGY_STATE_DIR="$tdir/agy-state" ir_run_respond ar_test "approve approve-reason=f2:count 0 callers" >/dev/null 2>&1
+  assert_contains "$(cat "$tdir/nm.log")" "--action approve" "supervisor approve action sent"
+  assert_not_contains "$(cat "$tdir/nm.log")" "approve-reason" "supervisor approve-reason stripped"
+  dlog=$(cat "$tdir/data/ar_test/drive.log")
+  assert_contains "$dlog" "Ignored finding 'f2' at gate 'gate-review'" "supervisor approve-reason logged"
+  assert_contains "$dlog" "checked=syntax class=count: count 0 callers" "supervisor approve-reason classified"
+
+  : > "$tdir/nm.log"
+  rc=0
+  FM_AGY_STATE_DIR="$tdir/agy-state" ir_run_respond ar_test --action fix --approve-reason "f1:sha $sha" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "approve-reason with --action fix must fail, got $rc"
+  [ ! -s "$tdir/nm.log" ] || fail "approve-reason with --action fix must not send to nm"
+
+  : > "$tdir/nm.log"
+  rc=0
+  FM_AGY_STATE_DIR="$tdir/agy-state" ir_run_respond ar_test --action approve --approve-reason "f1:[fm-deliver] fake" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "approve-reason with [fm-deliver] must fail, got $rc"
+  [ ! -s "$tdir/nm.log" ] || fail "invalid approve-reason must not send to nm"
+  pass "approve-reason validates, strips before nm, and logs in IGNORED_RE format"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3541,4 +3690,8 @@ fm_test_run \
   test_respond_ignore_reason_not_recorded_when_respond_fails \
   test_respond_ignore_reason_recorded_when_run_left_gate \
   test_deliver_exports_fm_home_to_pipeline \
-  test_classify_blocker_marks_at_risk_commit_as_custody_not_quota
+  test_classify_blocker_marks_at_risk_commit_as_custody_not_quota \
+  test_respond_nonblocking_injects_wait_and_resolves_on_timeout \
+  test_respond_sigterm_after_gate_departure_writes_resolved \
+  test_sync_heals_stale_open_gate_after_interrupted_respond \
+  test_respond_approve_reason_validates_strips_and_logs
