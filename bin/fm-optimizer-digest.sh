@@ -2,7 +2,7 @@
 # fm-optimizer-digest.sh - build a deterministic, zero-token recurrence digest
 # from Firstmate's local operational logs, spend ledger, fleet ledger, and the
 # no-mistakes state.sqlite (read-only), enriched with open backlog tasks and
-# data/learnings.md workarounds.
+# data/learnings.md workarounds, plus ignored-finding reasons from drive.log.
 #
 # Usage:
 #   fm-optimizer-digest.sh [--date YYYY-MM-DD] [--days N] [--out-dir <dir>]
@@ -198,7 +198,8 @@ def add_event(repo: str, kind: str, step: str, raw_sig: str, occ: int = 0, app: 
         cid = "c-" + hashlib.sha256("|".join(key).encode("utf-8")).hexdigest()[:12]
         c = {"cluster_id": cid, "repo": key[0], "source_kind": key[1], "step": key[2], "signature": sig,
              "occurrences": 0, "manual_approvals": 0, "failed_minutes": 0.0, "sample_tasks": [],
-             "sample_excerpts": [], "workaround_in_learnings": None, "tracked": None}
+             "sample_excerpts": [], "workaround_in_learnings": None, "tracked": None,
+             "ignored": 0, "ignored_checkable": 0, "sample_ignore_reasons": []}
         clusters[key] = c
     c["occurrences"] += occ
     c["manual_approvals"] += app
@@ -278,6 +279,9 @@ RESPOND_RE = re.compile(r"\[fm-deliver\]\s+Running respond in (.+?):\s+no-mistak
 RESPOND_FAILED_RE = re.compile(r"\[fm-deliver\]\s+respond failed \(exit")
 RUNNING_IN_RE = re.compile(r"\[fm-deliver\]\s+Running \S+ in ([^\s:]+)")
 TOON_HDR_RE = re.compile(r"^\s*findings\[(\d+)\]\{([^}]*)\}:")
+IGNORED_RE = re.compile(
+    r"\[fm-deliver\]\s+Ignored finding '([A-Za-z0-9_-]+)' at gate '([^']+)'(?:\s+\[at=(\d+)\])?\s+checked=(\w+)\s+class=(\w+):\s?(.*)$"
+)
 ERR_LINE_RE = re.compile(
     r"^\s*(?!error:\s*wait of (?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?s elapsed while driving the run\b)(?:error:\s*(.+)|.*\bexit code\s+\d+.*)$",
     re.IGNORECASE,
@@ -314,7 +318,8 @@ if src_drive and data_dir.is_dir():
                     repo = repo_name(m.group(1))
                     break
         repo = repo or "unknown"
-        findings_left, desc_idx, desc_tail, action_idx, pending, last_step = 0, -1, 0, -1, [], "unknown"
+        findings_left, id_idx, desc_idx, desc_tail, action_idx, pending, last_step = 0, -1, -1, 0, -1, [], "unknown"
+        parked_desc: dict[str, dict[str, str]] = {}
         last_parked_keys: list[tuple[str, str, str, str]] = []
         approve_pending: tuple[str, str] | None = None
         approval_done = False
@@ -330,7 +335,7 @@ if src_drive and data_dir.is_dir():
                     if cur_in_win and not new_in_win:
                         if approve_pending:
                             credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
-                        for desc, raw, action in pending:
+                        for _fid, desc, raw, action in pending:
                             add_event(repo, "drive_log", last_step, desc, occ=finding_occ(action), task_id=task_id, excerpt=raw)
                         pending.clear()
                         last_parked_keys.clear()
@@ -341,6 +346,21 @@ if src_drive and data_dir.is_dir():
                         approve_pending, approval_done = None, False
                     cur_epoch = parsed_ep
                     cur_in_win = new_in_win
+            m_ign = IGNORED_RE.search(ln)
+            if m_ign:
+                if cur_in_win:
+                    fid, gate_raw, _, chk, _, reason_raw = m_ign.groups()
+                    step = gate_raw[5:] if gate_raw.startswith("gate-") else gate_raw
+                    desc = parked_desc.get(step, {}).get(fid, f"ignored finding {fid}")
+                    k = add_event(repo, "drive_log", step, desc, occ=0, task_id=task_id)
+                    c = clusters[k]
+                    c["ignored"] += 1
+                    if chk in ("verified", "syntax"):
+                        c["ignored_checkable"] += 1
+                    r_clean = re.sub(r"\s+", " ", scrub(ANSI_RE.sub("", reason_raw))).strip()[:160]
+                    if r_clean and r_clean not in c["sample_ignore_reasons"] and len(c["sample_ignore_reasons"]) < 2:
+                        c["sample_ignore_reasons"].append(r_clean)
+                continue
             if cur_in_win:
                 saw_in_window = True
                 for m_rid in DRIVE_RUN_ID_RE.finditer(ln):
@@ -348,6 +368,7 @@ if src_drive and data_dir.is_dir():
             m_hdr = TOON_HDR_RE.match(ln)
             if m_hdr:
                 cols = [c.strip() for c in m_hdr.group(2).split(",")]
+                id_idx = cols.index("id") if "id" in cols else 0
                 desc_idx = cols.index("description") if "description" in cols else -1
                 desc_tail = len(cols) - 1 - desc_idx if desc_idx >= 0 else 0
                 action_idx = cols.index("action") if "action" in cols else -1
@@ -359,6 +380,14 @@ if src_drive and data_dir.is_dir():
                     if len(parts) > desc_idx >= 0:
                         tail = parts[desc_idx].rsplit(",", desc_tail)
                         desc = tail[0].strip().strip('"')
+                        if id_idx < 0:
+                            fid = ""
+                        elif id_idx < desc_idx:
+                            fid = parts[id_idx].strip().strip('"')
+                        elif id_idx > desc_idx and len(tail) > id_idx - desc_idx:
+                            fid = tail[id_idx - desc_idx].strip().strip('"')
+                        else:
+                            fid = ""
                         if action_idx < 0:
                             action = None
                         elif action_idx < desc_idx:
@@ -368,7 +397,7 @@ if src_drive and data_dir.is_dir():
                         else:
                             action = None
                         action = (action or "").strip('"') or None
-                        pending.append((desc, ln.strip(), action))
+                        pending.append((fid, desc, ln.strip(), action))
                 findings_left -= 1
                 continue
             m_park = PARK_RE.search(ln)
@@ -378,7 +407,9 @@ if src_drive and data_dir.is_dir():
                         credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
                     last_step, last_parked_keys = m_park.group(1), []
                     approve_pending, approval_done = None, False
-                    for desc, raw, action in (pending or [(f"parked at gate {last_step}", ln.strip(), "ask-user")]):
+                    if pending:
+                        parked_desc[last_step] = {fid: desc for fid, desc, _, _ in pending if fid}
+                    for _fid, desc, raw, action in (pending or [("", f"parked at gate {last_step}", ln.strip(), "ask-user")]):
                         k = add_event(repo, "drive_log", last_step, desc, occ=finding_occ(action), task_id=task_id, excerpt=raw)
                         if action is None or action.lower() == "ask-user":
                             last_parked_keys.append(k)
@@ -412,7 +443,7 @@ if src_drive and data_dir.is_dir():
         if cur_in_win:
             if approve_pending:
                 credit_approval(last_parked_keys, repo, approve_pending[0], task_id, approve_pending[1])
-            for desc, raw, action in pending:
+            for _fid, desc, raw, action in pending:
                 add_event(repo, "drive_log", last_step, desc, occ=finding_occ(action), task_id=task_id, excerpt=raw)
         if saw_in_window:
             drive_task_ids.add(task_id)
@@ -638,6 +669,12 @@ for c in clusters.values():
 
 actionable.sort(key=lambda x: (-x["score"], -x["occurrences"], x["cluster_id"]))
 tracked.sort(key=lambda x: (-x["score"], -x["occurrences"], x["cluster_id"]))
+ignored_total = sum(c["ignored"] for c in clusters.values())
+ignored_without_checkable = sum(c["ignored"] - c["ignored_checkable"] for c in clusters.values())
+repeatedly_ignored = sorted(
+    [c for c in clusters.values() if c["ignored"] >= min_occ],
+    key=lambda x: (-x["ignored"], x["cluster_id"]),
+)[:10]
 top_score = actionable[0]["score"] if actionable else 0.0
 status = "ACTIONABLE_CLUSTERS" if actionable else "NO_ACTIONABLE_CLUSTERS"
 digest_json_path, digest_md_path = out_dir / f"{date_str}.json", out_dir / f"{date_str}.md"
@@ -650,8 +687,11 @@ payload = {
                    "min_failed_minutes": min_fail_min, "max_proposals": max_prop},
     "sources_status": sources_status,
     "summary": {"actionable_count": len(actionable), "tracked_count": len(tracked),
-                "total_clusters": len(clusters), "top_score": top_score},
+                "total_clusters": len(clusters), "top_score": top_score,
+                "ignored_total": ignored_total,
+                "ignored_without_checkable_reason": ignored_without_checkable},
     "actionable_clusters": actionable[:15], "tracked_clusters": tracked[:15],
+    "repeatedly_ignored_clusters": repeatedly_ignored,
 }
 md_lines = [
     f"# Optimizer Digest ({date_str})", "", f"- Status: `{status}`", f"- Window: `{days}` days",
@@ -675,6 +715,12 @@ else:
 if tracked:
     md_lines += ["", "## Already Tracked", ""]
     md_lines += [f"- `{c['cluster_id']}` ({c['repo']} / {c['step']}, score={c['score']}) -> tracked by `{c['tracked']}`" for c in tracked[:10]]
+if repeatedly_ignored:
+    md_lines += ["", "## Repeatedly Ignored Findings", ""]
+    for c in repeatedly_ignored:
+        sig_md = c["signature"].replace("|", "\\|")
+        reasons = "; ".join(c["sample_ignore_reasons"]) or "(none)"
+        md_lines.append(f"- `{c['cluster_id']}` ({c['repo']} / {c['step']}, ignored={c['ignored']}, checkable={c['ignored_checkable']}): `{sig_md}` (reasons: {reasons})")
 
 def atomic_write(path: Path, content: str) -> None:
     try:

@@ -17,6 +17,13 @@ set -euo pipefail
 # worker's committed SHA up to HEAD, until FM_DELIVER_RETRY=1 acknowledges the
 # cause was fixed. A run that validated through push and failed only at `pr`
 # is recorded as kind=pr-not-opened.
+#
+# `respond --ignore` accepts `--ignore-reason ID:REASON` and
+# `--ignore-reasons-file PATH` (supervisor `ignore-reason=` / `ignore-reasons-file=`).
+# Checkable reason classes: `sha` (local commit), `path` (worktree-contained
+# path with optional `:S[-E]`), `run:`/`cmd:` (syntax-only, never executed), and
+# `count` (`N word`). `config/ignore-reasons` sets `warn` (default), `require`,
+# or `off`.
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -140,7 +147,8 @@ Subcommands:
                      builder commits, with no model in the loop.
                      Re-arm after each relaunch (fm-spawn does this for pool
                      builds); FM_DELIVER_AUTOSTART=off disables it
-  respond            Send gate response (--action, --findings, --ignore, etc.)
+  respond            Send gate response (--action, --findings, --ignore,
+                     --ignore-reason ID:REASON, --ignore-reasons-file PATH)
   status             Show no-mistakes axi status for task worktree, then a
                      `fix_rounds: <n>` line (informational only) and, once
                      n >= the fix-ladder threshold (default 2) with a gate open
@@ -1201,9 +1209,362 @@ handle_gate_or_outcome() {
   done
 }
 
+IR_ACTION=""
+IR_IGNORE=""
+IR_GIVEN=0
+IR_IGNORED=0
+IR_POLICY="warn"
+IR_GATE_KEY="unknown"
+IR_IDS=()
+IR_REASONS=()
+IR_FINAL_IDS=()
+IR_FINAL_CHECKED=()
+IR_FINAL_CLASS=()
+IR_FINAL_REASONS=()
+
+ir_add_kv() {  # <ID:REASON>
+  local kv="$1" id reason existing
+  if [[ "$kv" != *:* ]]; then
+    echo "error: ignore-reason must be ID:REASON" >&2
+    return 1
+  fi
+  id="${kv%%:*}"
+  reason="${kv#*:}"
+  if [[ ! "$id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "error: invalid finding id '$id'" >&2
+    return 1
+  fi
+  for existing in "${IR_IDS[@]+"${IR_IDS[@]}"}"; do
+    if [[ "$existing" == "$id" ]]; then
+      echo "error: duplicate ignore reason for '$id'" >&2
+      return 1
+    fi
+  done
+  IR_IDS+=("$id")
+  IR_REASONS+=("$reason")
+}
+
+ir_read_reasons_file() {  # <path>
+  local fpath="$1" sz line id reason existing
+  if [[ -z "$fpath" ]]; then
+    echo "error: ignore-reasons-file path is empty" >&2
+    return 1
+  fi
+  if [[ -L "$fpath" ]]; then
+    echo "error: ignore-reasons-file must not be a symlink: $fpath" >&2
+    return 1
+  fi
+  if [[ ! -f "$fpath" || ! -r "$fpath" ]]; then
+    echo "error: ignore-reasons-file is not a readable regular file: $fpath" >&2
+    return 1
+  fi
+  sz=$(wc -c < "$fpath") || return 1
+  if (( sz > 65536 )); then
+    echo "error: ignore-reasons-file exceeds 64 KiB: $fpath" >&2
+    return 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "${line//[[:space:]]/}" ]] && continue
+    local trimmed_l="${line#"${line%%[![:space:]]*}"}"
+    [[ "$trimmed_l" == \#* ]] && continue
+    if [[ "$line" =~ ^([A-Za-z0-9_-]+)[[:space:]]+(.*)$ ]]; then
+      id="${BASH_REMATCH[1]}"
+      reason="${BASH_REMATCH[2]}"
+    elif [[ "$line" =~ ^([^[:space:]]+)([[:space:]]+(.*))?$ ]]; then
+      echo "error: invalid finding id '${BASH_REMATCH[1]}' in ignore-reasons-file" >&2
+      return 1
+    else
+      continue
+    fi
+    for existing in "${IR_IDS[@]+"${IR_IDS[@]}"}"; do
+      if [[ "$existing" == "$id" ]]; then
+        echo "error: duplicate ignore reason for '$id'" >&2
+        return 1
+      fi
+    done
+    IR_IDS+=("$id")
+    IR_REASONS+=("$reason")
+  done < "$fpath"
+}
+
+ir_strip_token() {  # <token>
+  local t="$1" prev=""
+  while [[ "$t" != "$prev" ]]; do
+    prev="$t"
+    t="${t#[(\[\{\'\"}"
+    t="${t%[)\]\}\'\",.;]}"
+  done
+  printf '%s' "$t"
+}
+
+ir_path_ok() {  # <P[:S[-E]]>
+  local spec="$1" p="$1" s="" e="" has_range=0 wt_real target_real lines
+  if [[ "$spec" =~ ^(.+):([0-9]+)(-([0-9]+))?$ ]]; then
+    p="${BASH_REMATCH[1]}"
+    s="${BASH_REMATCH[2]}"
+    e="${BASH_REMATCH[4]:-$s}"
+    has_range=1
+  fi
+  [[ -n "$p" && "$p" != /* ]] || return 1
+  [[ "$p" != ".." && "$p" != ../* && "$p" != */../* && "$p" != */.. ]] || return 1
+  wt_real=$(realpath -e "$WORKTREE" 2>/dev/null) || return 1
+  target_real=$(realpath -e "$WORKTREE/$p" 2>/dev/null) || return 1
+  [[ "$target_real" == "$wt_real/"* ]] || return 1
+  if (( has_range )); then
+    [[ -f "$target_real" ]] || return 1
+    (( s >= 1 && s <= e )) || return 1
+    lines=$(wc -l < "$target_real" 2>/dev/null) || return 1
+    (( e <= lines )) || return 1
+  fi
+  return 0
+}
+
+ir_classify() {  # <reason> -> prints "<checked> <class>"
+  local reason="$1" w0 w1 w2 rest t t_next
+  local -a words=()
+  if (( ${#reason} < 8 )); then
+    printf 'none none\n'
+    return 0
+  fi
+  read -r -a words <<<"$reason"
+  (( ${#words[@]} > 0 )) || { printf 'none none\n'; return 0; }
+  w0=$(ir_strip_token "${words[0]}")
+  case "${w0,,}" in
+    sha)
+      w1=$(ir_strip_token "${words[1]:-}")
+      if [[ "$w1" =~ ^[0-9a-fA-F]{7,40}$ && "$w1" =~ [0-9] ]] &&
+        git -C "$WORKTREE" rev-parse --verify --quiet "${w1}^{commit}" >/dev/null 2>&1; then
+        printf 'verified sha\n'
+      else
+        printf 'failed sha\n'
+      fi
+      return 0
+      ;;
+    path)
+      w1=$(ir_strip_token "${words[1]:-}")
+      if [[ -n "$w1" ]] && ir_path_ok "$w1"; then
+        printf 'verified path\n'
+      else
+        printf 'failed path\n'
+      fi
+      return 0
+      ;;
+    count)
+      w1=$(ir_strip_token "${words[1]:-}")
+      w2=$(ir_strip_token "${words[2]:-}")
+      if [[ "$w1" =~ ^[0-9]+$ && "$w2" =~ ^[A-Za-z] ]]; then
+        printf 'syntax count\n'
+      else
+        printf 'failed count\n'
+      fi
+      return 0
+      ;;
+    run:*|cmd:*)
+      rest="${w0#*:}"
+      if [[ -n "$rest" || -n "${words[1]:-}" ]]; then
+        printf 'syntax cmd\n'
+      else
+        printf 'failed cmd\n'
+      fi
+      return 0
+      ;;
+  esac
+  local had_failed_sha=0 had_failed_path=0 had_count=0 idx=0
+  while (( idx < ${#words[@]} )); do
+    t=$(ir_strip_token "${words[$idx]}")
+    if [[ -n "$t" ]]; then
+      if [[ "$t" =~ ^[0-9a-fA-F]{7,40}$ && "$t" =~ [0-9] ]]; then
+        if git -C "$WORKTREE" rev-parse --verify --quiet "${t}^{commit}" >/dev/null 2>&1; then
+          printf 'verified sha\n'; return 0
+        fi
+        had_failed_sha=1
+      elif [[ "$t" == */* && "$t" != http://* && "$t" != https://* ]]; then
+        if ir_path_ok "$t"; then
+          printf 'verified path\n'; return 0
+        fi
+        had_failed_path=1
+      elif [[ "$t" == *.* && ! "$t" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+        if ir_path_ok "$t"; then
+          printf 'verified path\n'; return 0
+        fi
+      fi
+      if [[ "$t" =~ ^[0-9]+$ ]] && (( idx + 1 < ${#words[@]} )); then
+        t_next=$(ir_strip_token "${words[$((idx + 1))]}")
+        [[ "$t_next" =~ ^[A-Za-z] ]] && had_count=1
+      fi
+    fi
+    idx=$((idx + 1))
+  done
+  if (( had_count )); then printf 'syntax count\n'
+  elif (( had_failed_sha )); then printf 'failed sha\n'
+  elif (( had_failed_path )); then printf 'failed path\n'
+  else printf 'none none\n'
+  fi
+}
+
+ir_policy_read() {
+  local cfg="$FM_CONFIG/ignore-reasons" val=""
+  IR_POLICY="warn"
+  [[ -n "$IR_IGNORE" ]] || return 0
+  if [[ ! -e "$cfg" && ! -L "$cfg" ]]; then
+    return 0
+  fi
+  if [[ -L "$cfg" || ! -f "$cfg" || ! -r "$cfg" ]]; then
+    echo "error: invalid config/ignore-reasons '<non-regular>' (warn|require|off)" >&2
+    return 1
+  fi
+  val=$(awk '/^[[:space:]]*(#|$)/ { next } { print $1; exit }' "$cfg" 2>/dev/null || true)
+  case "$val" in
+    warn|require|off) IR_POLICY="$val" ;;
+    *)
+      echo "error: invalid config/ignore-reasons '$val' (warn|require|off)" >&2
+      return 1
+      ;;
+  esac
+}
+
+ir_validate_and_check() {
+  local -a ignored_list=()
+  local raw_ig id reason found idx chk cls bad_list=""
+  IR_GIVEN=0
+  IR_IGNORED=0
+  IR_FINAL_IDS=()
+  IR_FINAL_CHECKED=()
+  IR_FINAL_CLASS=()
+  IR_FINAL_REASONS=()
+
+  if (( ${#IR_IDS[@]} > 0 )) && [[ "$IR_ACTION" != "fix" ]]; then
+    echo "error: --ignore-reason requires --action fix (got '$IR_ACTION')" >&2
+    return 1
+  fi
+
+  local IFS=','
+  for raw_ig in $IR_IGNORE; do
+    raw_ig="${raw_ig#"${raw_ig%%[![:space:]]*}"}"
+    raw_ig="${raw_ig%"${raw_ig##*[![:space:]]}"}"
+    [[ -n "$raw_ig" ]] && ignored_list+=("$raw_ig")
+  done
+  unset IFS
+
+  for idx in "${!IR_IDS[@]}"; do
+    id="${IR_IDS[$idx]}"
+    reason="${IR_REASONS[$idx]}"
+    found=0
+    for raw_ig in "${ignored_list[@]+"${ignored_list[@]}"}"; do
+      if [[ "$raw_ig" == "$id" ]]; then found=1; break; fi
+    done
+    if (( ! found )); then
+      echo "error: ignore reason given for '$id' which is not in --ignore" >&2
+      return 1
+    fi
+    if [[ "$reason" == *[$'\001'-$'\010'$'\012'-$'\037'$'\177']* ]]; then
+      echo "error: ignore reason for '$id' contains invalid control characters" >&2
+      return 1
+    fi
+    reason="${reason//$'\t'/ }"
+    reason="${reason#"${reason%%[![:space:]]*}"}"
+    reason="${reason%"${reason##*[![:space:]]}"}"
+    if [[ "$reason" == *"[fm-deliver]"* ]]; then
+      echo "error: ignore reason for '$id' must not contain '[fm-deliver]'" >&2
+      return 1
+    fi
+    if (( ${#reason} > 200 )); then
+      echo "error: ignore reason for '$id' exceeds 200 chars" >&2
+      return 1
+    fi
+    IR_REASONS[idx]="$reason"
+  done
+
+  ir_policy_read || return 1
+  [[ -n "$IR_IGNORE" && "$IR_POLICY" != "off" ]] || return 0
+
+  for raw_ig in "${ignored_list[@]+"${ignored_list[@]}"}"; do
+    IR_IGNORED=$((IR_IGNORED + 1))
+    found=0
+    for idx in "${!IR_IDS[@]}"; do
+      if [[ "${IR_IDS[$idx]}" == "$raw_ig" ]]; then
+        found=1
+        reason="${IR_REASONS[$idx]}"
+        IR_GIVEN=$((IR_GIVEN + 1))
+        read -r chk cls < <(ir_classify "$reason")
+        IR_FINAL_IDS+=("$raw_ig")
+        IR_FINAL_CHECKED+=("$chk")
+        IR_FINAL_CLASS+=("$cls")
+        IR_FINAL_REASONS+=("$reason")
+        break
+      fi
+    done
+    if (( ! found )); then
+      IR_FINAL_IDS+=("$raw_ig")
+      IR_FINAL_CHECKED+=("none")
+      IR_FINAL_CLASS+=("none")
+      IR_FINAL_REASONS+=("(no reason)")
+    fi
+  done
+
+  for idx in "${!IR_FINAL_IDS[@]}"; do
+    id="${IR_FINAL_IDS[$idx]}"
+    chk="${IR_FINAL_CHECKED[$idx]}"
+    if [[ "$chk" == "none" || "$chk" == "failed" ]]; then
+      if [[ "$IR_POLICY" == "require" ]]; then
+        bad_list="${bad_list:+$bad_list, }${id}(${chk})"
+      else
+        echo "warning: ignored finding $id has no checkable reason (accepted: sha, path, run:/cmd:, count)" >&2
+      fi
+    fi
+  done
+  if [[ -n "$bad_list" ]]; then
+    echo "error: config/ignore-reasons=require rejected: $bad_list" >&2
+    return 1
+  fi
+}
+
+ir_capture_gate_key() {
+  local -a ir_open_keys=()
+  local ir_k="" ir_step="" ir_prev=""
+  while IFS= read -r ir_k; do
+    [[ -n "$ir_k" ]] && ir_open_keys+=("$ir_k")
+  done < <(open_gate_keys "$STATUS_FILE")
+  for ir_k in "${NORM_ARGS[@]}"; do
+    case "$ir_prev" in
+      --step) ir_step="$ir_k"; ir_prev="" ;;
+      *)
+        case "$ir_k" in
+          --step=*) ir_step="${ir_k#*=}" ;;
+          --step) ir_prev="--step" ;;
+        esac
+        ;;
+    esac
+  done
+  if (( ${#ir_open_keys[@]} == 1 )); then
+    IR_GATE_KEY="${ir_open_keys[0]}"
+  elif [[ -n "$ir_step" ]]; then
+    IR_GATE_KEY="gate-$ir_step"
+  else
+    IR_GATE_KEY="unknown"
+  fi
+}
+
+ir_log_ignored() {  # <drive_log>
+  local dlog="$1" now idx
+  [[ "$IR_POLICY" != "off" && ${#IR_FINAL_IDS[@]} -gt 0 ]] || return 0
+  now=$(date +%s)
+  for idx in "${!IR_FINAL_IDS[@]}"; do
+    dlog_note "$dlog" "Ignored finding '${IR_FINAL_IDS[$idx]}' at gate '${IR_GATE_KEY}' [at=${now}] checked=${IR_FINAL_CHECKED[$idx]} class=${IR_FINAL_CLASS[$idx]}: ${IR_FINAL_REASONS[$idx]}"
+  done
+}
+
 NORM_ARGS=()
 normalize_respond_args() {
   NORM_ARGS=()
+  IR_ACTION=""
+  IR_IGNORE=""
+  IR_GIVEN=0
+  IR_IGNORED=0
+  IR_POLICY="warn"
+  IR_GATE_KEY="unknown"
+  IR_IDS=()
+  IR_REASONS=()
   if [[ $# -eq 0 ]]; then
     echo "error: fm-deliver.sh respond requires an action (approve, fix, or skip)" >&2
     return 1
@@ -1252,20 +1613,60 @@ for p in parts:
   done
 
   if [[ "${tokens[0]}" == -* ]]; then
-    local has_action="" prev_flag=""
-    for a in "${tokens[@]}"; do
-      case "$prev_flag" in
+    local has_action="" ignore="" ignore_pos=-1 i=0 tok nxt
+    while (( i < ${#tokens[@]} )); do
+      tok="${tokens[$i]}"
+      case "$tok" in
+        --action=*)
+          has_action="${tok#*=}"
+          NORM_ARGS+=("$tok")
+          ;;
         --action)
-          has_action="$a"
-          prev_flag=""
+          (( i + 1 < ${#tokens[@]} )) || { echo "error: --action requires a value" >&2; return 1; }
+          nxt="${tokens[$((i + 1))]}"
+          has_action="$nxt"
+          NORM_ARGS+=("$tok" "$nxt")
+          i=$((i + 1))
+          ;;
+        --ignore=*)
+          nxt="${tok#*=}"
+          ignore="${ignore:+$ignore,}$nxt"
+          if (( ignore_pos < 0 )); then
+            ignore_pos=${#NORM_ARGS[@]}
+            NORM_ARGS+=(--ignore "")
+          fi
+          ;;
+        --ignore)
+          (( i + 1 < ${#tokens[@]} )) || { echo "error: --ignore requires a value" >&2; return 1; }
+          nxt="${tokens[$((i + 1))]}"
+          ignore="${ignore:+$ignore,}$nxt"
+          if (( ignore_pos < 0 )); then
+            ignore_pos=${#NORM_ARGS[@]}
+            NORM_ARGS+=(--ignore "")
+          fi
+          i=$((i + 1))
+          ;;
+        --ignore-reason=*)
+          ir_add_kv "${tok#*=}" || return 1
+          ;;
+        --ignore-reason)
+          (( i + 1 < ${#tokens[@]} )) || { echo "error: --ignore-reason requires ID:REASON" >&2; return 1; }
+          ir_add_kv "${tokens[$((i + 1))]}" || return 1
+          i=$((i + 1))
+          ;;
+        --ignore-reasons-file=*)
+          ir_read_reasons_file "${tok#*=}" || return 1
+          ;;
+        --ignore-reasons-file)
+          (( i + 1 < ${#tokens[@]} )) || { echo "error: --ignore-reasons-file requires PATH" >&2; return 1; }
+          ir_read_reasons_file "${tokens[$((i + 1))]}" || return 1
+          i=$((i + 1))
           ;;
         *)
-          case "$a" in
-            --action=*) has_action="${a#*=}" ;;
-            --action) prev_flag="--action" ;;
-          esac
+          NORM_ARGS+=("$tok")
           ;;
       esac
+      i=$((i + 1))
     done
     case "$has_action" in
       approve|fix|skip) ;;
@@ -1274,7 +1675,11 @@ for p in parts:
         return 1
         ;;
     esac
-    NORM_ARGS=("${tokens[@]}")
+    if (( ignore_pos >= 0 )); then
+      NORM_ARGS[ignore_pos + 1]="$ignore"
+    fi
+    IR_ACTION="$has_action"
+    IR_IGNORE="$ignore"
     return 0
   fi
 
@@ -1344,12 +1749,37 @@ for p in parts:
         run) run_id="${val%;}" ;;
         wait) wait_dur="${val%;}" ;;
         add-finding|add_finding) add_finding="${val%;}" ;;
+        ignore-reason|ignore_reason)
+          local nxt nxt_clean
+          while (( i + 1 < ${#tokens[@]} )); do
+            nxt="${tokens[$((i + 1))]}"
+            [[ "$nxt" == *=* ]] && break
+            if [[ -z "$action" ]]; then
+              nxt_clean="${nxt%;}"
+              nxt_clean="${nxt_clean%,}"
+              nxt_clean="${nxt_clean%:}"
+              case "${nxt_clean,,}" in
+                approve|fix|skip|yes) break ;;
+              esac
+            fi
+            i=$((i + 1))
+            val="${val} ${nxt}"
+          done
+          ir_add_kv "${val%;}" || return 1
+          ;;
+        ignore-reasons-file|ignore_reasons_file)
+          ir_read_reasons_file "${val%;}" || return 1
+          ;;
         yes)
           echo "error: --yes is banned in fm-deliver.sh respond" >&2
           return 1
           ;;
         *)
-          echo "error: unrecognized respond field '$key'" >&2
+          if [[ "$key" == --* ]]; then
+            echo "error: unrecognized respond field '$key' (quote reason values containing '=')" >&2
+          else
+            echo "error: unrecognized respond field '$key'" >&2
+          fi
           return 1
           ;;
       esac
@@ -1377,6 +1807,8 @@ for p in parts:
   [[ -n "$run_id" ]] && NORM_ARGS+=(--run "$run_id")
   [[ -n "$wait_dur" ]] && NORM_ARGS+=(--wait "$wait_dur")
   [[ -n "$add_finding" ]] && NORM_ARGS+=(--add-finding "$add_finding")
+  IR_ACTION="$action"
+  IR_IGNORE="$ignore"
   return 0
 }
 
@@ -1479,6 +1911,9 @@ resolve_open_gate_if_present() {
   local note="firstmate responded ${action:-action}"
   if [[ -n "$details" ]]; then
     note="$note $details"
+  fi
+  if (( IR_GIVEN > 0 )); then
+    note="$note reasons=${IR_GIVEN}/${IR_IGNORED}"
   fi
 
   local now resolved_line
@@ -1596,6 +2031,8 @@ case "$SUBCMD" in
     ;;
   respond)
     normalize_respond_args "$@"
+    ir_validate_and_check || exit 1
+    ir_capture_gate_key
 
     export_role_env
     LOG_OFFSET=$(wc -c < "$DRIVE_LOG" 2>/dev/null || echo 0)
@@ -1618,6 +2055,7 @@ case "$SUBCMD" in
         exit "$respond_rc"
       fi
     fi
+    ir_log_ignored "$DRIVE_LOG"
     resolve_rc=0
     resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" "${NORM_ARGS[@]}" || resolve_rc=$?
     if [[ "${FM_DELIVER_FOREGROUND:-0}" == "1" ]]; then

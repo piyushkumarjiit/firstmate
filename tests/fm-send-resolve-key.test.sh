@@ -1299,3 +1299,54 @@ test_failed_close_recovery_command_is_shell_safe
 test_remote_reserved_pending_reply_key_closes_locally
 test_decision_answer_partition_relocates_under_the_record
 test_pool_builder_gate_routes_to_deliver_respond
+
+test_pool_resolve_key_forwards_ignore_reason() {
+  local dir home fb log rc
+  dir="$TMP_ROOT/pool_ir"
+  home="$dir/home"
+  fb="$dir/fb"
+  log="$dir/send.log"
+  mkdir -p "$home/state" "$home/data/tpool_ir" "$home/config" "$dir/wt" "$dir/bin" "$fb"
+  make_fake_backends "$fb"
+  git -C "$dir/wt" init -q -b fm/tpool_ir
+  git -C "$dir/wt" config user.email "test@example.com"
+  git -C "$dir/wt" config user.name "Test"
+  echo "content" > "$dir/wt/file.txt"
+  git -C "$dir/wt" add file.txt
+  git -C "$dir/wt" commit -q -m "initial"
+  local sha
+  sha=$(git -C "$dir/wt" rev-parse HEAD)
+
+  fm_write_meta "$home/state/tpool_ir.meta" \
+    "endpoint_task_id=tpool_ir" \
+    "worktree=$dir/wt" \
+    "branch=fm/tpool_ir" \
+    "mode=no-mistakes" \
+    "kind=ship" \
+    "builder=pool" \
+    "window=sess:fm-tpool_ir"
+  cat > "$home/state/tpool_ir.status" <<EOF
+done [at=100]: committed $sha
+needs-decision [at=101] [key=gate-review]: f1, f2
+EOF
+  cat > "$dir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$dir/nm.log"
+exit 0
+EOF
+  chmod +x "$dir/bin/no-mistakes"
+
+  env PATH="$dir/bin:$fb:$PATH" \
+    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" FM_MAIN_USER="$(id -un)" \
+    FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+    "$SEND" tpool_ir --resolve-key gate-review "fix findings=f1 ignore=f2 ignore-reason=f2:count 0 callers" >/dev/null 2>&1; rc=$?
+  expect_code 0 "$rc" "pool resolve-key with ignore-reason should succeed"
+  [ "$(head -n 1 "$dir/nm.log")" = "axi respond --action fix --findings f1 --ignore f2" ] || \
+    fail "no-mistakes must not receive ignore-reason, got: $(cat "$dir/nm.log")"
+  assert_contains "$(cat "$home/data/tpool_ir/drive.log")" "Ignored finding 'f2' at gate 'gate-review'" \
+    "drive.log must record Ignored finding at gate-review"
+  pass "pool resolve-key forwards ignore-reason, strips it from no-mistakes, and logs it"
+}
+
+test_pool_resolve_key_forwards_ignore_reason
