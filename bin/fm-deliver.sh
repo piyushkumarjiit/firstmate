@@ -2161,6 +2161,7 @@ case "$SUBCMD" in
     dlog_note "$DRIVE_LOG" "Running respond in $WORKTREE: no-mistakes axi respond ${NORM_ARGS[*]}"
     respond_rc=0
     RESPOND_CHILD_PID=""
+    # shellcheck disable=SC2329 # invoked via trap
     respond_on_signal() {
       local sig="$1" sig_rc=143
       [[ "$sig" == "INT" ]] && sig_rc=130

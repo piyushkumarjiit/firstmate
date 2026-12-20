@@ -1339,7 +1339,7 @@ EOF
   env PATH="$dir/bin:$fb:$PATH" \
     FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" FM_MAIN_USER="$(id -un)" \
-    FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+    FM_SEND_LOG="$log" FM_SEND_SETTLE=0 FM_DELIVER_FOREGROUND=1 \
     "$SEND" tpool_ir --resolve-key gate-review "fix findings=f1 ignore=f2 ignore-reason=f2:count 0 callers" >/dev/null 2>&1; rc=$?
   expect_code 0 "$rc" "pool resolve-key with ignore-reason should succeed"
   [ "$(head -n 1 "$dir/nm.log")" = "axi respond --action fix --findings f1 --ignore f2" ] || \
