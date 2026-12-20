@@ -97,7 +97,7 @@ test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api(
 
   (cd "$home" && tasks-axi add w1-pr1 "Wave 1 PR 1" --repo app) >/dev/null
   printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-pr1.meta"
-  (cd "$home" && tasks-axi add w2-next "Wave 2 task" --repo app --deps "blocked-by:w1-pr1") >/dev/null
+  (cd "$home" && tasks-axi add w2-next "Wave 2 task" --repo app --blocked-by w1-pr1) >/dev/null
 
   junit="$TMP_ROOT/junit-pass.xml"
   cat > "$junit" <<'XML'
@@ -232,7 +232,7 @@ JSON
   run_captain "$home" answer charter-w1 --decision-file "$charter" >/dev/null
   (cd "$home" && tasks-axi add w1-pr1 "Wave 1 PR 1" --repo app) >/dev/null
   printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-pr1.meta"
-  (cd "$home" && tasks-axi add w2-next "Wave 2 task" --repo app --deps "blocked-by:w1-pr1") >/dev/null
+  (cd "$home" && tasks-axi add w2-next "Wave 2 task" --repo app --blocked-by w1-pr1) >/dev/null
   junit="$TMP_ROOT/junit-paged.xml"
   printf '<testsuite tests="3" failures="0" errors="0" skipped="0"></testsuite>\n' > "$junit"
 
@@ -244,9 +244,42 @@ JSON
   pass "wave gate reads every jobs page when looking for the required job"
 }
 
+test_wave_gate_unblocks_a_next_task_that_was_really_blocked_by_the_wave() {
+  # Oracle: C7 says a passing gate only unblocks queued next-wave tasks. A next task
+  # blocked by the wave PR task must be blocked before the gate and unblocked after it,
+  # and the wave PR task itself must stay untouched (the gate never merges or closes it).
+  local home api_dir stub_bin charter before after wave_after
+  home=$(make_wave_home real-unblock)
+  api_dir="$TMP_ROOT/api-real-unblock"
+  stub_bin="$TMP_ROOT/bin-real-unblock"
+  seed_api_fixtures "$api_dir"
+  make_gh_stub "$stub_bin" "$api_dir"
+  charter="$TMP_ROOT/charter-real-unblock.md"
+  printf 'Wave 1 charter\n' > "$charter"
+  run_captain "$home" hold charter-w1 --title "Approve Wave 1 charter" --reason "Sign charter" >/dev/null
+  run_captain "$home" answer charter-w1 --decision-file "$charter" >/dev/null
+  (cd "$home" && tasks-axi add w1-pr1 "Wave 1 PR 1" --repo app) >/dev/null || fail "could not add w1-pr1"
+  printf 'pr=https://github.com/org/app/pull/10\n' > "$home/state/w1-pr1.meta"
+  (cd "$home" && tasks-axi add w2-next "Wave 2 task" --repo app --blocked-by w1-pr1) >/dev/null \
+    || fail "could not add a w2-next task blocked by w1-pr1"
+  before=$(cd "$home" && tasks-axi show w2-next --full) || fail "w2-next does not exist before the gate"
+  assert_contains "$before" "blocked: yes" "w2-next was not blocked before the gate"
+
+  PATH="$stub_bin:$PATH" FM_HOME="$home" "$WAVE_GATE" app w1 \
+    --charter "$charter" --charter-task charter-w1 --job acceptance-e2e \
+    --wave-tasks w1-pr1 --next-tasks w2-next >/dev/null || fail "wave gate failed on valid inputs"
+
+  after=$(cd "$home" && tasks-axi show w2-next --full) || fail "w2-next disappeared after the gate"
+  assert_contains "$after" "blocked: no" "passing gate did not unblock w2-next"
+  wave_after=$(cd "$home" && tasks-axi show w1-pr1 --full) || fail "w1-pr1 disappeared after the gate"
+  assert_not_contains "$wave_after" "state: done" "wave gate closed the wave PR task"
+  pass "wave gate unblocks a next task that was really blocked by the wave and leaves the wave task alone"
+}
+
 test_wave_gate_passes_with_trailing_newline_charter_actions_api_and_compare_api
 test_wave_gate_finds_required_job_on_a_later_jobs_page
 test_wave_gate_refuses_digest_mismatch_compare_test_tamper_and_vacuous_junit
 test_wave_gate_circuit_breaker_holds_after_two_consecutive_failures
+test_wave_gate_unblocks_a_next_task_that_was_really_blocked_by_the_wave
 
 echo "# fm-wave-gate.test.sh: all assertions passed"

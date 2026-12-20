@@ -97,7 +97,7 @@ req_id, title, fact, rec = sys.argv[1:5]
 q = (fact or title or f"Decision for {req_id}").replace("\n", " ").strip()
 q = q[:90] if q.endswith("?") else q[:89].rstrip() + "?"
 opts = [{"label": lb[:60], **({"does": f"Recommended ({cid})"} if rec == cid else {})}
-        for cid, _, lb in (l.split("\t", 2) for l in sys.stdin if l.strip())]
+        for cid, _, lb in (l.rstrip("\r\n").split("\t", 2) for l in sys.stdin if l.strip())]
 body = {"question": q, "options": opts, "requestId": req_id}
 if fact: body["details"] = fact.replace("\n", " ").strip()[:240]
 print(json.dumps(body))
