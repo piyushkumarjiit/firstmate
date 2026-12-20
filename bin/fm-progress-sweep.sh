@@ -334,7 +334,7 @@ while IFS=$'\t' read -r id kind repo _title; do
   if [ "$away_full" -eq 1 ]; then emit progressing "$id" away-capacity-full; continue; fi
   if [ "$lane_full" -eq 1 ]; then emit progressing "$id" lane-capacity-full; continue; fi
   if project_full "$repo"; then emit progressing "$id" project-capacity-full; continue; fi
-  if [ -f "$STATE/$id.meta" ] && [ "$(newest_anchor_age "$id")" -lt "$GRACE" ]; then
+  if [ -f "$STATE/$id.meta" ] && [ "$(fm_path_age "$STATE/$id.meta")" -lt "$GRACE" ]; then
     emit progressing "$id" spawning-grace
     continue
   fi

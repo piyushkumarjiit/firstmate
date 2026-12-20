@@ -571,7 +571,23 @@ test_sweep_queued_with_fresh_meta_is_spawning_grace_and_stale_meta_orphans() {
   pass "sweep: Queued row with fresh meta is spawning-grace while stale meta orphans"
 }
 
+test_sweep_queued_with_stale_meta_and_fresh_anchors_orphans() {
+  local home out
+  home=$(make_home pred-spawning-stale-meta)
+  axi "$home" add stale-meta-row "Stale meta unit" --repo demo
+  printf 'kind=ship\n' > "$home/state/stale-meta-row.meta"
+  touch -d '2 hours ago' "$home/state/stale-meta-row.meta"
+  mkdir -p "$home/state/stale-meta-row.inbox"
+  printf 'steer\n' > "$home/state/stale-meta-row.inbox/1.msg"
+  printf 'queued\n' > "$home/state/stale-meta-row.status"
+  out=$(run_sweep "$home") || fail "sweep failed: $out"
+  assert_equals "orphan queued-ready" "$(row_of "$out" stale-meta-row)" \
+    "a Queued row with a stale meta must orphan even when its inbox and status log are fresh"
+  pass "sweep: spawning-grace keys on the meta age alone, not fresh inbox or status anchors"
+}
+
 fm_test_run \
+  test_sweep_queued_with_stale_meta_and_fresh_anchors_orphans \
   test_sweep_flags_oct31_dead_worker_and_unlanded_work \
   test_sweep_paused_held_blocked_rows_have_reasons \
   test_sweep_grace_and_live_worker_reasons \
