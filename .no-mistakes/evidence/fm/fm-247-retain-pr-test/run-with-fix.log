@@ -1,0 +1,8 @@
+released task-x1: 0 agy process(es)
+ok - force teardown on a merged PR preserves (merged ...)
+released task-x1: 0 agy process(es)
+ok - force teardown on a closed PR records discarded note with URL and excludes it from landed[]
+released task-x1: 0 agy process(es)
+ok - force teardown on unreadable forge records unverified discarded note and excludes from landed[]
+released task-x1: 0 agy process(es)
+ok - force teardown on a captain-held task retains its --pr stamp without running the forge merge-state check
