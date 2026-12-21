@@ -1313,7 +1313,7 @@ _fm_recovery_marker_arm_check() {
 # the queue read. Handling successors and foreground checkpoints must not call
 # this transition.
 _fm_recovery_marker_reopen_announced() {
-  local marker=$1 bound=${2:-} lock
+  local marker=$1 bound=${2:-} lock handoff_pending handoff_token
   lock="${marker}.lock"
   fm_recovery_lock_wait "$FM_WAKE_QUEUE_LOCK" "$bound" || return 1
   if ! fm_recovery_lock_wait "$lock" "$bound"; then
@@ -1327,7 +1327,17 @@ _fm_recovery_marker_reopen_announced() {
   fi
   case "$FM_RECOVERY_MARKER_TOKEN" in
     announced:*)
-      if [ -s "$FM_WAKE_QUEUE" ] \
+      handoff_pending="${marker%/*}/.supervision-handoff-pending"
+      handoff_token=
+      if [ -f "$handoff_pending" ]; then
+        handoff_token=$(cat "$handoff_pending" 2>/dev/null || true)
+      fi
+      if [ -n "$handoff_token" ] \
+        && awk -F '\t' -v key="supervision-handoff:$handoff_token" \
+          'NF && $3 == "check" && $4 == key { found=1; exit } END { exit !found }' \
+          "$FM_WAKE_QUEUE" 2>/dev/null; then
+        :
+      elif [ -s "$FM_WAKE_QUEUE" ] \
         && ! _fm_recovery_marker_write_locked "$marker" downtime ""; then
         fm_lock_release "$lock"
         fm_lock_release "$FM_WAKE_QUEUE_LOCK"
