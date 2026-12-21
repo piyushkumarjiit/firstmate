@@ -504,14 +504,14 @@ fm_pr_metadata_identity_parse() {
         fi
         seen_pr=1
         ;;
-      pr_head=*)
+      pr_head=*|pr_open_head=*)
         if [ "$seen_pr" -eq 1 ]; then
-          value=${line#pr_head=}
+          value=${line#*=}
           fm_pr_head_valid "$value" || post_pr_invalid=1
         fi
         ;;
-      control_relaunch_tx=*|claude_session_id=*|x_request=*|x_request_ts=*|x_followups=*|x_platform=*|x_reply_max_chars=*)
-        # Lifecycle and relay fields may be appended after the PR identity.
+      pr_open=*|control_relaunch_tx=*|claude_session_id=*|x_request=*|x_request_ts=*|x_followups=*|x_platform=*|x_reply_max_chars=*)
+        # Lifecycle, open-PR, and relay fields may be appended after the PR identity.
         ;;
       *)
         [ "$seen_pr" -eq 0 ] || post_pr_invalid=1
