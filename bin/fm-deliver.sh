@@ -2132,7 +2132,7 @@ case "$SUBCMD" in
     wt_unchanged "$WORKTREE" || exit 1
     sync_rc=0
     ( cd "$WORKTREE" && no-mistakes axi sync "$@" ) || sync_rc=$?
-    if [[ -f "$STATUS_FILE" && -n "$(open_gate_keys "$STATUS_FILE")" ]]; then
+    if [[ -f "$STATUS_FILE" && -n "$(open_gate_keys "$STATUS_FILE")" ]] && nm_guard "$WORKTREE" "$STATUS_FILE"; then
       if respond_run_left_gate "$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)" "$STATUS_FILE"; then
         resolve_open_gate_if_present "$STATUS_FILE" "$DRIVE_LOG" "--note=stale gate healed by sync: run already left gate" || true
         export_role_env
@@ -2171,6 +2171,7 @@ case "$SUBCMD" in
         wait "$RESPOND_CHILD_PID" 2>/dev/null || true
         RESPOND_CHILD_PID=""
       fi
+      nm_guard "$WORKTREE" "$STATUS_FILE" || exit "$sig_rc"
       if respond_run_left_gate "$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null || true)" "$STATUS_FILE"; then
         dlog_note "$DRIVE_LOG" "respond interrupted ($sig) but the run left the answered gate; resolving it before exit"
         ir_log_ignored "$DRIVE_LOG" || true
