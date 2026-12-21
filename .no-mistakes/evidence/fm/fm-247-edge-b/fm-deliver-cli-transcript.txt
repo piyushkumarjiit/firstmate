@@ -1,0 +1,244 @@
+
+=================== S1a respond default (non-foreground): run passes, --wait 30s injected ===================
+exit=0
+--- nm.log:
+axi respond --action approve --wait 30s
+axi status
+axi status
+axi sync
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835028] [key=gate-review]: firstmate responded approve
+done [at=1797835028]: pushed 663bb0772c90713cb596e76ebd155480a353f2b3
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:08Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 30s
+2026-12-21T06:37:08Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:08Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+
+=================== S1b respond with caller --wait 5s: preserved, no default injected ===================
+exit=0
+--- nm.log:
+axi respond --action approve --wait 5s
+axi status
+axi status
+axi sync
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835028] [key=gate-review]: firstmate responded approve
+done [at=1797835029]: pushed 663bb0772c90713cb596e76ebd155480a353f2b3
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:08Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 5s
+2026-12-21T06:37:08Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:09Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+
+=================== S1c FM_DELIVER_FOREGROUND=1: no --wait injected ===================
+exit=0
+--- nm.log:
+axi respond --action approve
+axi status
+axi sync
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835029] [key=gate-review]: firstmate responded approve
+done [at=1797835029]: pushed 663bb0772c90713cb596e76ebd155480a353f2b3
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:09Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve
+2026-12-21T06:37:09Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:09Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+
+=================== S1d FM_DELIVER_RESPOND_WAIT=2m override ===================
+exit=0
+--- nm.log:
+axi respond --action approve --wait 2m
+axi status
+axi status
+axi sync
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835029] [key=gate-review]: firstmate responded approve
+done [at=1797835030]: pushed 663bb0772c90713cb596e76ebd155480a353f2b3
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:09Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 2m
+2026-12-21T06:37:09Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:10Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+
+=================== S2 respond --action fix SIGTERM after run left gate -> resolved, exit 143, watcher records next park ===================
+signalled pid 3504886: bash {run-worktree}
+exit=143
+(after signal)
+--- nm.log:
+axi respond --action fix --findings f1 --wait 30s
+axi status
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835030] [key=gate-review]: firstmate responded fix findings=f1
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:10Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action fix --findings f1 --wait 30s
+2026-12-21T06:37:10Z [fm-deliver] respond interrupted (TERM) but the run left the answered gate; resolving it before exit
+2026-12-21T06:37:10Z [fm-deliver] Resolved gate 'gate-review': firstmate responded fix findings=f1
+2026-12-21T06:37:10Z [fm-deliver] Run left the answered gate after respond was interrupted; watching it in background (PID 3505046), logging to $LAB/data/edge/drive.log
+WATCHER RECORDED gate-test park
+--- nm.log:
+axi respond --action fix --findings f1 --wait 30s
+axi status
+axi status
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835030] [key=gate-review]: firstmate responded fix findings=f1
+needs-decision [at=1797835030] [key=gate-test]: rounds=1; tests failed
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:10Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action fix --findings f1 --wait 30s
+2026-12-21T06:37:10Z [fm-deliver] respond interrupted (TERM) but the run left the answered gate; resolving it before exit
+2026-12-21T06:37:10Z [fm-deliver] Resolved gate 'gate-review': firstmate responded fix findings=f1
+2026-12-21T06:37:10Z [fm-deliver] Run left the answered gate after respond was interrupted; watching it in background (PID 3505046), logging to $LAB/data/edge/drive.log
+2026-12-21T06:37:10Z [fm-deliver] Parked at gate 'test', appended needs-decision to $LAB/state/edge.status
+
+=================== S3 adversarial: SIGINT while run still at gate-review -> gate stays open, exit 130 ===================
+signalled pid 3505345: bash {run-worktree}
+exit=130
+--- nm.log:
+axi respond --action approve --wait 30s
+axi status
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:12Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 30s
+2026-12-21T06:37:12Z [fm-deliver] respond interrupted (INT); leaving the gate open
+respond child reaped
+
+=================== S4a sync while still at gate-review: gate left open (adversarial) ===================
+exit=0
+--- nm.log:
+axi sync
+axi status
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+--- drive.log [fm-deliver] lines:
+
+=================== S4b sync after run left gate: stale gate healed with sync note, watcher records next park ===================
+exit=0
+--- nm.log:
+axi sync
+axi status
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835032] [key=gate-review]: stale gate healed by sync: run already left gate
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:12Z [fm-deliver] Resolved gate 'gate-review': stale gate healed by sync: run already left gate
+2026-12-21T06:37:12Z [fm-deliver] Run left the healed gate; watching it in background (PID 3505771), logging to $LAB/data/edge/drive.log
+WATCHER RECORDED gate-test park
+--- nm.log:
+axi sync
+axi status
+axi status
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835032] [key=gate-review]: stale gate healed by sync: run already left gate
+needs-decision [at=1797835033] [key=gate-test]: tests failed
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:12Z [fm-deliver] Resolved gate 'gate-review': stale gate healed by sync: run already left gate
+2026-12-21T06:37:12Z [fm-deliver] Run left the healed gate; watching it in background (PID 3505771), logging to $LAB/data/edge/drive.log
+2026-12-21T06:37:13Z [fm-deliver] Parked at gate 'test', appended needs-decision to $LAB/state/edge.status
+
+=================== S5a approve-reason (flag form): stripped before no-mistakes, logged as Ignored finding ===================
+exit=0
+--- nm.log:
+axi respond --action approve --wait 30s
+axi status
+axi status
+axi sync
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835034] [key=gate-review]: firstmate responded approve
+done [at=1797835034]: pushed 663bb0772c90713cb596e76ebd155480a353f2b3
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:14Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 30s
+2026-12-21T06:37:14Z [fm-deliver] Ignored finding 'f1' at gate 'gate-review' [at=1797835034] checked=verified class=sha: sha 663bb0772c90713cb596e76ebd155480a353f2b3
+2026-12-21T06:37:14Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:14Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+
+=================== S5b approve-reason (supervisor form, multi-word) ===================
+exit=0
+--- nm.log:
+axi respond --action approve --wait 30s
+axi status
+axi status
+axi sync
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835035] [key=gate-review]: firstmate responded approve
+done [at=1797835035]: pushed 663bb0772c90713cb596e76ebd155480a353f2b3
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:15Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 30s
+2026-12-21T06:37:15Z [fm-deliver] Ignored finding 'f2' at gate 'gate-review' [at=1797835035] checked=syntax class=count: count 0 callers of legacy
+2026-12-21T06:37:15Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:15Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+
+=================== S5c config/ignore-reasons=off suppresses approve-reason lines ===================
+exit=0
+--- nm.log:
+axi respond --action approve --wait 30s
+axi status
+axi status
+axi sync
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835035] [key=gate-review]: firstmate responded approve
+done [at=1797835036]: pushed 663bb0772c90713cb596e76ebd155480a353f2b3
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:15Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 30s
+2026-12-21T06:37:15Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:16Z [fm-deliver] Outcome 'passed'; running sync command: no-mistakes axi sync
+
+=================== S5d adversarial: approve-reason with --action fix refused, nothing sent ===================
+error: --approve-reason requires --action approve (got 'fix')
+exit=1
+--- nm.log:
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+--- drive.log [fm-deliver] lines:
+
+=================== S5e adversarial: approve-reason forging [fm-deliver] refused ===================
+error: approve reason for 'f1' must not contain '[fm-deliver]'
+exit=1
+--- nm.log:
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+--- drive.log [fm-deliver] lines:
+
+=================== S5f adversarial: duplicate approve-reason refused; malformed refused; bad policy file fails closed ===================
+error: duplicate approve reason for 'f1'
+exit=1
+error: approve-reason must be ID:REASON
+exit=1
+error: invalid config/ignore-reasons 'bogus' (warn|require|off)
+exit=1
+exit(approve without reason, bogus policy)=0
+--- nm.log:
+axi respond --action approve --wait 30s
+axi status
+--- status:
+done [at=1000]: committed 663bb0772c90713cb596e76ebd155480a353f2b3
+needs-decision [at=100] [key=gate-review]: f1, f2
+resolved [at=1797835037] [key=gate-review]: firstmate responded approve
+--- drive.log [fm-deliver] lines:
+2026-12-21T06:37:17Z [fm-deliver] Running respond in $LAB/wt: no-mistakes axi respond --action approve --wait 30s
+2026-12-21T06:37:17Z [fm-deliver] Resolved gate 'gate-review': firstmate responded approve
+2026-12-21T06:37:17Z [fm-deliver] Run still executing after respond; watching it in background (PID 3507505), logging to $LAB/data/edge/drive.log
+
+lab removed
