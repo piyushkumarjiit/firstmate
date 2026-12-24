@@ -120,6 +120,9 @@ fi
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
 [[ "$LIVE_LOCK_WAIT" =~ ^[1-9][0-9]*$ ]] || LIVE_LOCK_WAIT=30
+LIVE_LOCK_TIMEOUT_MARK="$STATE_DIR/live-lock-timeout.$$"
+rm -f "$LIVE_LOCK_TIMEOUT_MARK"
+trap 'rm -f "$LIVE_LOCK_TIMEOUT_MARK"' EXIT
 [[ "$FQD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || FQD_TIMEOUT=3
 [[ "$FQD_MAX_AGE" =~ ^[0-9]+$ ]] || FQD_MAX_AGE=0
 [[ "$SELECT_LOCK_MARKER_WAIT" =~ ^[1-9][0-9]*$ ]] || SELECT_LOCK_MARKER_WAIT=10
@@ -712,10 +715,15 @@ run_live_agy_query() {
     : > "$lockfile" 2>/dev/null || true
     chmod 0644 "$lockfile" 2>/dev/null || true
   fi
+  if [[ -e "$LIVE_LOCK_TIMEOUT_MARK" ]]; then
+    echo "[fm-agy-pool] Notice: live-query.lock already timed out in this run; skipping live query for '$user'." >&2
+    return 1
+  fi
   local rc=0
   (
     if ! flock -x -w "$LIVE_LOCK_WAIT" 9; then
       echo "[fm-agy-pool] Notice: live-query.lock wait timed out after ${LIVE_LOCK_WAIT}s; skipping live query for '$user'." >&2
+      : > "$LIVE_LOCK_TIMEOUT_MARK" 2>/dev/null || true
       exit 1
     fi
     local last_ts="" last_user="" now elapsed
@@ -1933,6 +1941,7 @@ cleanup_pool_tmp() {
   (( ${#SCHEMA_COPIES[@]} > 0 )) && rm -f "${SCHEMA_COPIES[@]}"
   [[ -n "${STDIN_BUF:-}" ]] && rm -f "$STDIN_BUF"
   [[ -n "${ARGV_DIR:-}" ]] && rm -rf -- "$ARGV_DIR"
+  rm -f "$LIVE_LOCK_TIMEOUT_MARK"
   store_grant_revoke || true
   return 0
 }
@@ -2467,6 +2476,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     ) </dev/null >/dev/null 2>&1 &
     exec 8>&-
   fi
+  rm -f "$LIVE_LOCK_TIMEOUT_MARK"
 
   USE_ARGV_FILES=0
   if [[ -n "$ARGV_SLOTS" && -n "$ARGV_DIR" ]]; then

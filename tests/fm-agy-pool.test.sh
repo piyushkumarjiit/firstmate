@@ -3528,6 +3528,34 @@ test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock() {
   pass "FQD lock dir without last-live-query falls back to the pool lock so pacing is kept"
 }
 
+test_live_lock_timeout_waits_once_per_selection() {
+  local fx="$TMP_ROOT/live_lock_once"
+  make_discovery_fixture "$fx" --clock 1000 gpro1 gpro2
+  printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n' > "$fx/models.default"
+
+  mkdir -p "$fx/fqd-lock-dir"
+  : > "$fx/fqd-lock-dir/live-query.lock"
+  : > "$fx/fqd-lock-dir/last-live-query"
+  printf 'FQD_AGY_STATE_DIR=%s\n' "$fx/fqd-lock-dir" > "$fx/agy-lock.conf"
+
+  ( exec 9>"$fx/fqd-lock-dir/live-query.lock"; flock -x 9; exec sleep 60 ) &
+  local holder=$!
+  sleep 0.2
+
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/agy-lock.conf" FM_AGY_LIVE_LOCK_WAIT=1 FM_AGY_LIVE_TIMEOUT=0 -- --model gemini-3.8-flash-high -p hi
+  local sel_out="$OUT"
+
+  kill "$holder" 2>/dev/null || true
+  wait "$holder" 2>/dev/null || true
+
+  [ "$(grep -c 'timed out after' <<<"$sel_out")" -eq 1 ] || fail "selection must wait on a stuck live-query.lock only once: $sel_out"
+  assert_contains "$sel_out" "already timed out" "later live queries skip without waiting again"
+  [ ! -s "$fx/live.log" ] || fail "agy must not be queried while live-query.lock is stuck: $(cat "$fx/live.log")"
+  [ -z "$(ls "$fx"/state/live-lock-timeout.* 2>/dev/null)" ] || fail "live-lock timeout marker must be removed when the run ends"
+
+  pass "a stuck live-query.lock costs one bounded wait per selection, not one per account"
+}
+
 test_usage_nonzero_exit_still_parses_printed_quota() {
   local fx="$TMP_ROOT/usage_nonzero_rc"
   make_discovery_fixture "$fx" --clock 1000 gpro1
@@ -3651,4 +3679,5 @@ fm_test_run \
   test_fqd_lock_conf_absent_and_malformed_fallback \
   test_live_query_lock_timeout_returns_error \
   test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock \
-  test_usage_nonzero_exit_still_parses_printed_quota
+  test_usage_nonzero_exit_still_parses_printed_quota \
+  test_live_lock_timeout_waits_once_per_selection
