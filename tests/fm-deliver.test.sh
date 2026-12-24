@@ -3878,7 +3878,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_pass run >/dev/null 2>&1 || rc=$?
 
@@ -3934,7 +3934,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc=$?
@@ -3962,7 +3962,7 @@ EOF2
   local rc2=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc2=$?
@@ -3983,7 +3983,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_fail run >/dev/null 2>&1 \
     || fail "run must succeed on new commit once format gate passes"
@@ -4011,7 +4011,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_skip run >/dev/null 2>&1 \
     || fail "expected exit 0 when no format/lint check is declared"
@@ -4062,7 +4062,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_FORMAT_TIMEOUT=1 FM_DELIVER_SEND="$tdir/bin/stub-send" \
     FM_DELIVER_CONTROL="$tdir/bin/stub-control" \
@@ -4157,7 +4157,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_dirty run >/dev/null 2>&1 || rc=$?
@@ -4209,7 +4209,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_justfix run >/dev/null 2>&1 \
     || fail "a justfile with only lint-fix must not select 'just lint'"
@@ -4258,7 +4258,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_both run >/dev/null 2>&1 || rc=$?
@@ -4312,7 +4312,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_bothfail run >/dev/null 2>&1 || rc=$?
@@ -4371,7 +4371,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_ruffboth run >/dev/null 2>&1 || rc=$?
@@ -4391,7 +4391,7 @@ test_pool_format_gate_runs_as_pool_user() {
   mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state" "$tdir/pool-home"
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_pooluser.meta"
   printf 'pool-u2\n' > "$tdir/pool.conf"
-  printf '{"task":"task_fmt_pooluser","user":"pool-u2","event":"usage_check"}\n' > "$tdir/usage.jsonl"
+  printf 'pool-u2\n' > "$tdir/agy-state/task-task_fmt_pooluser.user"
 
   cat > "$tdir/wt/Makefile" <<EOF2
 .PHONY: check-format
@@ -4425,7 +4425,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_pooluser run >/dev/null 2>&1 \
     || fail "expected exit 0 when pool user runs discovery and check"
@@ -4471,7 +4471,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_nouser run >/dev/null 2>&1 \
     || fail "expected exit 0 when pool user cannot be resolved"
@@ -4521,7 +4521,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
-    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_sudofail run >/dev/null 2>&1 \
     || fail "expected exit 0 when sudo -n fails"

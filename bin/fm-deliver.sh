@@ -43,7 +43,6 @@ FM_DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 FM_CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 DISPATCH_CONFIG="$FM_CONFIG/crew-dispatch.json"
 POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
-AGY_USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
 
 # Source shared Firstmate libraries
 # shellcheck disable=SC1091
@@ -466,57 +465,6 @@ resolve_pool_task_user() {
     fi
   fi
 
-  if [[ -f "$AGY_USAGE_LOG" && ! -L "$AGY_USAGE_LOG" && -r "$AGY_USAGE_LOG" ]] && command -v jq >/dev/null 2>&1; then
-    cand=$(jq -r --arg t "$TASK" 'select(.task == $t and (.user // "") != "") | .user' "$AGY_USAGE_LOG" 2>/dev/null | tail -n 1 || true)
-    if valid_pool_task_user "$cand"; then
-      printf '%s\n' "$cand"
-      return 0
-    fi
-  fi
-
-  if [[ -f "$POOL_CONF" ]]; then
-    local my_uid pid uid comm
-    my_uid=$(id -u)
-    local -a roots=()
-    while read -r pid uid comm; do
-      [[ -n "$pid" ]] || continue
-      [[ "$uid" == "$my_uid" ]] || continue
-      [[ "$comm" == "agy" || "$comm" == "fm-agy-pool.sh" ]] || continue
-      if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
-         | grep -qxF -e "FM_TASK_ID=$TASK" -e "FM_AGY_TASK=$TASK"; then
-        roots+=("$pid")
-      fi
-    done < <(ps -eo pid=,uid=,comm= 2>/dev/null || true)
-    if (( ${#roots[@]} > 0 )); then
-      local root_list acct_list
-      root_list=$(IFS=,; printf '%s' "${roots[*]}")
-      acct_list=$(grep -Ev '^\s*(#|$)' "$POOL_CONF" 2>/dev/null | awk '{print $1}' | paste -sd, - || true)
-      if [[ -n "$acct_list" ]]; then
-        cand=$(ps -eo pid=,ppid=,user:64=,comm= 2>/dev/null | awk -v roots="$root_list" -v accts="$acct_list" '
-          BEGIN {
-            n = split(roots, r, ","); for (i = 1; i <= n; i++) if (r[i] != "") is_root[r[i]] = 1
-            m = split(accts, a, ","); for (i = 1; i <= m; i++) if (a[i] != "") is_acct[a[i]] = 1
-          }
-          { pid = $1; ppid[pid] = $2; user[pid] = $3; comm[pid] = $4; pids[++count] = pid }
-          END {
-            for (i = 1; i <= count; i++) {
-              p = pids[i]
-              if (is_root[p] || comm[p] != "agy" || !is_acct[user[p]]) continue
-              cur = ppid[p]
-              for (depth = 0; cur != "" && cur != 0 && depth < 16; depth++) {
-                if (is_root[cur]) { print user[p]; exit }
-                cur = ppid[cur]
-              }
-            }
-          }' || true)
-        if valid_pool_task_user "$cand"; then
-          printf '%s\n' "$cand"
-          return 0
-        fi
-      fi
-    fi
-  fi
-
   return 1
 }
 
@@ -623,10 +571,8 @@ run_pool_builder_format_gate() {
 
   local timeout_s="${FM_DELIVER_FORMAT_TIMEOUT:-120}"
   [[ "$timeout_s" =~ ^[1-9][0-9]*$ ]] || timeout_s=120
-  local disc_timeout_s="${FM_DELIVER_FORMAT_DISCOVERY_TIMEOUT:-$timeout_s}"
-  [[ "$disc_timeout_s" =~ ^[1-9][0-9]*$ ]] || disc_timeout_s="$timeout_s"
 
-  discover_pool_format_check_cmd "$pool_user" "$disc_timeout_s" || disc_rc=$?
+  discover_pool_format_check_cmd "$pool_user" "$timeout_s" || disc_rc=$?
   if [[ "$disc_rc" -ne 0 ]]; then
     dlog_note "$DRIVE_LOG" "format/lint gate: skipped (discovery as pool user '$pool_user' failed with exit $disc_rc; running nothing as operator)"
     return 0
