@@ -181,27 +181,41 @@ case "$provider" in
         rm -rf "$snap_dir"
         exit 3
       fi
-      : > "$snap_dir/jobs.json"
+      poll_gh api --paginate "repos/$owner/$repo/commits/$snap_head/status?per_page=100" > "$snap_dir/statuses.json" 2>/dev/null &
+      snap_pids=$!
+      snap_n=0
       while IFS= read -r snap_rid; do
         [ -n "$snap_rid" ] || continue
-        if ! snap_rjobs=$(poll_gh api --paginate "repos/$owner/$repo/actions/runs/$snap_rid/jobs?per_page=100" 2>/dev/null) \
-          || [ -z "$snap_rjobs" ] \
-          || ! printf '%s' "$snap_rjobs" | jq -c --argjson rid "$snap_rid" '
-            if type == "object" and (.jobs | type) == "array" then
-              .jobs |= map(if type == "object" then . + {run_id: (.run_id // $rid)} else error("invalid job") end)
-            else error("invalid jobs page") end' >> "$snap_dir/jobs.json" 2>/dev/null; then
-          rm -rf "$snap_dir"
-          exit 3
-        fi
+        snap_n=$((snap_n + 1))
+        printf '%s\n' "$snap_rid" > "$snap_dir/run.$snap_n.id"
+        poll_gh api --paginate "repos/$owner/$repo/actions/runs/$snap_rid/jobs?per_page=100" > "$snap_dir/run.$snap_n.jobs" 2>/dev/null &
+        snap_pids="$snap_pids $!"
       done <<EOF_SNAP_RUNS
 $snap_run_ids
 EOF_SNAP_RUNS
-      [ -s "$snap_dir/jobs.json" ] || printf '{"jobs":[]}\n' > "$snap_dir/jobs.json"
-      if ! poll_gh api --paginate "repos/$owner/$repo/commits/$snap_head/status?per_page=100" > "$snap_dir/statuses.json" 2>/dev/null \
-        || [ ! -s "$snap_dir/statuses.json" ]; then
+      snap_failed=0
+      for snap_pid in $snap_pids; do
+        wait "$snap_pid" || snap_failed=1
+      done
+      if [ "$snap_failed" = 1 ] || [ ! -s "$snap_dir/statuses.json" ]; then
         rm -rf "$snap_dir"
         exit 3
       fi
+      : > "$snap_dir/jobs.json"
+      snap_i=0
+      while [ "$snap_i" -lt "$snap_n" ]; do
+        snap_i=$((snap_i + 1))
+        snap_rid=$(cat "$snap_dir/run.$snap_i.id")
+        if [ ! -s "$snap_dir/run.$snap_i.jobs" ] \
+          || ! jq -c --argjson rid "$snap_rid" '
+            if type == "object" and (.jobs | type) == "array" then
+              .jobs |= map(if type == "object" then . + {run_id: (.run_id // $rid)} else error("invalid job") end)
+            else error("invalid jobs page") end' "$snap_dir/run.$snap_i.jobs" >> "$snap_dir/jobs.json" 2>/dev/null; then
+          rm -rf "$snap_dir"
+          exit 3
+        fi
+      done
+      [ -s "$snap_dir/jobs.json" ] || printf '{"jobs":[]}\n' > "$snap_dir/jobs.json"
       if ! snap_rollup=$(jq -n -c --arg head "$snap_head" --slurpfile runs_raw "$snap_dir/runs.json" --slurpfile jobs_raw "$snap_dir/jobs.json" --slurpfile statuses_raw "$snap_dir/statuses.json" '
           ([ $runs_raw[] | .workflow_runs[] | select(type == "object" and .head_sha == $head) ]) as $runs
           | ([ $jobs_raw[] | .jobs[] | select(type == "object" and (if .head_sha != null then .head_sha == $head else true end)) ]) as $jobs

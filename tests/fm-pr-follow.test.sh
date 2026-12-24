@@ -21,6 +21,7 @@ case "$*" in
     fi
     cat "$FM_FOLLOW_FIXTURE" ;;
   *'api --paginate repos/'*'/actions/runs/'*'/jobs'*)
+    [ -z "${FM_FOLLOW_JOBS_DELAY:-}" ] || sleep "$FM_FOLLOW_JOBS_DELAY"
     cat "$FM_FOLLOW_ACTIONS_JOBS" ;;
   *'api --paginate repos/'*'/commits/'*'/status?'*)
     printf '{"state":"pending","total_count":0,"statuses":[]}\n' ;;
@@ -262,3 +263,12 @@ follow poll
 jq -s -e --arg url "$actions_url" '.[-1].summary | contains($url) and contains("test: FAILURE")' "$home/state/branch-outcomes.jsonl" >/dev/null \
   || fail 'Actions fallback failed job should report failure'
 pass 'pr-follow snapshot falls back to Actions runs on 403 without Checks access'
+
+slow_url=https://github.com/example/project/pull/98
+printf '{"total_count":5,"workflow_runs":[%s]}\n' "$(for rid in 401 402 403 404 405; do printf '{"id":%s,"name":"W%s","head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"success"},' "$rid" "$rid"; done | sed 's/,$//')" > "$FM_FOLLOW_ACTIONS_RUNS"
+printf '{"total_count":1,"jobs":[{"id":2,"run_id":401,"name":"test","head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"success"}]}\n' > "$FM_FOLLOW_ACTIONS_JOBS"
+FM_FOLLOW_JOBS_DELAY=1.5 follow add "$slow_url" --requested 'Follow several slow workflow runs' > "$TMP_ROOT/out" 2>&1 \
+  || fail 'Actions fallback with several workflow runs exceeded the snapshot time budget'
+jq -e --arg url "$slow_url" '.follows[] | select(.url == $url) | .observation.checks | length == 0' "$home/data/pr-follows.json" >/dev/null \
+  || fail 'Actions fallback with several green workflow runs should have zero failing checks'
+pass 'pr-follow snapshot reads several workflow runs within the snapshot time budget'
