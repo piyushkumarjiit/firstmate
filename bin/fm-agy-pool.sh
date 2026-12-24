@@ -653,11 +653,6 @@ get_effective_quota_reading() {
 
 # --- Machine-wide locked and paced live agy query ---
 
-# Serialize every live agy query (models and /usage) across all homes and tasks
-# on this host under one flock file, enforcing PACING_SECONDS between queries on
-# different accounts (same-account back-to-back queries are not gapped).
-# The gap exists because one host and IP issuing the same command on several
-# accounts at once risks Google banning those accounts.
 # Resolve the directory holding live-query.lock and last-live-query.
 # When FQD_LOCK_CONF exists, parse FQD_AGY_STATE_DIR without sourcing; on
 # missing/malformed config, report and fall back to STATE_DIR.
@@ -699,6 +694,11 @@ resolve_live_lock_dir() {
   _LIVE_LOCK_DIR="$found"
 }
 
+# Serialize every live agy query (models and /usage) across all homes and tasks
+# on this host under one flock file, enforcing PACING_SECONDS between queries on
+# different accounts (same-account back-to-back queries are not gapped).
+# The gap exists because one host and IP issuing the same command on several
+# accounts at once risks Google banning those accounts.
 run_live_agy_query() {
   local user="$1"
   shift
