@@ -582,7 +582,7 @@ While `state/.standin` is active, existing guarded scripts enforce the hard floo
 - `bin/fm-pr-merge.sh` refuses `--allow-red`, `--allow-missing`, `--allow-no-pipeline`, and `--auto` async merge-queue merges.
 - `bin/fm-merge-local.sh` refuses local-only branch landing.
 - `bin/fm-teardown.sh` refuses `--force` teardown of unlanded work.
-- `bin/fm-captain-hold.sh answer --release` refuses releasing pre-existing holds (created before `entered_epoch`) or `--security-destructive` holds.
+- `bin/fm-captain-hold.sh answer --release` refuses releasing pre-existing holds (created before `entered_epoch`) or `--security-destructive` holds; the narrow `--captain-present` exception for a live captain chat turn is owned by [Captain hold lifecycle](captain-hold-lifecycle.md).
 
 `bin/fm-standin.sh` owns config validation, session state (`state/.standin`), profile resolution, `spawn-gate`, and morning-ledger rendering (`state/standin-sessions/<id>.jsonl` and `data/standin-ledger-<date>-<id>.md`), with coverage in [`tests/fm-standin.test.sh`](../tests/fm-standin.test.sh), [`tests/fm-standin-guards.test.sh`](../tests/fm-standin-guards.test.sh), [`tests/fm-standin-passthrough.test.sh`](../tests/fm-standin-passthrough.test.sh), and [`tests/fm-standin-recovery.test.sh`](../tests/fm-standin-recovery.test.sh).
 
