@@ -1,0 +1,115 @@
+
+=== S1 FQD agy-lock.conf present: launch uses FQD lock, keeps 0660, updates FQD last-live-query ===
+  $ agy --model gemini-3.8-flash-high -p hi -> rc=0 elapsed=39.9s
+    | [fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro1' (37% remaining, floor=0%)...
+    | agy ran as gpro1: --model gemini-3.8-flash-high -p hi
+  $ agy --usage gpro1 -> rc=0 elapsed=0.4s
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  mode 660 s1/fqd/live-query.lock
+  mode 660 s1/fqd/last-live-query
+  absent s1/state/live-query.lock
+  absent s1/state/last-live-query
+  FQD last-live-query: 1798080442	gpro1
+  live agy calls: gpro1|models;gpro1|-p /usage;gpro1|--model gemini-3.8-flash-high -p hi;gpro1|-p /usage;gpro1|-p /usage;
+
+=== S2 No agy-lock.conf (host default path /etc/fqd/agy-lock.conf absent): pool's own lock, 0644 as before ===
+  $ agy --usage gpro1 -> rc=0 elapsed=0.3s
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  mode 644 s2/state/live-query.lock
+  mode 644 s2/state/last-live-query
+
+=== S3 Malformed configs (export prefix, relative path, injection, missing dir): notice + fallback, never sourced ===
+  conf: export FQD_AGY_STATE_DIR=/tmp/fqd-lock-drive.RtXn7L/s3/fqd
+  $ agy --usage gpro1 -> rc=0 elapsed=0.4s
+    | [fm-agy-pool] Notice: malformed or missing FQD_AGY_STATE_DIR in '/tmp/fqd-lock-drive.RtXn7L/s3/bad.conf'; falling back to '/tmp/fqd-lock-drive.RtXn7L/s3/state'.
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  mode 644 s3/state/live-query.lock
+  conf: FQD_AGY_STATE_DIR=relative/dir
+  $ agy --usage gpro1 -> rc=0 elapsed=0.3s
+    | [fm-agy-pool] Notice: malformed or missing FQD_AGY_STATE_DIR in '/tmp/fqd-lock-drive.RtXn7L/s3/bad.conf'; falling back to '/tmp/fqd-lock-drive.RtXn7L/s3/state'.
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  mode 644 s3/state/live-query.lock
+  conf: FQD_AGY_STATE_DIR=$(touch /tmp/fqd-lock-drive.RtXn7L/s3/pwned)
+  $ agy --usage gpro1 -> rc=0 elapsed=0.3s
+    | [fm-agy-pool] Notice: malformed or missing FQD_AGY_STATE_DIR in '/tmp/fqd-lock-drive.RtXn7L/s3/bad.conf'; falling back to '/tmp/fqd-lock-drive.RtXn7L/s3/state'.
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  mode 644 s3/state/live-query.lock
+  conf: FQD_AGY_STATE_DIR=/tmp/fqd-lock-drive.RtXn7L/s3/nonexistent
+  $ agy --usage gpro1 -> rc=0 elapsed=0.3s
+    | [fm-agy-pool] Notice: malformed or missing FQD_AGY_STATE_DIR in '/tmp/fqd-lock-drive.RtXn7L/s3/bad.conf'; falling back to '/tmp/fqd-lock-drive.RtXn7L/s3/state'.
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  mode 644 s3/state/live-query.lock
+  injection not executed (pwned absent)
+  quoted value accepted:
+  $ agy --usage gpro1 -> rc=0 elapsed=0.4s
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  FQD last-live-query: 1798080444	gpro1
+  mode 660 s3/fqd/last-live-query
+  mode 660 s3/fqd/live-query.lock
+
+=== S4 FQD dir has lock but no last-live-query: notice + fallback, pacing file kept in pool state ===
+  $ agy --usage gpro1 -> rc=0 elapsed=0.4s
+    | [fm-agy-pool] Notice: FQD lock files '/tmp/fqd-lock-drive.RtXn7L/s4/fqd/live-query.lock' and '/tmp/fqd-lock-drive.RtXn7L/s4/fqd/last-live-query' must both exist and be writable; falling back to '/tmp/fqd-lock-drive.RtXn7L/s4/state'.
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  mode 660 s4/fqd/live-query.lock
+  absent s4/fqd/last-live-query
+  mode 644 s4/state/last-live-query
+  FQD lock read-only (0440) variant:
+  $ agy --usage gpro1 -> rc=0 elapsed=0.4s
+    | [fm-agy-pool] Notice: FQD lock files '/tmp/fqd-lock-drive.RtXn7L/s4/fqd/live-query.lock' and '/tmp/fqd-lock-drive.RtXn7L/s4/fqd/last-live-query' must both exist and be writable; falling back to '/tmp/fqd-lock-drive.RtXn7L/s4/state'.
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+
+=== S5 Pacing honours a reporter's timestamp in FQD last-live-query (different account, PACING=4s) ===
+  $ agy --usage gpro1 -> rc=0 elapsed=4.3s
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z
+  FQD last-live-query now: 1798080450	gpro1
+
+=== S6 Stuck reporter holds FQD live-query.lock: --usage times out after bounded wait (2s), agy not queried ===
+  $ agy --usage gpro1 -> rc=1 elapsed=2.3s
+    | [fm-agy-pool] Notice: live-query.lock wait timed out after 2s; skipping live query for 'gpro1'.
+    | [fm-agy-pool] ERROR: Failed to query live usage for 'gpro1'.
+
+=== S7 Stuck lock during selection over 4 accounts with no catalog: one 2s wait total, not one per account ===
+  $ agy --model gemini-3.8-flash-high -p hi -> rc=75 elapsed=3.1s
+    | [fm-agy-pool] Notice: live-query.lock wait timed out after 2s; skipping live query for 'gpro1'.
+    | [fm-agy-pool] Notice: model catalog fetch for 'gpro1' failed or returned no models (exit 1); catalog is uncertain (keeping any prior cache).
+    | [fm-agy-pool] Notice: live-query.lock already timed out in this run; skipping live query for 'gpro2'.
+    | [fm-agy-pool] Notice: model catalog fetch for 'gpro2' failed or returned no models (exit 1); catalog is uncertain (keeping any prior cache).
+    | [fm-agy-pool] Notice: live-query.lock already timed out in this run; skipping live query for 'gpro3'.
+    | [fm-agy-pool] Notice: model catalog fetch for 'gpro3' failed or returned no models (exit 1); catalog is uncertain (keeping any prior cache).
+    | [fm-agy-pool] Notice: live-query.lock already timed out in this run; skipping live query for 'gpro4'.
+    | [fm-agy-pool] Notice: model catalog fetch for 'gpro4' failed or returned no models (exit 1); catalog is uncertain (keeping any prior cache).
+    | [fm-agy-pool] ERROR: No eligible account in /tmp/fqd-lock-drive.RtXn7L/s6/pool.conf for model 'gemini-3.8-flash-high' above 0% remaining quota.
+  'timed out after' count: 1; 'already timed out' count: 3
+  live agy calls while stuck: none
+  leftover timeout markers: none
+  after the reporter releases the lock, selection queries live again:
+  $ agy --model gemini-3.8-flash-high -p hi -> rc=0 elapsed=44.1s
+    | [fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro1' (37% remaining, floor=0%)...
+    | agy ran as gpro1: --model gemini-3.8-flash-high -p hi
+
+=== S8 agy prints usage then exits non-zero (124): --usage still reports the printed quota ===
+  $ agy --usage gpro1 -> rc=0 elapsed=0.4s
+    | Gemini Models	Weekly Limit Remaining	42%	2026-12-31T02:46:42Z
+    | Gemini Models	Five Hour Limit Remaining	37%	2026-12-24T07:46:42Z
+    | 37 2026-12-24T07:46:42Z

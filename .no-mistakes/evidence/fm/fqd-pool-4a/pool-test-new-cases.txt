@@ -1,0 +1,8 @@
+1..6
+ok - uses FQD lock when agy-lock.conf exists without changing its mode
+ok - absent and malformed agy-lock.conf fall back safely without sourcing
+ok - lock timeout returns an error without querying agy
+ok - FQD lock dir without last-live-query falls back to the pool lock so pacing is kept
+ok - --usage keeps quota output when agy exits non-zero after printing it
+ok - a stuck live-query.lock costs one bounded wait per selection, not one per account
+FM_TEST_COMPLETE
