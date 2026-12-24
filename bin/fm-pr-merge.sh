@@ -54,6 +54,10 @@
 # github_branch_rules_unavailable_on_plan owns the narrow plan-unavailable
 # exception; every other unreadable required source refuses.
 # Every failing condition is reported, not just the first.
+# When statusCheckRollup is empty, github_no_ci_contradiction (bin/fm-pr-lib.sh)
+# also checks whether the default branch declares no_ci: true while the head
+# commit contains a CI config path, refusing a zero-check merge unless the PR
+# only removes no_ci without adding a new CI workflow.
 # The verified head is then passed to gh as
 # --match-head-commit, so a push that lands between that read and the merge
 # fails the merge instead of landing commits nothing verified.
@@ -1273,6 +1277,20 @@ EOF
     done <<EOF
 $missing
 EOF
+  fi
+
+  if printf '%s' "$json" | jq -e '(.statusCheckRollup | type) == "array" and (.statusCheckRollup | length) == 0' >/dev/null 2>&1; then
+    local no_ci_rc=0
+    github_no_ci_contradiction "$live_head" "$base" || no_ci_rc=$?
+    if [ "$no_ci_rc" -eq 1 ]; then
+      FM_PR_GITHUB_CHECKS_PENDING=true
+      refusals="$refusals  - the default branch declares no_ci: true but $FM_PR_GITHUB_CI_PATH exists at head $live_head and no check has reported; wait for checks, or remove no_ci from .no-mistakes.yaml
+"
+    elif [ "$no_ci_rc" -ne 0 ]; then
+      FM_PR_GITHUB_OTHER_REFUSAL=true
+      refusals="$refusals  - whether this repository has CI could not be read
+"
+    fi
   fi
 
   note_expected_head "$live_head"

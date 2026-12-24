@@ -2502,7 +2502,7 @@ This section is the single owner of the canonical schema and its per-field seman
 
 **agy pool accounts**
 
-On a home whose pool config (`/etc/firstmate/gpro-pool.conf`) lists at least one account, every firstmate-launched `agy` ship or scout launches through `bin/agy-pool/agy`; only a `no-mistakes` ship also needs the pool-builder brief (`fm-brief.sh --pool-build`), while `direct-PR`, `local-only`, and scout tasks keep their ordinary brief.
+On a home whose pool config (`/etc/firstmate/gpro-pool.conf`) lists at least one account, every firstmate-launched `agy` `no-mistakes` ship, `local-only` ship, or scout launches through `bin/agy-pool/agy`, while `direct-PR` ship spawns are refused because pool accounts hold no GitHub credential; only a `no-mistakes` ship also needs the pool-builder brief (`fm-brief.sh --pool-build`), while `local-only` and scout tasks keep their ordinary brief.
 Homes without a pool config, a raw launch command, and every non-agy harness keep their existing launch.
 `--account <pool account>` on `bin/fm-spawn.sh`, and `--account` on `bin/fm-control.sh <id> relaunch`, names the Linux pool account that task runs on; it is validated before the launch, recorded as `account=` in `state/<id>.meta`, and reused on relaunch unless the flag moves it.
 Secondmates are not routed through the pool and `--account` is refused for them.

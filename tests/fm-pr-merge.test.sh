@@ -342,6 +342,56 @@ case "${1:-} ${2:-}" in
         cat "$FM_TEST_GH_BRANCH"
         exit 0
         ;;
+      *" repos/"*"/contents/.no-mistakes.yaml?ref="*)
+        view_dir=$(dirname "$FM_TEST_GH_VIEW_JSON")
+        if [ -f "$view_dir/github-no-ci-head-fail" ]; then
+          cat "$view_dir/github-no-ci-head-fail" >&2
+          exit 1
+        fi
+        if [ -f "$view_dir/github-no-ci-head.yaml" ]; then
+          cat "$view_dir/github-no-ci-head.yaml"
+          exit 0
+        fi
+        printf 'gh: Not Found (HTTP 404)\n' >&2
+        exit 1
+        ;;
+      *" repos/"*"/contents/.no-mistakes.yaml"*)
+        view_dir=$(dirname "$FM_TEST_GH_VIEW_JSON")
+        if [ -f "$view_dir/github-no-ci-default-fail" ]; then
+          cat "$view_dir/github-no-ci-default-fail" >&2
+          exit 1
+        fi
+        if [ -f "$view_dir/github-no-ci-default.yaml" ]; then
+          cat "$view_dir/github-no-ci-default.yaml"
+          exit 0
+        fi
+        printf 'gh: Not Found (HTTP 404)\n' >&2
+        exit 1
+        ;;
+      *" repos/"*"/git/trees/"*)
+        view_dir=$(dirname "$FM_TEST_GH_VIEW_JSON")
+        if [ -f "$view_dir/github-tree-fail" ]; then
+          cat "$view_dir/github-tree-fail" >&2
+          exit 1
+        fi
+        tree_ref=''
+        for arg in "$@"; do
+          case "$arg" in
+            *git/trees/*)
+              tree_ref=${arg##*git/trees/}
+              tree_ref=${tree_ref%%\?*}
+              ;;
+          esac
+        done
+        if [ -n "$tree_ref" ] && [ -f "$view_dir/github-tree-$tree_ref.json" ]; then
+          cat "$view_dir/github-tree-$tree_ref.json"
+        elif [ -f "$view_dir/github-tree.json" ]; then
+          cat "$view_dir/github-tree.json"
+        else
+          printf '{"tree":[],"truncated":false}\n'
+        fi
+        exit 0
+        ;;
     esac
     if [ -f "${FM_TEST_GH_RULES_FAIL_BODY:-}" ]; then
       cat "$FM_TEST_GH_RULES_FAIL_BODY" >&2
@@ -5901,3 +5951,218 @@ test_squash_summary_falls_back_to_repository_default
 test_squash_summary_caller_commit_text_wins
 test_squash_summary_leaves_gitlab_and_forgejo_untouched
 test_squash_summary_ignores_headings_inside_code_fences
+
+test_github_no_ci_contradiction_guard() {
+  local case_dir head=6161616161616161616161616161616161616161
+  local new_head=6262626262626262626262626262626262626262
+
+  # G1: zero checks, no CI path in head, no_ci: true on default branch -> merges
+  case_dir=$(make_case "no-ci-g1")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/70 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 0 "$?" "G1: zero-check PR with no CI path should merge: $(cat "$case_dir/stderr")"
+  set -e
+
+  # G2: zero checks, workflow at head, no_ci: true on default and head -> refuses
+  case_dir=$(make_case "no-ci-g2")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-head.yaml"
+  printf '{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/71 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "G2: zero-check PR with workflow and no_ci: true must refuse"
+  set -e
+  assert_grep '.github/workflows/ci.yml' "$case_dir/stderr" "G2: must name CI path"
+  assert_grep 'no_ci' "$case_dir/stderr" "G2: must name no_ci"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "G2: must not call gh pr merge"
+
+  # G3: zero checks, default .no-mistakes.yaml 404 -> merges without tree call
+  case_dir=$(make_case "no-ci-g3")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/72 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 0 "$?" "G3: 404 config should merge: $(cat "$case_dir/stderr")"
+  set -e
+  assert_no_grep 'git/trees/' "$case_dir/gh.log" "G3: 404 config must not read tree"
+
+  # G4: zero checks, no_ci: false -> merges without tree call
+  case_dir=$(make_case "no-ci-g4")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: false\n' > "$case_dir/github-no-ci-default.yaml"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/73 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 0 "$?" "G4: no_ci: false should merge: $(cat "$case_dir/stderr")"
+  set -e
+  assert_no_grep 'git/trees/' "$case_dir/gh.log" "G4: no_ci: false must not read tree"
+
+  # G5: zero checks, no_ci: true, tree read fails -> refuses as unreadable
+  case_dir=$(make_case "no-ci-g5")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf 'gh: Server Error (HTTP 500)\n' > "$case_dir/github-tree-fail"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/74 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "G5: tree failure must refuse"
+  set -e
+  assert_grep 'whether this repository has CI could not be read' "$case_dir/stderr" "G5: must report unreadable"
+
+  # G6: zero checks, no_ci: true, tree truncated: true -> refuses as unreadable
+  case_dir=$(make_case "no-ci-g6")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf '{"tree":[],"truncated":true}\n' > "$case_dir/github-tree.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/75 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "G6: truncated tree must refuse"
+  set -e
+  assert_grep 'whether this repository has CI could not be read' "$case_dir/stderr" "G6: must report unreadable"
+
+  # G7: zero checks, default config HTTP 500 -> refuses as unreadable
+  case_dir=$(make_case "no-ci-g7")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'gh: Server Error (HTTP 500)\n' > "$case_dir/github-no-ci-default-fail"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/76 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "G7: config HTTP 500 must refuse"
+  set -e
+  assert_grep 'whether this repository has CI could not be read' "$case_dir/stderr" "G7: must report unreadable"
+
+  # G8: one green check -> merges without reading config or tree
+  case_dir=$(make_case "no-ci-g8")
+  add_gh_mocks "$case_dir" "$head"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf '{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/77 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 0 "$?" "G8: green check should merge: $(cat "$case_dir/stderr")"
+  set -e
+  assert_no_grep 'contents/\.no-mistakes\.yaml' "$case_dir/gh.log" "G8: must not read config when checks exist"
+  assert_no_grep 'git/trees/' "$case_dir/gh.log" "G8: must not read tree when checks exist"
+
+  # G9: one pending check -> refuses as not green
+  case_dir=$(make_case "no-ci-g9")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = [{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","conclusion":null}]' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/78 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "G9: pending check must refuse"
+  set -e
+  assert_grep 'not green' "$case_dir/stderr" "G9: must report not green"
+
+  # G10: zero checks, one required, no CI path, no_ci: true -> refuses required check
+  case_dir=$(make_case "no-ci-g10")
+  add_gh_mocks "$case_dir" "$head"
+  write_github_required "$case_dir" ruleset:ci
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/79 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "G10: required check must refuse even with no_ci: true"
+  set -e
+  assert_grep "required check 'ci' has not reported" "$case_dir/stderr" "G10: must name required check"
+
+  # G11: behind branch, zero checks after update, then green -> keeps polling, then merges
+  case_dir=$(make_case "no-ci-g11")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.mergeStateStatus = "BEHIND"' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  jq --arg head "$new_head" '.mergeStateStatus = "CLEAN" | .headRefOid = $head | .statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/github-view-after-update.json"
+  jq --arg head "$new_head" '.mergeStateStatus = "CLEAN" | .headRefOid = $head' "$case_dir/github-view.json" > "$case_dir/github-view-after-update-final.json"
+  printf '%s\n' "$new_head" > "$case_dir/github-head-after-update"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-head.yaml"
+  printf '{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree.json"
+  set +e
+  FM_PR_GITHUB_MERGEABLE_RETRY_DELAY=1 \
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/80 --update-branch \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 0 "$?" "G11: should keep polling after contradiction and merge when green: $(cat "$case_dir/stderr")"
+  set -e
+
+  # G12: YAML variants: comment, quoted key, CRLF/quoted false, indented, last-key-wins
+  for variant in comment quoted-key indented quoted-false last-false; do
+    case_dir=$(make_case "no-ci-g12-$variant")
+    add_gh_mocks "$case_dir" "$head"
+    jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+    mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+    printf 'no_ci: true\n' > "$case_dir/github-no-ci-head.yaml"
+    printf '{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree.json"
+    case "$variant" in
+      comment) printf 'no_ci: true # note\r\n' > "$case_dir/github-no-ci-default.yaml" ;;
+      quoted-key) printf '"no_ci": yes\n' > "$case_dir/github-no-ci-default.yaml" ;;
+      indented) printf '  no_ci: true\n' > "$case_dir/github-no-ci-default.yaml" ;;
+      quoted-false) printf 'no_ci: "false"\r\n' > "$case_dir/github-no-ci-default.yaml" ;;
+      last-false) printf 'no_ci: true\nno_ci: false\n' > "$case_dir/github-no-ci-default.yaml" ;;
+    esac
+    set +e
+    run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/81 \
+      > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    case "$variant" in
+      comment|quoted-key) expect_code 1 "$rc" "G12 $variant must refuse" ;;
+      indented|quoted-false|last-false) expect_code 0 "$rc" "G12 $variant must merge: $(cat "$case_dir/stderr")" ;;
+    esac
+  done
+
+  # Stale-flag cleanup PR exemption (Neon change 2): head removes no_ci without adding a new CI workflow -> merges
+  case_dir=$(make_case "no-ci-cleanup-allow")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf 'no_ci: false\n' > "$case_dir/github-no-ci-head.yaml"
+  printf '{"tree":[{"path":".github/workflows/manual.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/82 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 0 "$?" "cleanup PR removing no_ci without new CI workflow must merge: $(cat "$case_dir/stderr")"
+  set -e
+
+  # Removing no_ci while ALSO adding a new CI workflow -> still refuses to wait for checks
+  case_dir=$(make_case "no-ci-cleanup-new-wf-refuse")
+  add_gh_mocks "$case_dir" "$head"
+  jq '.statusCheckRollup = []' "$case_dir/github-view.json" > "$case_dir/view.tmp"
+  mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf '{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree-$head.json"
+  printf '{"tree":[],"truncated":false}\n' > "$case_dir/github-tree-main.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/83 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "PR removing no_ci while adding new workflow must refuse"
+  set -e
+  assert_grep '.github/workflows/ci.yml' "$case_dir/stderr" "must name newly added workflow"
+
+  pass "fm-pr-merge enforces no_ci contradiction guard and stale-flag cleanup exemption"
+}
+test_github_no_ci_contradiction_guard

@@ -94,6 +94,12 @@ Run no-mistakes initialization only for `no-mistakes` and `no-mistakes-prod-only
 Initialization configures the local gate and does not vendor a no-mistakes skill into the project.
 Do not create a commit merely because initialization ran.
 If doctor reports an environment, authentication, or daemon problem, resolve that blocker before dispatching work and never restart the shared daemon from a project operation.
+Next, run `bin/fm-ci-detect.sh projects/<name>` (never writing `.no-mistakes.yaml` from firstmate directly):
+- `ci=none declared=no`: tell the captain the repo has no CI and ask whether that is intended; on yes, dispatch a ship task whose only change is `no_ci: true` with `# Remove this line in the PR that adds CI.` in `.no-mistakes.yaml` (creating the file if absent), and on "CI is coming" do nothing.
+- `ci=present declared=yes`: the declaration is stale; dispatch a ship task that removes `no_ci` from `.no-mistakes.yaml`.
+- `ci=unknown`: report what could not be read and declare nothing.
+- Otherwise, nothing to do.
+Note that `bin/fm-pr-merge.sh` refuses a zero-check merge when the default branch declares `no_ci: true` and the PR head has a CI config path, unless the PR only removes `no_ci` without adding a new CI workflow; adding a non-PR-triggered workflow requires removing `no_ci: true` in a prior PR, and CodeQL default setup or external CI apps without a workflow file are not covered by the merge guard.
 
 ## Remove
 
@@ -103,3 +109,8 @@ If any dependency or unlanded work exists, stop and report it before changing an
 Never issue a raw removal command from Firstmate.
 Once that preflight confirms none of the above and the captain's approval is concrete, AGENTS.md hard rule 1's captain-approved project operation exception authorizes firstmate to remove the clone directly and update its registry entry to match.
 When a clone has already been removed through an approved removal, or the registry is provably stale because no clone exists, remove its registry line so navigation matches reality.
+
+## Evidence status
+
+Measured: `tests/fm-ci-detect.test.sh` and `tests/fm-pr-merge.test.sh` (`test_github_no_ci_contradiction_guard`).
+Unproven: live `no-mistakes` run against a declared `no_ci: true` repository.

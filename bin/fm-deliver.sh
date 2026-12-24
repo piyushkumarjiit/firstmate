@@ -968,7 +968,7 @@ handle_gate_or_outcome() {
   local failovers=0
 
   while :; do
-    local status_toon attempts=0 max_reattach="${FM_DELIVER_REATTACH_MAX:-15}" green_pr=""
+    local status_toon attempts=0 max_reattach="${FM_DELIVER_REATTACH_MAX:-15}" green_pr="" reattach_stop_reason=""
     nm_guard "$wt" "$stat_file" || return 0
     status_toon=$(cd "$wt" && no-mistakes axi status 2>/dev/null || true)
     maybe_record_open_pr "$wt" "$status_toon"
@@ -982,6 +982,11 @@ handle_gate_or_outcome() {
     while ! grep -q '^gate:' <<<"$status_toon" &&
       { fm_nm_run_is_executing "$status_toon" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$status_toon"; } &&
       (( attempts < max_reattach )); do
+      if [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action code)" == "continue_active_run" ]] \
+        && [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action safety)" == "blocked_push_in_progress" || "$status_toon" == *"safety: blocked_push_in_progress"* ]]; then
+        reattach_stop_reason="blocked_push_in_progress"
+        break
+      fi
       attempts=$((attempts + 1))
       dlog_note "$dlog" "Run still in progress; reattaching (${attempts}/${max_reattach})"
       report_herdr_deliver_state working "validating (reattach ${attempts}/${max_reattach})" || true
@@ -1001,11 +1006,39 @@ handle_gate_or_outcome() {
         [[ -n "$green_pr" ]] || green_pr=$(nm_pr_url "$status_toon")
         [[ -z "$green_pr" ]] || break
       fi
+      if [[ "$run_out" == *"--intent or --intent-file is required"* ]]; then
+        reattach_stop_reason="reattach-requires-intent"
+        break
+      fi
+      if [[ "$run_out" == *"the pipeline still owns this branch"* ]]; then
+        reattach_stop_reason="pipeline-owns-branch"
+        break
+      fi
+      if [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action code)" == "continue_active_run" ]] \
+        && [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action safety)" == "blocked_push_in_progress" || "$status_toon" == *"safety: blocked_push_in_progress"* ]]; then
+        reattach_stop_reason="blocked_push_in_progress"
+        break
+      fi
       # A reattach that returns at once must not burn the whole budget in seconds.
       if (( SECONDS - started < ${FM_DELIVER_REATTACH_PAUSE:-3} )); then
         sleep "${FM_DELIVER_REATTACH_PAUSE:-3}"
       fi
     done
+
+    if [[ -n "$reattach_stop_reason" ]] && ! grep -q '^gate:' <<<"$status_toon" && [[ -z "$green_pr" ]]; then
+      local poll_outcome poll_i=0 poll_max="${FM_DELIVER_STATUS_POLL_MAX:-5}"
+      poll_outcome=$(fm_nm_field "$status_toon" outcome | tr -d '"'"'")
+      while [[ -z "$poll_outcome" ]] && ! grep -q '^gate:' <<<"$status_toon" &&
+        { fm_nm_run_is_executing "$status_toon" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$status_toon"; } &&
+        (( poll_i < poll_max )); do
+        poll_i=$((poll_i + 1))
+        sleep "${FM_DELIVER_REATTACH_PAUSE:-3}"
+        nm_guard "$wt" "$stat_file" || return 0
+        status_toon=$(cd "$wt" && no-mistakes axi status 2>/dev/null || true)
+        maybe_record_open_pr "$wt" "$status_toon"
+        poll_outcome=$(fm_nm_field "$status_toon" outcome | tr -d '"'"'")
+      done
+    fi
 
     # Checks green with a PR: the PR is ready even though the CI monitor keeps the
     # run alive until merge, so report it instead of an in-progress block.
@@ -1091,6 +1124,17 @@ handle_gate_or_outcome() {
       if fm_nm_run_is_executing "$status_toon"; then
         local now
         now=$(date +%s)
+        if [[ -n "$reattach_stop_reason" ]]; then
+          local next_code next_safety next_cmd next_desc
+          next_code=$(fm_nm_branch_sync_nested "$status_toon" next_action code)
+          next_safety=$(fm_nm_branch_sync_nested "$status_toon" next_action safety)
+          next_cmd=$(fm_nm_branch_sync_nested "$status_toon" next_action command)
+          next_desc="next_action=${next_code:-none}${next_safety:+ safety=${next_safety}}${next_cmd:+ command=${next_cmd}}"
+          dlog_note "$dlog" "Reattach stopped (${reattach_stop_reason}); ${next_desc}"
+          echo "blocked [at=$now]: ${reattach_stop_reason}; ${next_desc}; check bin/fm-deliver.sh $TASK status" >> "$stat_file"
+          report_herdr_deliver_state blocked "${reattach_stop_reason}" || true
+          return 0
+        fi
         echo "blocked [at=$now]: delivery run still in progress after ${attempts} reattaches; check bin/fm-deliver.sh $TASK status" >> "$stat_file"
         report_herdr_deliver_state blocked "run still in progress after ${attempts} reattaches" || true
         return 0

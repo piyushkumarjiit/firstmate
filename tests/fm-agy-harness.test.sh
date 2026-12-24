@@ -977,8 +977,8 @@ test_agy_pool_route_requires_real_pool_config() {
 }
 
 test_agy_direct_pr_routes_through_launcher_with_pool_config() {
-  # Captain-approved reversal (2026-11-25): with a pool config, a direct-PR agy
-  # ship now routes through the pool launcher like every other task shape.
+  # Direct-PR ship spawns are refused on the agy account pool because pool
+  # accounts hold no GitHub credential to push or open a PR.
   local id rec out rc pc
   id="agy-poolroute-d1-$$"
   rec=$(make_agy_spawn_case poolroute-dpr "$id")
@@ -988,10 +988,38 @@ test_agy_direct_pr_routes_through_launcher_with_pool_config() {
   rc=0
   out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
     --mode direct-PR --model gemini-4-neon-medium --effort low) || rc=$?
-  expect_code 0 "$rc" "a direct-PR agy ship must spawn with a plain brief on a pool config: $out"
-  assert_contains "$(cat "$CASE_DIR/launch.log")" "agy-pool/agy" "direct-PR must route through the pool launcher"
-  assert_not_contains "$(cat "$HOME_DIR/state/$id.meta")" "builder=pool" "direct-PR keeps the ordinary brief"
-  pass "fm-spawn: a direct-PR agy ship routes through the pool launcher when a pool config exists"
+  expect_code 1 "$rc" "a direct-PR agy ship must be refused on a pool config"
+  assert_contains "$out" "--mode no-mistakes" "refusal must suggest --mode no-mistakes"
+  assert_contains "$out" "fm-brief.sh --pool-build" "refusal must suggest fm-brief.sh --pool-build"
+  assert_contains "$out" "non-pool harness" "refusal must suggest a non-pool harness"
+  [ ! -s "$CASE_DIR/launch.log" ] || fail "refused direct-PR spawn must not launch"
+  pass "fm-spawn: a direct-PR agy ship is refused when a pool config exists"
+}
+
+test_agy_pool_allows_local_only_and_scout_tasks() {
+  local id rec out rc pc
+  id="agy-poollocal-$$"
+  rec=$(make_agy_spawn_case poollocal "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "a local-only agy ship must still spawn on a pool config: $out"
+  assert_contains "$(cat "$CASE_DIR/launch.log")" "agy-pool/agy" "local-only must still route through the pool launcher"
+
+  id="agy-poolscout-$$"
+  rec=$(make_agy_spawn_case poolscout "$id")
+  read_agy_spawn_record "$rec"
+  pc="$CASE_DIR/gpro-pool.conf"
+  printf '%s\n' gpro1 > "$pc"
+  rc=0
+  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --kind scout --model gemini-4-neon-medium --effort low) || rc=$?
+  expect_code 0 "$rc" "an agy scout must still spawn on a pool config: $out"
+  assert_contains "$(cat "$CASE_DIR/launch.log")" "agy-pool/agy" "scout must still route through the pool launcher"
+  pass "fm-spawn: local-only ships and scouts still route through the agy pool launcher"
 }
 
 test_agy_pool_spawn_shares_operator_0600_commit_editmsg_in_reused_gitdir() {
@@ -1340,6 +1368,7 @@ test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn
 test_agy_missing_binary_refuses_before_pane_creation
 test_agy_pool_route_requires_real_pool_config
 test_agy_direct_pr_routes_through_launcher_with_pool_config
+test_agy_pool_allows_local_only_and_scout_tasks
 test_agy_pool_spawn_grants_project_worktrees_to_pool_group
 test_agy_pool_spawn_shares_operator_0600_commit_editmsg_in_reused_gitdir
 test_operator_file_created_after_grant_inherits_agents_access

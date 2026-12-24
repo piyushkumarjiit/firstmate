@@ -89,6 +89,7 @@ tests/fm-captain-hold-lifecycle.test.sh	349238
 tests/fm-captain-hold-teardown.test.sh	370909
 tests/fm-cd-pretool-check.test.sh	22763
 tests/fm-check-unregister.test.sh	411
+tests/fm-ci-detect.test.sh	500
 tests/fm-ci-workflow.test.sh	12720
 tests/fm-classify-corr-token.test.sh	23401
 tests/fm-classify-decision-key.test.sh	3759
