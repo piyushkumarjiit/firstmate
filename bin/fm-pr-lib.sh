@@ -1429,16 +1429,25 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
   ' 2>/dev/null
 }
 
+# GitHub's app id for GitHub Actions, the producer of every Actions job check run.
+FM_PR_GITHUB_ACTIONS_APP_ID=15368
+
+# Reads the Actions workflow runs and jobs at <head> into FM_PR_ACTIONS_CHECKS_JSON
+# (see github_actions_runs_normalize_json_files). Each gh read runs through the
+# given runner command, by default fm_gh_exec with the PR's gh config.
 FM_PR_ACTIONS_CHECKS_JSON=
-github_read_actions_runs_checks() {  # <owner> <repo> <head>
+github_read_actions_runs_checks() {  # <owner> <repo> <head> [<runner> [args...]]
   local owner=$1 repo=$2 head=$3
   local tmp_dir runs_file jobs_file run_ids run_id run_jobs_raw
+  shift 3
+  local runner=("$@")
+  [ "${#runner[@]}" -gt 0 ] || runner=(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh)
   FM_PR_ACTIONS_CHECKS_JSON=
   tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-pr-actions.XXXXXX") || return 1
   runs_file="$tmp_dir/runs.json"
   jobs_file="$tmp_dir/jobs.json"
   : > "$jobs_file"
-  if ! fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$owner/$repo/actions/runs?head_sha=$head&per_page=100" > "$runs_file" 2>/dev/null \
+  if ! "${runner[@]}" api --paginate "repos/$owner/$repo/actions/runs?head_sha=$head&per_page=100" > "$runs_file" 2>/dev/null \
     || [ ! -s "$runs_file" ]; then
     rm -rf "$tmp_dir"
     return 1
@@ -1456,7 +1465,7 @@ github_read_actions_runs_checks() {  # <owner> <repo> <head>
   fi
   while IFS= read -r run_id; do
     [ -n "$run_id" ] || continue
-    if ! run_jobs_raw=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$owner/$repo/actions/runs/$run_id/jobs?per_page=100" 2>/dev/null) \
+    if ! run_jobs_raw=$("${runner[@]}" api --paginate "repos/$owner/$repo/actions/runs/$run_id/jobs?per_page=100" 2>/dev/null) \
       || [ -z "$run_jobs_raw" ] \
       || ! printf '%s' "$run_jobs_raw" | jq -c --argjson rid "$run_id" '
         if type == "object" and (.jobs | type) == "array" then

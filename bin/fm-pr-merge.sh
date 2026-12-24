@@ -1131,7 +1131,7 @@ github_verify_mergeable() {
   local json fields line red failed name covered missing unreported producers pending
   local total=0 named=0 refusals='' mergeable_refusal=''
   local state='' draft='' mergeable='' merge_state='' live_head='' base=''
-  local view_err view_err_text use_actions_fallback=false req_ctx_ok=true req_prod_ok=true run_count=0
+  local view_err view_err_text use_actions_fallback=false rollup_forbidden=false req_ctx_ok=true req_prod_ok=true run_count=0 checks_json
   FM_PR_GITHUB_BEHIND=false
   FM_PR_GITHUB_CHECKS_PENDING=false
   FM_PR_GITHUB_CHECKS_FAILED=false
@@ -1152,6 +1152,7 @@ github_verify_mergeable() {
         return 1
       fi
       use_actions_fallback=true
+      rollup_forbidden=true
     else
       echo "error: could not read the GitHub pull request state before merging" >&2
       return 1
@@ -1207,58 +1208,39 @@ FIELDS
     fi
   fi
 
+  checks_json=$json
+  producers=$FM_PR_GITHUB_PRODUCERS
   if [ "$use_actions_fallback" = true ]; then
     FM_PR_GITHUB_CHECKS_SOURCE=actions_runs
-    if ! github_read_actions_runs_checks "$PR_OWNER" "$PR_REPO" "$live_head"; then
+    if ! github_read_actions_runs_checks "$PR_OWNER" "$PR_REPO" "$live_head" \
+      || ! producers=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -c --argjson app "$FM_PR_GITHUB_ACTIONS_APP_ID" '
+        [ .statusCheckRollup[] | select(.name != "") | {name, app: {id: $app}} ]' 2>/dev/null) \
+      || ! run_count=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '.run_count // 0' 2>/dev/null); then
       echo "error: could not read GitHub Actions workflow runs before merging" >&2
       return 1
     fi
-    run_count=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '.run_count // 0' 2>/dev/null) || {
-      echo "error: could not read GitHub Actions workflow runs before merging" >&2
-      return 1
-    }
-    if [ "$run_count" -eq 0 ]; then
-      red=''
-      failed=''
-      pending=''
-      FM_PR_GITHUB_UNREPORTED=true
-      refusals="$refusals  - no GitHub Actions workflow runs have reported at head $live_head
+    if [ "$rollup_forbidden" = true ]; then
+      checks_json=$FM_PR_ACTIONS_CHECKS_JSON
+      if [ "$run_count" -eq 0 ]; then
+        FM_PR_GITHUB_UNREPORTED=true
+        refusals="$refusals  - no GitHub Actions workflow runs have reported at head $live_head
 "
-    else
-      red=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '
-        .statusCheckRollup[]?
-        | select(.status != "COMPLETED" or (.conclusion != "SUCCESS" and .conclusion != "NEUTRAL" and .conclusion != "SKIPPED"))
-        | if (.name // "") == "" then "(unnamed check)" else .name end' 2>/dev/null) || {
-        echo "error: could not read GitHub Actions workflow runs before merging" >&2
-        return 1
-      }
-      failed=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '
-        .statusCheckRollup[]?
-        | select(.status == "COMPLETED" and (.conclusion != "SUCCESS" and .conclusion != "NEUTRAL" and .conclusion != "SKIPPED"))
-        | if (.name // "") == "" then "(unnamed check)" else .name end' 2>/dev/null) || {
-        echo "error: could not read GitHub Actions workflow runs before merging" >&2
-        return 1
-      }
-      pending=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '
-        .statusCheckRollup[]?
-        | select(.status != "COMPLETED")
-        | if (.name // "") == "" then "(unnamed check)" else .name end' 2>/dev/null) || pending=''
+      fi
     fi
-  else
-    if ! red=$(github_checks_not_green "$json"); then
-      echo "error: could not read the GitHub pull request state before merging" >&2
-      return 1
-    fi
-    # Reuse current-run supersession when separating settled failures from waits.
-    if ! failed=$(github_checks_not_green "$json" true); then
-      echo "error: could not read the GitHub pull request checks before merging" >&2
-      return 1
-    fi
-    pending=$(printf '%s' "$json" | jq -r '.statusCheckRollup[] |
-      if .__typename == "CheckRun" and .status != "COMPLETED" then .name // "(unnamed check)"
-      elif .__typename == "StatusContext" and (.state == "PENDING" or .state == "EXPECTED") then .context // "(unnamed check)"
-      else empty end' 2>/dev/null) || pending=''
   fi
+  if ! red=$(github_checks_not_green "$checks_json"); then
+    echo "error: could not read the GitHub pull request state before merging" >&2
+    return 1
+  fi
+  # Reuse current-run supersession when separating settled failures from waits.
+  if ! failed=$(github_checks_not_green "$checks_json" true); then
+    echo "error: could not read the GitHub pull request checks before merging" >&2
+    return 1
+  fi
+  pending=$(printf '%s' "$checks_json" | jq -r '.statusCheckRollup[] |
+    if .__typename == "CheckRun" and .status != "COMPLETED" then .name // "(unnamed check)"
+    elif .__typename == "StatusContext" and (.state == "PENDING" or .state == "EXPECTED") then .context // "(unnamed check)"
+    else empty end' 2>/dev/null) || pending=''
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     [ "${#ALLOW_RED[@]}" -eq 0 ] || [ "${ALLOW_RED[0]}" != "$name" ] || continue
@@ -1311,58 +1293,35 @@ $red
 EOF
 
   unreported=''
-  if [ "$use_actions_fallback" = true ]; then
-    if [ "$req_ctx_ok" = true ]; then
-      if ! missing=$(github_required_checks_missing "$FM_PR_ACTIONS_CHECKS_JSON" \
-        "$(printf '%s' "$FM_PR_GITHUB_REQUIRED" | jq -c 'map(.app_id = null)')" '[]'); then
-        FM_PR_GITHUB_OTHER_REFUSAL=true
-        refusals="$refusals  - the GitHub Actions workflow runs could not be matched against required checks
+  if [ "$req_ctx_ok" = false ] && [ "$use_actions_fallback" = false ]; then
+    FM_PR_GITHUB_OTHER_REFUSAL=true
+    while IFS= read -r line; do
+      refusals="$refusals  - $line, so a required check that has not reported cannot be ruled out
 "
-      else
-        while IFS= read -r name; do
-          [ -n "$name" ] || continue
-          [ "${#ALLOW_MISSING[@]}" -gt 0 ] && [ "${ALLOW_MISSING[0]}" = "$name" ] && continue
-          refusals="$refusals  - required check '$name' has not reported at head $live_head
-"
-          FM_PR_GITHUB_UNREPORTED=true
-          unreported="${unreported:+$unreported, }$name"
-        done <<EOF
-$missing
-EOF
-      fi
-    fi
-  else
-    if [ "$req_ctx_ok" = false ]; then
-      FM_PR_GITHUB_OTHER_REFUSAL=true
-      while IFS= read -r line; do
-        refusals="$refusals  - $line, so a required check that has not reported cannot be ruled out
-"
-      done <<EOF
+    done <<EOF
 $FM_PR_GITHUB_REQUIRED_ERROR
 EOF
-    fi
-    if [ "$req_prod_ok" = false ]; then
-      FM_PR_GITHUB_OTHER_REFUSAL=true
-      refusals="$refusals  - required check producers at head $live_head could not be read
+  fi
+  if [ "$req_prod_ok" = false ] && [ "$use_actions_fallback" = false ]; then
+    FM_PR_GITHUB_OTHER_REFUSAL=true
+    refusals="$refusals  - required check producers at head $live_head could not be read
 "
-    fi
-    producers=$FM_PR_GITHUB_PRODUCERS
-    if ! missing=$(github_required_checks_missing "$json" "$FM_PR_GITHUB_REQUIRED" "$producers"); then
-      FM_PR_GITHUB_OTHER_REFUSAL=true
-      refusals="$refusals  - the GitHub pull request check rollup could not be read
+  fi
+  if ! missing=$(github_required_checks_missing "$checks_json" "$FM_PR_GITHUB_REQUIRED" "$producers"); then
+    FM_PR_GITHUB_OTHER_REFUSAL=true
+    refusals="$refusals  - the GitHub pull request checks could not be matched against required checks
 "
-    else
-      while IFS= read -r name; do
-        [ -n "$name" ] || continue
-        [ "${#ALLOW_MISSING[@]}" -gt 0 ] && [ "${ALLOW_MISSING[0]}" = "$name" ] && continue
-        refusals="$refusals  - required check '$name' has not reported at head $live_head
+  else
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      [ "${#ALLOW_MISSING[@]}" -gt 0 ] && [ "${ALLOW_MISSING[0]}" = "$name" ] && continue
+      refusals="$refusals  - required check '$name' has not reported at head $live_head
 "
-        FM_PR_GITHUB_UNREPORTED=true
-        unreported="${unreported:+$unreported, }$name"
-      done <<EOF
+      FM_PR_GITHUB_UNREPORTED=true
+      unreported="${unreported:+$unreported, }$name"
+    done <<EOF
 $missing
 EOF
-    fi
   fi
 
   if printf '%s' "$json" | jq -e '(.statusCheckRollup | type) == "array" and (.statusCheckRollup | length) == 0' >/dev/null 2>&1; then

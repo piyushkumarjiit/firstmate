@@ -6164,6 +6164,111 @@ test_actions_fallback_from_check_runs_403_and_unreadable_actions() {
   pass "fm-pr-merge falls back on check-runs 403 and refuses when the Actions API is unreadable"
 }
 
+test_actions_fallback_check_runs_403_keeps_rollup_red() {
+  local head=6868686868686868686868686868686868686868 case_dir
+  # The rollup is readable and shows a failing non-Actions status; only the
+  # check-runs producer read is forbidden. Green Actions jobs must not hide it.
+  case_dir=$(make_case actions-fallback-check-runs-403-rollup-red)
+  add_gh_mocks "$case_dir" "$head"
+  cat > "$case_dir/github-view.json" <<JSON
+{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$head","baseRefName":"main","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"ci/external","state":"FAILURE"}]}
+JSON
+  printf '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci","integration_id":15368}]}}]\n' \
+    > "$case_dir/github-required-rules.json"
+  printf 'gh: Resource not accessible by personal access token (HTTP 403)\n' \
+    > "$case_dir/github-runs-err"
+  printf '{"total_count":1,"workflow_runs":[{"id":109,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":109,"name":"ci","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-109.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/80 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-check-runs-403-rollup-red: expected merge to be refused"
+  set -e
+  grep -qF "check 'ci/external' is not green" "$case_dir/stderr" \
+    || fail "actions-fallback-check-runs-403-rollup-red: expected ci/external to be reported red: $(cat "$case_dir/stderr")"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" \
+    || fail "actions-fallback-check-runs-403-rollup-red: gh pr merge must not run"
+  pass "fm-pr-merge keeps judging the readable rollup when only the check-runs producer read is forbidden"
+}
+
+test_actions_fallback_newer_green_run_supersedes_failed_run() {
+  local head=6969696969696969696969696969696969696969 case_dir
+  case_dir=$(make_case actions-fallback-superseded)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":2,"workflow_runs":[{"id":110,"name":"CI","head_sha":"%s","status":"completed","conclusion":"cancelled"},{"id":111,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":110,"name":"test","head_sha":"%s","status":"completed","conclusion":"cancelled","started_at":"2026-12-01T10:00:00Z"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-110.json"
+  printf '{"total_count":1,"jobs":[{"id":2,"run_id":111,"name":"test","head_sha":"%s","status":"completed","conclusion":"success","started_at":"2026-12-01T10:05:00Z"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-111.json"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/81 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "actions-fallback-superseded: expected merge to succeed: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 81 example/repo --squash
+
+  # The same pair in the opposite order: the newer run failed, so it stays red.
+  case_dir=$(make_case actions-fallback-newer-red)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":2,"workflow_runs":[{"id":110,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"},{"id":111,"name":"CI","head_sha":"%s","status":"completed","conclusion":"failure"}]}\n' \
+    "$head" "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":110,"name":"test","head_sha":"%s","status":"completed","conclusion":"success","started_at":"2026-12-01T10:00:00Z"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-110.json"
+  printf '{"total_count":1,"jobs":[{"id":2,"run_id":111,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure","started_at":"2026-12-01T10:05:00Z"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-111.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/81 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-newer-red: expected merge to be refused"
+  set -e
+  ! grep -q '^pr merge ' "$case_dir/gh.log" \
+    || fail "actions-fallback-newer-red: gh pr merge must not run"
+  pass "fm-pr-merge lets a newer green Actions job supersede an older failed run of the same name, but not the reverse"
+}
+
+test_actions_fallback_required_pinned_to_other_app_refuses() {
+  local head=7070707070707070707070707070707070707070 case_dir
+  case_dir=$(make_case actions-fallback-other-app)
+  add_gh_mocks "$case_dir" "$head"
+  printf '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci","integration_id":99999}]}}]\n' \
+    > "$case_dir/github-required-rules.json"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":1,"workflow_runs":[{"id":112,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":112,"name":"ci","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-112.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/82 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-other-app: expected merge to be refused"
+  set -e
+  ! grep -q '^pr merge ' "$case_dir/gh.log" \
+    || fail "actions-fallback-other-app: gh pr merge must not run"
+
+  # Pinned to the GitHub Actions app itself, the same job satisfies it.
+  case_dir=$(make_case actions-fallback-actions-app)
+  add_gh_mocks "$case_dir" "$head"
+  printf '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci","integration_id":15368}]}}]\n' \
+    > "$case_dir/github-required-rules.json"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":1,"workflow_runs":[{"id":112,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":112,"name":"ci","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-112.json"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/82 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "actions-fallback-actions-app: expected merge to succeed: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 82 example/repo --squash
+  pass "fm-pr-merge does not let an Actions job satisfy a required check pinned to a different app"
+}
+
 test_squash_summary_uses_title_and_what_changed
 test_squash_summary_reads_crlf_bodies
 test_squash_summary_falls_back_to_repository_default
@@ -6394,3 +6499,6 @@ test_actions_fallback_no_runs_refuses
 test_actions_fallback_404_or_unrelated_403_does_not_trigger
 test_actions_fallback_required_checks_and_unreadable_required
 test_actions_fallback_from_check_runs_403_and_unreadable_actions
+test_actions_fallback_check_runs_403_keeps_rollup_red
+test_actions_fallback_newer_green_run_supersedes_failed_run
+test_actions_fallback_required_pinned_to_other_app_refuses

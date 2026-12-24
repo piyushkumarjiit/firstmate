@@ -334,7 +334,7 @@ STEP='
     end'
 
 read_pr_actions_fallback() { # owner repo number deadline out -> gql.json
-  local owner=$1 repo=$2 number=$3 deadline=$4 out=$5 head run_ids run_id run_jobs_raw
+  local owner=$1 repo=$2 number=$3 deadline=$4 out=$5 head
   gh_read "$deadline" api graphql -F "owner=$owner" -F "repo=$repo" -F "number=$number" \
     -f "query=$PR_QUERY_NO_CHECKS" > "$out/gql_base.json" 2>/dev/null || return 1
   head=$(jq -r --slurpfile rest "$out/rest.json" '
@@ -343,32 +343,8 @@ read_pr_actions_fallback() { # owner repo number deadline out -> gql.json
     | .data.repository.pullRequest.headRefOid
     | select(type == "string" and length > 0 and . == ($rest[0].head.sha // ""))' "$out/gql_base.json" 2>/dev/null) || return 1
   [ -n "$head" ] || return 1
-  gh_read "$deadline" api --paginate "repos/$owner/$repo/actions/runs?head_sha=$head&per_page=100" \
-    > "$out/actions_runs.json" 2>/dev/null || return 1
-  run_ids=$(jq -r --arg head "$head" '
-    if type == "object" and (.workflow_runs | type) == "array" then
-      .workflow_runs[]
-      | select(type == "object" and .head_sha == $head)
-      | if (.id | type) == "number" then .id else error("invalid run id") end
-    else
-      error("invalid workflow_runs page")
-    end' "$out/actions_runs.json" 2>/dev/null) || return 1
-  : > "$out/actions_jobs.json"
-  while IFS= read -r run_id; do
-    [ -n "$run_id" ] || continue
-    run_jobs_raw=$(gh_read "$deadline" api --paginate "repos/$owner/$repo/actions/runs/$run_id/jobs?per_page=100" 2>/dev/null) || return 1
-    [ -n "$run_jobs_raw" ] || return 1
-    printf '%s' "$run_jobs_raw" | jq -c --argjson rid "$run_id" '
-      if type == "object" and (.jobs | type) == "array" then
-        .jobs |= map(if type == "object" then . + {run_id: (.run_id // $rid)} else error("invalid job") end)
-      else
-        error("invalid jobs page")
-      end' >> "$out/actions_jobs.json" 2>/dev/null || return 1
-  done <<EOF_RUNS
-$run_ids
-EOF_RUNS
-  github_actions_runs_normalize_json_files "$head" "$out/actions_runs.json" "$out/actions_jobs.json" \
-    > "$out/actions_norm.json" || return 1
+  github_read_actions_runs_checks "$owner" "$repo" "$head" gh_read "$deadline" || return 1
+  printf '%s\n' "$FM_PR_ACTIONS_CHECKS_JSON" > "$out/actions_norm.json" || return 1
   jq -e --arg head "$head" --slurpfile norm "$out/actions_norm.json" '
     (if type == "array" then .[0] else . end)
     | {data:{repository:{pullRequest:(.data.repository.pullRequest
