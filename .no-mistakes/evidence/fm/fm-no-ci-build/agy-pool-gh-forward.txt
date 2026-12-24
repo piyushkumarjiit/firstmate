@@ -1,0 +1,4 @@
+1..1
+ok - GH_CONFIG_DIR reaches only interactive local-only ship workers
+FM_TEST_COMPLETE
+exit=0

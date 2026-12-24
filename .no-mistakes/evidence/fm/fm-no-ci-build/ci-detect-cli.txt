@@ -1,0 +1,13 @@
+### A: repo with .github/workflows/ci.yml on default branch
+ci=present declared=no evidence=tracked CI config .github/workflows/ci.yml
+rc=0
+### B: no CI files, declares no_ci: true, local (non-GitHub) origin
+ci=unknown declared=yes evidence=origin remote is not an allowed GitHub repository
+rc=0
+### C: CI file only in working tree (untracked/uncommitted) -> must be ignored
+ci=unknown declared=no evidence=origin remote is not an allowed GitHub repository
+rc=0
+?? .github/
+### D: non-git directory
+error: /tmp/cidetect.7Qw2/d is not a git work tree
+rc=2

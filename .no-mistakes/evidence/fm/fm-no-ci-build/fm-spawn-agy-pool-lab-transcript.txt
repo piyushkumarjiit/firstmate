@@ -1,0 +1,13 @@
+$ POOL_CONF=$LAB/gpro-pool.conf bin/fm-spawn.sh poolpr1 $LAB/projects/demo --harness agy --mode direct-PR --yolo off --model gemini-4-neon-medium --effort low
+[fm-agy-pool] Notice: cached model catalog is unknown for one or more pool accounts; allowing '--model gemini-4-neon-medium' unvalidated.
+warning: $LAB/data/poolpr1/launch-brief.md records no ship branch; defaulting to legacy branch fm/poolpr1
+warning: $LAB/data/poolpr1/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode direct-PR - confirm its definition of done matches
+error: poolpr1 cannot launch: direct-PR ship spawn is refused on the agy account pool because pool accounts hold no GitHub credential; use --mode no-mistakes with fm-brief.sh --pool-build, or a non-pool harness
+(exit 1)
+$ POOL_CONF=$LAB/gpro-pool.conf bin/fm-spawn.sh poollo1 $LAB/projects/demo --harness agy --mode local-only --yolo off --model gemini-4-neon-medium --effort low
+warning: $LAB/data/poollo1/launch-brief.md records no ship branch; defaulting to legacy branch fm/poollo1
+warning: $LAB/data/poollo1/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: poollo1 ships mode=local-only while the standing posture for demo is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+spawned poollo1 harness=agy kind=ship mode=local-only yolo=off window=primary:fm-poollo1 worktree=~/.treehouse/demo-ee8ea0/1/demo
+(exit 0)
+DONE

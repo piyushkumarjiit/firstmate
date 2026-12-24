@@ -1,0 +1,4 @@
+1..1
+ok - fm-pr-merge enforces no_ci contradiction guard and stale-flag cleanup exemption
+FM_TEST_COMPLETE
+exit=0

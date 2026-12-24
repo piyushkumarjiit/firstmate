@@ -1,0 +1,5 @@
+ok - C1-C2: clean GitHub repos report ci=none with accurate declared flag
+ok - C3-C5: tracked default-branch CI files and working-tree isolation
+ok - C6-C8: API-based CI detection and active workflow filtering
+ok - C9-C13: unknown states, error exits, and read-only guarantee
+exit=0

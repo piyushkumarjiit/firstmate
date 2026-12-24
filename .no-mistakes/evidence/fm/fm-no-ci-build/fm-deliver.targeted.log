@@ -1,0 +1,7 @@
+1..5
+ok - run reattaches while the pipeline is still in progress and ignores stale log outcomes
+ok - checks-passed with a PR is done, and reattaches back off
+ok - fm-deliver breaks immediately on non-transient --intent error and polls status
+ok - fm-deliver keeps polling a long-running run after a reattach stop instead of reporting it blocked
+ok - fm-deliver breaks immediately on blocked_push_in_progress and reports next_action once
+FM_TEST_COMPLETE

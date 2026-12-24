@@ -1,0 +1,6 @@
+1..3
+ok - fm-deliver breaks immediately on non-transient --intent error and polls status
+ok - fm-deliver keeps polling a long-running run after a reattach stop instead of reporting it blocked
+ok - fm-deliver breaks immediately on blocked_push_in_progress and reports next_action once
+FM_TEST_COMPLETE
+exit=0

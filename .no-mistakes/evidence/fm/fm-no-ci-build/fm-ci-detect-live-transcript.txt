@@ -1,0 +1,20 @@
+$ bin/fm-ci-detect.sh withci
+ci=present declared=no evidence=tracked CI config .github/workflows/ci.yml
+(exit 0)
+$ bin/fm-ci-detect.sh declared
+ci=unknown declared=yes evidence=origin remote is not an allowed GitHub repository
+(exit 0)
+$ bin/fm-ci-detect.sh nonhub
+ci=unknown declared=no evidence=origin remote is not an allowed GitHub repository
+(exit 0)
+$ bin/fm-ci-detect.sh wtonly
+ci=unknown declared=no evidence=origin remote is not an allowed GitHub repository
+(exit 0)
+$ bin/fm-ci-detect.sh plain
+error: plain is not a git work tree
+(exit 2)
+$ bin/fm-ci-detect.sh missing
+error: missing is not a git work tree
+(exit 2)
+$ git -C wtonly status --porcelain
+?? .github/

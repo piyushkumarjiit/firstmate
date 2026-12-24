@@ -1,0 +1,17 @@
+verified: https://github.com/example/repo/pull/80 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 6161616161616161616161616161616161616161
+error: refusing to merge https://github.com/example/repo/pull/80
+  - the default branch declares no_ci: true but .github/workflows/ci.yml exists at head 6262626262626262626262626262626262626262 and no check has reported; wait for checks, or remove no_ci from .no-mistakes.yaml
+error: https://github.com/example/repo/pull/80 was updated to 6262626262626262626262626262626262626262 but its checks are not ready; run the merge again once its checks pass: expected exit 0, got 1
+verified: https://github.com/example/repo/pull/80 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 6161616161616161616161616161616161616161
+error: refusing to merge https://github.com/example/repo/pull/80
+  - the default branch declares no_ci: true but .github/workflows/ci.yml exists at head 6262626262626262626262626262626262626262 and no check has reported; wait for checks, or remove no_ci from .no-mistakes.yaml
+error: https://github.com/example/repo/pull/80 was updated to 6262626262626262626262626262626262626262 but its checks are not ready; run the merge again once its checks pass: expected exit 0, got 1
+RC=1 T=16
+RC=1 T=16
+RC=1 T=21
+RC=1 T=24
+--- delay=3
+RC=0 T=20
+RC=0 T=28
+RC=0 T=27
+RC=0 T=30
