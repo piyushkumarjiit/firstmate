@@ -3825,11 +3825,35 @@ EOF
   pass "fm-deliver breaks immediately on blocked_push_in_progress and reports next_action once"
 }
 
+setup_pool_sudo_fixture() {
+  local tdir="$1" task="$2" pool_user="${3:-pool-u1}"
+  mkdir -p "$tdir/agy-state" "$tdir/pool-home"
+  printf '%s\n' "$pool_user" > "$tdir/pool.conf"
+  printf '%s\n' "$pool_user" > "$tdir/agy-state/task-${task}.user"
+  cat > "$tdir/bin/sudo" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/sudo-calls.log"
+[ "\$1" = "-n" ] || exit 1
+shift
+[ "\$1" = "-u" ] || exit 1
+shift
+u="\$1"
+shift
+[ "\$1" = "-H" ] || exit 1
+shift
+[ "\$u" = "$pool_user" ] || exit 1
+export HOME="$tdir/pool-home"
+exec "\$@"
+EOF2
+  chmod +x "$tdir/bin/sudo"
+}
+
 test_pool_format_gate_pass_proceeds() {
   local sha
   sha=$(setup_fixture task_fmt_pass)
   local tdir="$TMP_ROOT/task_fmt_pass"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_pass pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_pass.meta"
   cat > "$tdir/wt/Makefile" <<'EOF2'
 .PHONY: check-format
@@ -3854,6 +3878,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_pass run >/dev/null 2>&1 || rc=$?
 
@@ -3869,6 +3894,7 @@ test_pool_format_gate_fail_steers_and_refuses_done() {
   sha=$(setup_fixture task_fmt_fail)
   local tdir="$TMP_ROOT/task_fmt_fail"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_fail pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_fail.meta"
   printf '[lint]\nline-length = 100\n' > "$tdir/wt/ruff.toml"
   git -C "$tdir/wt" add ruff.toml
@@ -3908,6 +3934,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc=$?
@@ -3935,6 +3962,7 @@ EOF2
   local rc2=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc2=$?
@@ -3955,6 +3983,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_fail run >/dev/null 2>&1 \
     || fail "run must succeed on new commit once format gate passes"
@@ -3967,6 +3996,7 @@ test_pool_format_gate_no_declared_check_skips() {
   sha=$(setup_fixture task_fmt_skip)
   local tdir="$TMP_ROOT/task_fmt_skip"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_skip pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_skip.meta"
 
   cat > "$tdir/bin/no-mistakes" <<EOF2
@@ -3981,6 +4011,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_skip run >/dev/null 2>&1 \
     || fail "expected exit 0 when no format/lint check is declared"
@@ -3995,6 +4026,7 @@ test_pool_format_gate_timeout_relaunches_and_blocks_done() {
   sha=$(setup_fixture task_fmt_timeout)
   local tdir="$TMP_ROOT/task_fmt_timeout"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_timeout pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_timeout.meta"
   cat > "$tdir/wt/Makefile" <<'EOF2'
 .PHONY: lint
@@ -4030,6 +4062,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_FORMAT_TIMEOUT=1 FM_DELIVER_SEND="$tdir/bin/stub-send" \
     FM_DELIVER_CONTROL="$tdir/bin/stub-control" \
@@ -4094,6 +4127,7 @@ test_pool_format_gate_fails_when_passing_check_dirties_tree() {
   sha=$(setup_fixture task_fmt_dirty)
   local tdir="$TMP_ROOT/task_fmt_dirty"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_dirty pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_dirty.meta"
   printf 'x = 1\n' > "$tdir/wt/code.py"
   cat > "$tdir/wt/Makefile" <<'EOF2'
@@ -4123,6 +4157,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_dirty run >/dev/null 2>&1 || rc=$?
@@ -4141,6 +4176,7 @@ test_pool_format_gate_just_lint_requires_exact_recipe() {
   sha=$(setup_fixture task_fmt_justfix)
   local tdir="$TMP_ROOT/task_fmt_justfix"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_justfix pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_justfix.meta"
   printf 'lint-fix:\n\techo fix\n\ntest:\n\techo test\n' > "$tdir/wt/justfile"
   git -C "$tdir/wt" add justfile
@@ -4173,6 +4209,7 @@ EOF2
 
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     "$DELIVER" task_fmt_justfix run >/dev/null 2>&1 \
     || fail "a justfile with only lint-fix must not select 'just lint'"
@@ -4188,6 +4225,7 @@ test_pool_format_gate_runs_lint_alongside_check_format() {
   sha=$(setup_fixture task_fmt_both)
   local tdir="$TMP_ROOT/task_fmt_both"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_both pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_both.meta"
   cat > "$tdir/wt/Makefile" <<'EOF2'
 .PHONY: check-format lint
@@ -4220,6 +4258,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_both run >/dev/null 2>&1 || rc=$?
@@ -4238,6 +4277,7 @@ test_pool_format_gate_make_reports_lint_when_check_format_fails() {
   sha=$(setup_fixture task_fmt_bothfail)
   local tdir="$TMP_ROOT/task_fmt_bothfail"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_bothfail pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_bothfail.meta"
   cat > "$tdir/wt/Makefile" <<'EOF2'
 .PHONY: check-format lint
@@ -4272,6 +4312,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_bothfail run >/dev/null 2>&1 || rc=$?
@@ -4290,6 +4331,7 @@ test_pool_format_gate_ruff_reports_format_when_lint_fails() {
   sha=$(setup_fixture task_fmt_ruffboth)
   local tdir="$TMP_ROOT/task_fmt_ruffboth"
   mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_ruffboth pool-u1
   printf 'builder=pool\n' >> "$tdir/state/task_fmt_ruffboth.meta"
   printf '[lint]\nline-length = 100\n' > "$tdir/wt/ruff.toml"
   git -C "$tdir/wt" add ruff.toml
@@ -4329,6 +4371,7 @@ EOF2
   local rc=0
   env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
     FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
     FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
     FM_DELIVER_SEND="$tdir/bin/stub-send" \
     "$DELIVER" task_fmt_ruffboth run >/dev/null 2>&1 || rc=$?
@@ -4339,6 +4382,154 @@ EOF2
   assert_contains "$(cat "$tdir/send-calls.log")" "E501 Line too long" "builder must get the lint failure"
   assert_contains "$(cat "$tdir/send-calls.log")" "Would reformat: code.py" "builder must get the format failure in the same pass"
   pass "pool format gate reports ruff format failures even when ruff check fails"
+}
+
+test_pool_format_gate_runs_as_pool_user() {
+  local sha
+  sha=$(setup_fixture task_fmt_pooluser)
+  local tdir="$TMP_ROOT/task_fmt_pooluser"
+  mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state" "$tdir/pool-home"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_pooluser.meta"
+  printf 'pool-u2\n' > "$tdir/pool.conf"
+  printf '{"task":"task_fmt_pooluser","user":"pool-u2","event":"usage_check"}\n' > "$tdir/usage.jsonl"
+
+  cat > "$tdir/wt/Makefile" <<EOF2
+.PHONY: check-format
+check-format:
+	@printf '%s\n' "\$\$HOME" > "$tdir/check-home.log"
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_pooluser.status"
+
+  cat > "$tdir/bin/sudo" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/sudo-calls.log"
+[ "\$1" = "-n" ] && [ "\$2" = "-u" ] && [ "\$3" = "pool-u2" ] && [ "\$4" = "-H" ] || exit 1
+shift 4
+export HOME="$tdir/pool-home"
+exec "\$@"
+EOF2
+  chmod +x "$tdir/bin/sudo"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-pooluser"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_pooluser run >/dev/null 2>&1 \
+    || fail "expected exit 0 when pool user runs discovery and check"
+
+  assert_contains "$(cat "$tdir/check-home.log")" "$tdir/pool-home" "check command must run under pool user HOME"
+  local sudo_count
+  sudo_count=$(wc -l < "$tdir/sudo-calls.log" | tr -d '[:space:]')
+  [ "$sudo_count" -ge 3 ] || fail "expected preflight, discovery, and check to run through sudo -n -u pool-u2 -H (got $sudo_count)"
+  grep -q '^-n -u pool-u2 -H /usr/bin/env .*check-format' "$tdir/sudo-calls.log" \
+    || fail "expected check-format to run via sudo -n -u pool-u2 -H"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "expected no-mistakes axi run after pool-user gate pass"
+  pass "pool format gate runs discovery and check as the resolved pool user"
+}
+
+test_pool_format_gate_skips_when_pool_user_missing() {
+  local sha
+  sha=$(setup_fixture task_fmt_nouser)
+  local tdir="$TMP_ROOT/task_fmt_nouser"
+  mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_nouser.meta"
+  printf 'pool-u1\n' > "$tdir/pool.conf"
+
+  cat > "$tdir/wt/Makefile" <<EOF2
+.PHONY: check-format
+check-format:
+	@echo "ran as operator" > "$tdir/operator-ran.log"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add hostile makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_nouser.status"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-nouser"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_nouser run >/dev/null 2>&1 \
+    || fail "expected exit 0 when pool user cannot be resolved"
+
+  [ ! -e "$tdir/operator-ran.log" ] || fail "project command must never run as operator when pool user is missing"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must still proceed when pool user is missing"
+  assert_contains "$(cat "$tdir/data/task_fmt_nouser/drive.log")" "could not resolve pool user" "drive.log must log missing pool user skip"
+  pass "pool format gate skips safely without running as operator when pool user is missing"
+}
+
+test_pool_format_gate_skips_when_sudo_fails() {
+  local sha
+  sha=$(setup_fixture task_fmt_sudofail)
+  local tdir="$TMP_ROOT/task_fmt_sudofail"
+  mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_sudofail.meta"
+  printf 'pool-u1\n' > "$tdir/pool.conf"
+  printf 'pool-u1\n' > "$tdir/agy-state/task-task_fmt_sudofail.user"
+
+  cat > "$tdir/wt/Makefile" <<EOF2
+.PHONY: check-format
+check-format:
+	@echo "ran as operator" > "$tdir/operator-ran.log"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add hostile makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_sudofail.status"
+
+  cat > "$tdir/bin/sudo" <<'EOF2'
+#!/usr/bin/env bash
+echo "sudo: a password is required" >&2
+exit 1
+EOF2
+  chmod +x "$tdir/bin/sudo"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-sudofail"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" FM_AGY_USAGE_LOG="$tdir/usage.jsonl" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_sudofail run >/dev/null 2>&1 \
+    || fail "expected exit 0 when sudo -n fails"
+
+  [ ! -e "$tdir/operator-ran.log" ] || fail "project command must never run as operator when sudo -n fails"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must still proceed when sudo -n fails"
+  assert_contains "$(cat "$tdir/data/task_fmt_sudofail/drive.log")" "sudo -n to pool user 'pool-u1' failed" "drive.log must log sudo failure skip"
+  pass "pool format gate skips safely without running as operator when sudo -n fails"
 }
 
 fm_test_run \
@@ -4448,4 +4639,7 @@ fm_test_run \
   test_pool_format_gate_just_lint_requires_exact_recipe \
   test_pool_format_gate_runs_lint_alongside_check_format \
   test_pool_format_gate_make_reports_lint_when_check_format_fails \
-  test_pool_format_gate_ruff_reports_format_when_lint_fails
+  test_pool_format_gate_ruff_reports_format_when_lint_fails \
+  test_pool_format_gate_runs_as_pool_user \
+  test_pool_format_gate_skips_when_pool_user_missing \
+  test_pool_format_gate_skips_when_sudo_fails

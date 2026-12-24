@@ -43,6 +43,7 @@ FM_DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 FM_CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 DISPATCH_CONFIG="$FM_CONFIG/crew-dispatch.json"
 POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
+AGY_USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
 
 # Source shared Firstmate libraries
 # shellcheck disable=SC1091
@@ -443,78 +444,161 @@ pool_format_gate_opted_out() {
 FMT_CHECK_KIND=""
 FMT_CHECK_DESC=""
 FMT_MAKE_TARGETS=()
+
+valid_pool_task_user() {
+  local user="${1:-}" me
+  [[ -n "$user" && "$user" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  me=$(id -un 2>/dev/null || true)
+  [[ "$user" != "root" && "$user" != "$me" ]] || return 1
+  if [[ -f "$POOL_CONF" ]]; then
+    grep -Ev '^\s*(#|$)' "$POOL_CONF" 2>/dev/null | awk '{print $1}' | grep -qxF "$user" || return 1
+  fi
+  return 0
+}
+
+resolve_pool_task_user() {
+  local cand="" ufile="$AGY_STATE_DIR/task-${TASK}.user"
+  if [[ -f "$ufile" && ! -L "$ufile" && -r "$ufile" ]]; then
+    cand=$(head -n 1 "$ufile" 2>/dev/null | tr -d '[:space:]' || true)
+    if valid_pool_task_user "$cand"; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  fi
+
+  if [[ -f "$AGY_USAGE_LOG" && ! -L "$AGY_USAGE_LOG" && -r "$AGY_USAGE_LOG" ]] && command -v jq >/dev/null 2>&1; then
+    cand=$(jq -r --arg t "$TASK" 'select(.task == $t and (.user // "") != "") | .user' "$AGY_USAGE_LOG" 2>/dev/null | tail -n 1 || true)
+    if valid_pool_task_user "$cand"; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  fi
+
+  if [[ -f "$POOL_CONF" ]]; then
+    local my_uid pid uid comm
+    my_uid=$(id -u)
+    local -a roots=()
+    while read -r pid uid comm; do
+      [[ -n "$pid" ]] || continue
+      [[ "$uid" == "$my_uid" ]] || continue
+      [[ "$comm" == "agy" || "$comm" == "fm-agy-pool.sh" ]] || continue
+      if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
+         | grep -qxF -e "FM_TASK_ID=$TASK" -e "FM_AGY_TASK=$TASK"; then
+        roots+=("$pid")
+      fi
+    done < <(ps -eo pid=,uid=,comm= 2>/dev/null || true)
+    if (( ${#roots[@]} > 0 )); then
+      local root_list acct_list
+      root_list=$(IFS=,; printf '%s' "${roots[*]}")
+      acct_list=$(grep -Ev '^\s*(#|$)' "$POOL_CONF" 2>/dev/null | awk '{print $1}' | paste -sd, - || true)
+      if [[ -n "$acct_list" ]]; then
+        cand=$(ps -eo pid=,ppid=,user:64=,comm= 2>/dev/null | awk -v roots="$root_list" -v accts="$acct_list" '
+          BEGIN {
+            n = split(roots, r, ","); for (i = 1; i <= n; i++) if (r[i] != "") is_root[r[i]] = 1
+            m = split(accts, a, ","); for (i = 1; i <= m; i++) if (a[i] != "") is_acct[a[i]] = 1
+          }
+          { pid = $1; ppid[pid] = $2; user[pid] = $3; comm[pid] = $4; pids[++count] = pid }
+          END {
+            for (i = 1; i <= count; i++) {
+              p = pids[i]
+              if (is_root[p] || comm[p] != "agy" || !is_acct[user[p]]) continue
+              cur = ppid[p]
+              for (depth = 0; cur != "" && cur != 0 && depth < 16; depth++) {
+                if (is_root[cur]) { print user[p]; exit }
+                cur = ppid[cur]
+              }
+            }
+          }' || true)
+        if valid_pool_task_user "$cand"; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+      fi
+    fi
+  fi
+
+  return 1
+}
+
 discover_pool_format_check_cmd() {
+  local pool_user="$1" timeout_s="${2:-30}" discovered="" rc=0
   FMT_CHECK_KIND=""
   FMT_CHECK_DESC=""
   FMT_MAKE_TARGETS=()
-  if command -v make >/dev/null 2>&1 && { [[ -f "$WORKTREE/Makefile" || -f "$WORKTREE/GNUmakefile" || -f "$WORKTREE/makefile" ]]; }; then
-    local target
-    for target in check-format lint; do
-      if make -C "$WORKTREE" -n "$target" >/dev/null 2>&1; then
-        FMT_MAKE_TARGETS+=("$target")
+  discovered=$(
+    # shellcheck disable=SC2016  # $1 and $wt expand inside the pool-user bash
+    fm_run_timed "$timeout_s" sudo -n -u "$pool_user" -H /usr/bin/env PATH="$PATH" bash -c '
+      wt="$1"
+      if command -v make >/dev/null 2>&1 && { [ -f "$wt/Makefile" ] || [ -f "$wt/GNUmakefile" ] || [ -f "$wt/makefile" ]; }; then
+        targets=""
+        for target in check-format lint; do
+          if make -C "$wt" -n "$target" >/dev/null 2>&1; then
+            targets="${targets:+$targets }$target"
+          fi
+        done
+        if [ -n "$targets" ]; then
+          printf "%s\n" "make|make $targets|$targets"
+          exit 0
+        fi
       fi
-    done
-    if (( ${#FMT_MAKE_TARGETS[@]} > 0 )); then
-      FMT_CHECK_KIND="make"
-      FMT_CHECK_DESC="make ${FMT_MAKE_TARGETS[*]}"
-      return 0
+      if command -v just >/dev/null 2>&1 && { [ -f "$wt/justfile" ] || [ -f "$wt/Justfile" ] || [ -f "$wt/.justfile" ]; }; then
+        if ( cd "$wt" && just --show lint >/dev/null 2>&1 ); then
+          printf "%s\n" "just-lint|just lint"
+          exit 0
+        fi
+      fi
+      if { [ -f "$wt/.pre-commit-config.yaml" ] || [ -f "$wt/.pre-commit-config.yml" ]; } && command -v pre-commit >/dev/null 2>&1; then
+        printf "%s\n" "pre-commit|pre-commit run --all-files"
+        exit 0
+      fi
+      if { [ -f "$wt/ruff.toml" ] || [ -f "$wt/.ruff.toml" ] || { [ -f "$wt/pyproject.toml" ] && grep -Eq "^\[tool\.ruff(\.|])" "$wt/pyproject.toml"; }; } && command -v ruff >/dev/null 2>&1; then
+        printf "%s\n" "ruff|ruff check . && ruff format --check ."
+        exit 0
+      fi
+      if { [ -f "$wt/.prettierrc" ] || [ -f "$wt/.prettierrc.json" ] || [ -f "$wt/.prettierrc.yml" ] || [ -f "$wt/.prettierrc.yaml" ] || [ -f "$wt/.prettierrc.json5" ] || [ -f "$wt/.prettierrc.js" ] || [ -f "$wt/.prettierrc.cjs" ] || [ -f "$wt/.prettierrc.mjs" ] || [ -f "$wt/prettier.config.js" ] || [ -f "$wt/prettier.config.cjs" ] || [ -f "$wt/prettier.config.mjs" ] || { [ -f "$wt/package.json" ] && grep -q "\"prettier\"" "$wt/package.json"; }; } && command -v prettier >/dev/null 2>&1; then
+        printf "%s\n" "prettier|prettier --check ."
+        exit 0
+      fi
+      exit 0
+    ' _ "$WORKTREE" </dev/null 2>/dev/null
+  ) || rc=$?
+  [[ "$rc" -eq 0 ]] || return "$rc"
+  if [[ "$discovered" == *"|"* ]]; then
+    FMT_CHECK_KIND="${discovered%%|*}"
+    local rest="${discovered#*|}"
+    if [[ "$rest" == *"|"* ]]; then
+      FMT_CHECK_DESC="${rest%%|*}"
+      read -r -a FMT_MAKE_TARGETS <<< "${rest#*|}"
+    else
+      FMT_CHECK_DESC="$rest"
     fi
-  fi
-  if command -v just >/dev/null 2>&1 && { [[ -f "$WORKTREE/justfile" || -f "$WORKTREE/Justfile" || -f "$WORKTREE/.justfile" ]]; }; then
-    if ( cd "$WORKTREE" && just --show lint >/dev/null 2>&1 ); then
-      FMT_CHECK_KIND="just-lint"
-      FMT_CHECK_DESC="just lint"
-      return 0
-    fi
-  fi
-  if [[ -f "$WORKTREE/.pre-commit-config.yaml" || -f "$WORKTREE/.pre-commit-config.yml" ]] && command -v pre-commit >/dev/null 2>&1; then
-    FMT_CHECK_KIND="pre-commit"
-    FMT_CHECK_DESC="pre-commit run --all-files"
-    return 0
-  fi
-  if { [[ -f "$WORKTREE/ruff.toml" || -f "$WORKTREE/.ruff.toml" ]] || { [[ -f "$WORKTREE/pyproject.toml" ]] && grep -Eq '^\[tool\.ruff(\.|])' "$WORKTREE/pyproject.toml"; }; } && command -v ruff >/dev/null 2>&1; then
-    FMT_CHECK_KIND="ruff"
-    FMT_CHECK_DESC="ruff check . && ruff format --check ."
-    return 0
-  fi
-  if { [[ -f "$WORKTREE/.prettierrc" || -f "$WORKTREE/.prettierrc.json" || -f "$WORKTREE/.prettierrc.yml" || -f "$WORKTREE/.prettierrc.yaml" || -f "$WORKTREE/.prettierrc.json5" || -f "$WORKTREE/.prettierrc.js" || -f "$WORKTREE/.prettierrc.cjs" || -f "$WORKTREE/.prettierrc.mjs" || -f "$WORKTREE/prettier.config.js" || -f "$WORKTREE/prettier.config.cjs" || -f "$WORKTREE/prettier.config.mjs" ]] || { [[ -f "$WORKTREE/package.json" ]] && grep -q '"prettier"' "$WORKTREE/package.json"; }; } && command -v prettier >/dev/null 2>&1; then
-    FMT_CHECK_KIND="prettier"
-    FMT_CHECK_DESC="prettier --check ."
-    return 0
   fi
   return 0
 }
 
 run_pool_format_check_cmd() {
-  local timeout_s="$1"
+  local timeout_s="$1" pool_user="$2" cmd_str=""
+  # shellcheck disable=SC2016  # $1 expands inside the pool-user bash
   case "$FMT_CHECK_KIND" in
     make)
-      fm_run_timed "$timeout_s" make -k -C "$WORKTREE" "${FMT_MAKE_TARGETS[@]}"
+      local targets_quoted="" t
+      for t in "${FMT_MAKE_TARGETS[@]}"; do
+        targets_quoted+=" $(printf '%q' "$t")"
+      done
+      cmd_str="make -k -C \"\$1\"$targets_quoted"
       ;;
-    just-lint)
-      # shellcheck disable=SC2016  # $1 expands inside the inner bash
-      fm_run_timed "$timeout_s" bash -c 'cd "$1" && exec just lint' _ "$WORKTREE"
-      ;;
-    pre-commit)
-      # shellcheck disable=SC2016  # $1 expands inside the inner bash
-      fm_run_timed "$timeout_s" bash -c 'cd "$1" && exec pre-commit run --all-files' _ "$WORKTREE"
-      ;;
-    ruff)
-      # shellcheck disable=SC2016  # $1 expands inside the inner bash
-      fm_run_timed "$timeout_s" bash -c 'cd "$1" || exit 1; lint_rc=0; fmt_rc=0; ruff check . || lint_rc=$?; ruff format --check . || fmt_rc=$?; exit $(( lint_rc ? lint_rc : fmt_rc ))' _ "$WORKTREE"
-      ;;
-    prettier)
-      # shellcheck disable=SC2016  # $1 expands inside the inner bash
-      fm_run_timed "$timeout_s" bash -c 'cd "$1" && exec prettier --check .' _ "$WORKTREE"
-      ;;
-    *)
-      return 0
-      ;;
+    just-lint)         cmd_str='cd "$1" && exec just lint' ;;
+    pre-commit)        cmd_str='cd "$1" && exec pre-commit run --all-files' ;;
+    ruff)              cmd_str='cd "$1" || exit 1; lint_rc=0; fmt_rc=0; ruff check . || lint_rc=$?; ruff format --check . || fmt_rc=$?; exit $(( lint_rc ? lint_rc : fmt_rc ))' ;;
+    prettier)          cmd_str='cd "$1" && exec prettier --check .' ;;
+    *)                 return 0 ;;
   esac
+  # shellcheck disable=SC2016  # $1 expands inside the pool-user bash
+  fm_run_timed "$timeout_s" sudo -n -u "$pool_user" -H /usr/bin/env PATH="$PATH" bash -c "$cmd_str" _ "$WORKTREE" </dev/null
 }
 
 run_pool_builder_format_gate() {
-  local builder opt_rc=0
+  local builder opt_rc=0 pool_user="" disc_rc=0
   builder=$(grep -E '^builder=' "$META_FILE" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
   [[ "$builder" == pool ]] || return 0
 
@@ -526,18 +610,35 @@ run_pool_builder_format_gate() {
     return 1
   fi
 
-  discover_pool_format_check_cmd
-  if [[ -z "$FMT_CHECK_KIND" ]]; then
-    dlog_note "$DRIVE_LOG" "format/lint gate: no declared format/lint check in $WORKTREE; skipping"
+  pool_user=$(resolve_pool_task_user || true)
+  if [[ -z "$pool_user" ]]; then
+    dlog_note "$DRIVE_LOG" "format/lint gate: skipped (could not resolve pool user for task '$TASK'; running nothing as operator)"
+    return 0
+  fi
+
+  if ! command -v sudo >/dev/null 2>&1 || ! fm_run_timed 10 sudo -n -u "$pool_user" -H /usr/bin/env true </dev/null >/dev/null 2>&1; then
+    dlog_note "$DRIVE_LOG" "format/lint gate: skipped (sudo -n to pool user '$pool_user' failed; running nothing as operator)"
     return 0
   fi
 
   local timeout_s="${FM_DELIVER_FORMAT_TIMEOUT:-120}"
   [[ "$timeout_s" =~ ^[1-9][0-9]*$ ]] || timeout_s=120
+  local disc_timeout_s="${FM_DELIVER_FORMAT_DISCOVERY_TIMEOUT:-$timeout_s}"
+  [[ "$disc_timeout_s" =~ ^[1-9][0-9]*$ ]] || disc_timeout_s="$timeout_s"
+
+  discover_pool_format_check_cmd "$pool_user" "$disc_timeout_s" || disc_rc=$?
+  if [[ "$disc_rc" -ne 0 ]]; then
+    dlog_note "$DRIVE_LOG" "format/lint gate: skipped (discovery as pool user '$pool_user' failed with exit $disc_rc; running nothing as operator)"
+    return 0
+  fi
+  if [[ -z "$FMT_CHECK_KIND" ]]; then
+    dlog_note "$DRIVE_LOG" "format/lint gate: no declared format/lint check in $WORKTREE; skipping"
+    return 0
+  fi
 
   local out_file rc=0
   out_file=$(mktemp)
-  run_pool_format_check_cmd "$timeout_s" >"$out_file" 2>&1 || rc=$?
+  run_pool_format_check_cmd "$timeout_s" "$pool_user" >"$out_file" 2>&1 || rc=$?
 
   local dirty=""
   if [[ "$rc" -eq 0 ]]; then
