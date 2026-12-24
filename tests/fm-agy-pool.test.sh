@@ -1392,14 +1392,18 @@ exit 0
 EOF
   chmod +x "$fx/bin/"*
   : > "$lock"
-  flock -x "$lock" bash -c ": > '$fx/ready'; sleep 2; : > '$fx/clean-done'" &
+  # Hold the cleanup lock until the launcher reports it is waiting (bounded),
+  # rather than for a fixed time the launcher may not reach the lock within.
+  : > "$fx/out"
+  flock -x "$lock" bash -c ": > '$fx/ready'; for _ in \$(seq 1200); do grep -q 'Waiting for cache cleanup' '$fx/out' 2>/dev/null && break; sleep 0.1; done; : > '$fx/clean-done'" &
   local holder=$! i=0
   while [[ ! -e "$fx/ready" ]] && (( i < 50 )); do sleep 0.1; i=$((i + 1)); done
   local rc=0 out
-  out=$(env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
+  env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
     AGY_BIN="$fx/bin/agy" FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
     FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 \
-    "$POOL" --model gemini-4-neon-high -p hello 2>&1 </dev/null) || rc=$?
+    "$POOL" --model gemini-4-neon-high -p hello > "$fx/out" 2>&1 </dev/null || rc=$?
+  out=$(cat "$fx/out")
   wait "$holder" 2>/dev/null
   [ "$rc" -eq 0 ] || { fail "launch must succeed after cleanup releases the account, got $rc: $out"; return; }
   case "$out" in *"Waiting for cache cleanup on 'gpro1'"*) ;; *) fail "launch must report waiting for cleanup: $out"; return ;; esac
