@@ -29,6 +29,16 @@ unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT
 HOME="$TMP_ROOT/poolhome" exec "\$@"
 EOF
 chmod +x "$TMP_ROOT/bin/stubsudo"
+# Stub crontab: stores lines in $TMP_ROOT/crontab.txt
+cat > "$TMP_ROOT/bin/stubcrontab" <<EOF
+#!/usr/bin/env bash
+case "\${1:-}" in
+  -l) [ -f "$TMP_ROOT/crontab.txt" ] && cat "$TMP_ROOT/crontab.txt" || exit 1 ;;
+  -) cat > "$TMP_ROOT/crontab.txt" ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$TMP_ROOT/bin/stubcrontab"
 # Stub gh: "auth status" succeeds only while the marker file exists.
 cat > "$TMP_ROOT/bin/gh" <<EOF
 #!/usr/bin/env bash
@@ -46,6 +56,8 @@ run_setup() {
     FM_NM_WORKTREES="$TMP_ROOT/nm/worktrees" FM_NM_CONFIG="$TMP_ROOT/nm/config.yaml" \
     FM_AGY_USAGE_LOG="$TMP_ROOT/usage.jsonl" FM_AGY_STATE_DIR="$TMP_ROOT/state" \
     FM_GH_CONFIG_DIR="$TMP_ROOT/gh" FM_GH_BIN="$TMP_ROOT/bin/gh" HOME="$TMP_ROOT/ophome" \
+    FM_CRONTAB_BIN="$TMP_ROOT/bin/stubcrontab" \
+    FM_AGY_POOL_CACHE_ROOT="${CACHE_ROOT:-$TMP_ROOT/absent-disk/fm-pool-cache}" \
     FM_SETUP_SUDO="${SUDOCMD:-$TMP_ROOT/bin/stubsudo}" bash "$SETUP" "$@" 2>&1
 }
 
@@ -304,4 +316,76 @@ EOF
   pass "setup check reports missing FQD reporter hook using /usr/bin/test only"
 }
 
-fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access test_apply_removes_operator_github_credential_from_pool_accounts test_projects_step_keeps_hooks_config_and_working_tree_operator_only test_projects_step_prepares_worktrees_and_strips_top_level_entries test_setup_check_reports_missing_fqd_reporter_hook_using_test_only
+test_pool_cache_skips_when_root_parent_missing() {
+  local out rc
+  out=$(run_setup check); rc=$?
+  grep -q "ok      pool cache root parent .* not present; cache relocation skipped" <<<"$out" || { fail "missing root parent did not skip cleanly: $out"; return; }
+  pass "pool cache step skips cleanly when root disk parent is absent"
+}
+
+test_pool_cache_check_apply_migrate_and_idempotency() {
+  local disk="$TMP_ROOT/disk1" out rc
+  mkdir -p "$disk" "$TMP_ROOT/poolhome/go/pkg/mod/pkg1" "$TMP_ROOT/poolhome/.cache/go-build" \
+    "$TMP_ROOT/poolhome/.m2/repository" "$TMP_ROOT/poolhome/.cache/ms-playwright/chromium" "$TMP_ROOT/poolhome/.npm/_cacache"
+  printf 'mod\n' > "$TMP_ROOT/poolhome/go/pkg/mod/pkg1/a.txt"
+  chmod 0444 "$TMP_ROOT/poolhome/go/pkg/mod/pkg1/a.txt"
+  printf 'pw\n' > "$TMP_ROOT/poolhome/.cache/ms-playwright/chromium/bin"
+  printf 'npm\n' > "$TMP_ROOT/poolhome/.npm/_cacache/x"
+
+  out=$(CACHE_ROOT="$disk/fm-pool-cache" run_setup check); rc=$?
+  [[ $rc -eq 1 ]] || { fail "check should fail when cache root/config missing (rc=$rc): $out"; return; }
+  grep -q "MISSING pool cache root $disk/fm-pool-cache does not exist" <<<"$out" || { fail "missing cache root not reported: $out"; return; }
+
+  out=$(CACHE_ROOT="$disk/fm-pool-cache" run_setup apply); rc=$?
+  [[ $rc -eq 0 ]] || { fail "apply failed (rc=$rc): $out"; return; }
+  grep -q "fixed   created pool cache root $disk/fm-pool-cache" <<<"$out" || { fail "cache root creation not reported: $out"; return; }
+  grep -q "fixed   configured pool caches for $ME -> $disk/fm-pool-cache/$ME" <<<"$out" || { fail "cache config not reported: $out"; return; }
+  grep -q "fixed   installed pool cache cleanup cron job (6h)" <<<"$out" || { fail "cron install not reported: $out"; return; }
+
+  [[ -f "$disk/fm-pool-cache/$ME/go-pkg-mod/pkg1/a.txt" ]] || { fail "go mod cache not migrated"; return; }
+  [[ ! -e "$TMP_ROOT/poolhome/go/pkg/mod" ]] || { fail "old go/pkg/mod still present"; return; }
+  [[ -L "$TMP_ROOT/poolhome/.cache/ms-playwright" ]] || { fail "ms-playwright is not a symlink"; return; }
+  [[ "$(readlink "$TMP_ROOT/poolhome/.cache/ms-playwright")" == "$disk/fm-pool-cache/$ME/ms-playwright" ]] || { fail "ms-playwright symlink target wrong"; return; }
+  [[ -f "$disk/fm-pool-cache/$ME/ms-playwright/chromium/bin" ]] || { fail "ms-playwright cache not migrated"; return; }
+  grep -Fxq "GOMODCACHE=$disk/fm-pool-cache/$ME/go-pkg-mod" "$TMP_ROOT/poolhome/.config/go/env" || { fail "GOMODCACHE missing in go env"; return; }
+  grep -Fxq "GOCACHE=$disk/fm-pool-cache/$ME/go-build" "$TMP_ROOT/poolhome/.config/go/env" || { fail "GOCACHE missing in go env"; return; }
+  grep -Fxq "cache=$disk/fm-pool-cache/$ME/npm" "$TMP_ROOT/poolhome/.npmrc" || { fail "cache missing in .npmrc"; return; }
+  grep -Fq "<localRepository>$disk/fm-pool-cache/$ME/m2-repository</localRepository>" "$TMP_ROOT/poolhome/.m2/settings.xml" || { fail "localRepository missing in settings.xml"; return; }
+  grep -q "^0 \*/6 \* \* \* " "$TMP_ROOT/crontab.txt" || { fail "6h cron entry missing"; return; }
+
+  out=$(CACHE_ROOT="$disk/fm-pool-cache" run_setup apply)
+  grep -q '^fixed' <<<"$out" && { fail "second apply changed things: $out"; return; }
+  out=$(CACHE_ROOT="$disk/fm-pool-cache" run_setup check); rc=$?
+  [[ $rc -eq 0 ]] || { fail "check after apply failed (rc=$rc): $out"; return; }
+  pass "pool cache check/apply migrates caches, sets configs/symlinks, and is idempotent"
+}
+
+test_pool_cache_config_interval_and_disable() {
+  local cfg="$TMP_ROOT/cfg2" disk="$TMP_ROOT/disk2" out rc
+  mkdir -p "$cfg" "$disk"
+  cat > "$cfg/agy-pool-cache" <<EOF
+enabled=on
+root=$disk/custom-cache
+interval=12h
+EOF
+  out=$(FM_CONFIG_OVERRIDE="$cfg" CACHE_ROOT="" FM_AGY_POOL_CACHE_ROOT="" run_setup apply); rc=$?
+  [[ $rc -eq 0 ]] || { fail "apply with custom config failed (rc=$rc): $out"; return; }
+  grep -q "^0 \*/12 \* \* \* " "$TMP_ROOT/crontab.txt" || { fail "12h cron entry missing"; return; }
+
+  cat > "$cfg/agy-pool-cache" <<EOF
+enabled=off
+root=$disk/custom-cache
+interval=12h
+EOF
+  out=$(FM_CONFIG_OVERRIDE="$cfg" CACHE_ROOT="" FM_AGY_POOL_CACHE_ROOT="" run_setup check); rc=$?
+  [[ $rc -eq 1 ]] || { fail "check should fail when cron still installed while disabled (rc=$rc): $out"; return; }
+  grep -q "MISSING pool cache cleanup cron job still installed while disabled" <<<"$out" || { fail "disabled cron drift not reported: $out"; return; }
+  out=$(FM_CONFIG_OVERRIDE="$cfg" CACHE_ROOT="" FM_AGY_POOL_CACHE_ROOT="" run_setup apply); rc=$?
+  [[ $rc -eq 0 ]] || { fail "apply when disabled failed (rc=$rc): $out"; return; }
+  grep -q "fixed   removed pool cache cleanup cron job (disabled)" <<<"$out" || { fail "cron removal not reported: $out"; return; }
+  out=$(FM_CONFIG_OVERRIDE="$cfg" CACHE_ROOT="" FM_AGY_POOL_CACHE_ROOT="" run_setup check); rc=$?
+  [[ $rc -eq 0 ]] || { fail "check after disable failed (rc=$rc): $out"; return; }
+  pass "pool cache config supports custom root, interval, and on/off switch"
+}
+
+fm_test_run test_check_is_read_only_and_reports_missing test_apply_is_idempotent_and_check_then_passes test_root_steps_print_commands test_nm_config_never_edited test_unreachable_ancestor_is_not_reported_ok test_operator_push_credentials_are_checked test_operator_cache_only_helper_is_rejected test_operator_store_helper_with_github_entry_is_accepted test_projects_step_checks_and_applies_clone_access test_apply_removes_operator_github_credential_from_pool_accounts test_projects_step_keeps_hooks_config_and_working_tree_operator_only test_projects_step_prepares_worktrees_and_strips_top_level_entries test_setup_check_reports_missing_fqd_reporter_hook_using_test_only test_pool_cache_skips_when_root_parent_missing test_pool_cache_check_apply_migrate_and_idempotency test_pool_cache_config_interval_and_disable

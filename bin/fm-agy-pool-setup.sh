@@ -43,6 +43,13 @@
 #   6. fqd-reporter when the FQD quota reporter is installed, each pool
 #                account has a non-empty ~/.gemini/config/hooks.json
 #                (check only; provision installs it).
+#   7. pool-cache points each pool account's rebuildable caches (Go mod/build,
+#                Maven, Playwright, npm) at per-account directories under the
+#                configured second-disk root (default /mnt/hdd-storage/fm-pool-cache/<user>)
+#                via tool config and symlinks, migrating or dropping old caches.
+#                Skips cleanly when the cache root's parent disk is absent.
+#   8. cache-cron installs the periodic user crontab entry (default 6h) for
+#                bin/fm-agy-pool-cache-clean.sh, or removes it when disabled.
 #
 # Environment overrides (tests and non-default homes):
 #   POOL_CONF                       pool account list
@@ -54,9 +61,13 @@
 #                                   (default /var/lib/firstmate/agy-pool)
 #   FM_AGY_FQD_REPORTER_BIN         FQD quota reporter
 #                                   (default /usr/local/bin/fqd-quota-reporter.mjs)
-#   FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE, FM_PROJECTS_OVERRIDE
-#                                   this home and the state/, data/, and
-#                                   projects/ directories the steps grant
+#   FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE, FM_PROJECTS_OVERRIDE,
+#   FM_CONFIG_OVERRIDE              this home and its state/, data/, projects/,
+#                                   and config/ directories
+#   FM_AGY_POOL_CACHE_CONF, FM_AGY_POOL_CACHE_ENABLED,
+#   FM_AGY_POOL_CACHE_ROOT, FM_AGY_POOL_CACHE_INTERVAL
+#                                   pool cache relocation and cleanup overrides
+#   FM_CRONTAB_BIN                  crontab binary override (for tests)
 #   FM_GH_CONFIG_DIR, FM_GH_BIN     operator gh config dir and binary
 #   FM_SETUP_SUDO                   privilege prefix for per-account commands
 #                                   (default "sudo -n"); "none" disables them
@@ -68,6 +79,8 @@ SETUP_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$SETUP_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-agy-pool-state-lib.sh
 . "$SETUP_DIR/fm-agy-pool-state-lib.sh"
+# shellcheck source=bin/fm-agy-pool-cache-lib.sh
+. "$SETUP_DIR/fm-agy-pool-cache-lib.sh"
 
 MODE=check
 case "${1:-}" in
@@ -88,6 +101,8 @@ FQD_REPORTER_BIN="${FM_AGY_FQD_REPORTER_BIN:-/usr/local/bin/fqd-quota-reporter.m
 FM_HOME_DIR="${FM_HOME:-$(cd "$SETUP_DIR/.." && pwd)}"
 FM_STATE_DIR="${FM_STATE_OVERRIDE:-$FM_HOME_DIR/state}"
 FM_DATA_DIR="${FM_DATA_OVERRIDE:-$FM_HOME_DIR/data}"
+FM_CONFIG_DIR="${FM_CONFIG_OVERRIDE:-$FM_HOME_DIR/config}"
+CRONTAB_BIN="${FM_CRONTAB_BIN:-$(command -v crontab 2>/dev/null || true)}"
 GH_CONFIG_DIR="${FM_GH_CONFIG_DIR:-${GH_CONFIG_DIR:-$HOME/.config/gh}}"
 GH_BIN="${FM_GH_BIN:-$(command -v gh 2>/dev/null || echo gh)}"
 SUDO_PREFIX="${FM_SETUP_SUDO:-sudo -n}"
@@ -460,6 +475,254 @@ step_fqd_reporter() {
   done
 }
 
+# --- 7. per-account rebuildable caches on second disk ------------------------
+FM_CACHE_CFG_LOADED=0
+ensure_cache_config() {
+  if (( FM_CACHE_CFG_LOADED )); then
+    return 0
+  fi
+  if ! fm_agy_pool_cache_load_config "$FM_CONFIG_DIR"; then
+    return 1
+  fi
+  FM_CACHE_CFG_LOADED=1
+  return 0
+}
+
+# shellcheck disable=SC2016
+_pool_cache_user_check_sh='
+h=$1 uc=$2
+ok_flag=1
+go_env="$h/.config/go/env"
+grep -Fxq "GOMODCACHE=$uc/go-pkg-mod" "$go_env" 2>/dev/null || ok_flag=0
+grep -Fxq "GOCACHE=$uc/go-build" "$go_env" 2>/dev/null || ok_flag=0
+grep -Fxq "cache=$uc/npm" "$h/.npmrc" 2>/dev/null || ok_flag=0
+grep -Fq "<localRepository>$uc/m2-repository</localRepository>" "$h/.m2/settings.xml" 2>/dev/null || ok_flag=0
+pw="$h/.cache/ms-playwright"
+if [ ! -L "$pw" ] || [ "$(readlink "$pw" 2>/dev/null)" != "$uc/ms-playwright" ]; then
+  ok_flag=0
+fi
+for old in "$h/go/pkg/mod" "$h/.cache/go-build" "$h/.m2/repository" "$h/.npm"; do
+  if [ -d "$old" ] && [ ! -L "$old" ]; then
+    ok_flag=0
+  fi
+done
+[ "$ok_flag" -eq 1 ]
+'
+
+# shellcheck disable=SC2016
+_pool_cache_user_apply_sh='
+set -e
+h=$1 uc=$2
+migrate_or_drop() {
+  src=$1 dst=$2
+  [ -d "$src" ] && [ ! -L "$src" ] || return 0
+  mkdir -p "$dst"
+  if [ -z "$(find "$dst" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    for item in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+      [ -e "$item" ] || [ -L "$item" ] || continue
+      mv "$item" "$dst/" 2>/dev/null || true
+    done
+  fi
+  chmod -R u+rwX "$src" 2>/dev/null || true
+  rm -rf "$src"
+}
+upsert_kv() {
+  file=$1 key=$2 val=$3
+  mkdir -p "${file%/*}"
+  tmp="${file}.tmp.$$"
+  if [ -f "$file" ]; then
+    grep -Ev "^${key}=" "$file" > "$tmp" 2>/dev/null || true
+  else
+    : > "$tmp"
+  fi
+  printf "%s=%s\n" "$key" "$val" >> "$tmp"
+  mv "$tmp" "$file"
+}
+
+migrate_or_drop "$h/go/pkg/mod" "$uc/go-pkg-mod"
+migrate_or_drop "$h/.cache/go-build" "$uc/go-build"
+migrate_or_drop "$h/.m2/repository" "$uc/m2-repository"
+migrate_or_drop "$h/.npm" "$uc/npm"
+if [ -d "$h/.cache/ms-playwright" ] && [ ! -L "$h/.cache/ms-playwright" ]; then
+  migrate_or_drop "$h/.cache/ms-playwright" "$uc/ms-playwright"
+fi
+
+upsert_kv "$h/.config/go/env" "GOMODCACHE" "$uc/go-pkg-mod"
+upsert_kv "$h/.config/go/env" "GOCACHE" "$uc/go-build"
+upsert_kv "$h/.npmrc" "cache" "$uc/npm"
+
+m2_xml="$h/.m2/settings.xml"
+mkdir -p "$h/.m2"
+if [ ! -f "$m2_xml" ]; then
+  printf "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">\n  <localRepository>%s/m2-repository</localRepository>\n</settings>\n" "$uc" > "$m2_xml"
+elif grep -Fq "<localRepository>" "$m2_xml"; then
+  tmp="${m2_xml}.tmp.$$"
+  sed "s|<localRepository>[^<]*</localRepository>|<localRepository>${uc}/m2-repository</localRepository>|" "$m2_xml" > "$tmp"
+  mv "$tmp" "$m2_xml"
+elif grep -Fq "</settings>" "$m2_xml"; then
+  tmp="${m2_xml}.tmp.$$"
+  awk -v repo="${uc}/m2-repository" "{ if (\$0 ~ /<\/settings>/) print \"  <localRepository>\" repo \"</localRepository>\"; print }" "$m2_xml" > "$tmp"
+  mv "$tmp" "$m2_xml"
+else
+  printf "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">\n  <localRepository>%s/m2-repository</localRepository>\n</settings>\n" "$uc" > "$m2_xml"
+fi
+
+mkdir -p "$h/.cache"
+ln -sfn "$uc/ms-playwright" "$h/.cache/ms-playwright"
+'
+
+_run_cache_sh() {
+  local u=$1 user_home=$2 script=$3 user_cache=$4
+  if [[ "$u" != "$OPERATOR" ]]; then
+    # shellcheck disable=SC2016
+    run_as "$u" /usr/bin/env "HOME=$user_home" sh -c "$script" _ "$user_home" "$user_cache"
+  else
+    # Single-quoted $HOME is expanded inside run_as after sudo/stubsudo sets HOME.
+    # shellcheck disable=SC2016
+    run_as "$u" /usr/bin/env sh -c 'script=$1; shift; sh -c "$script" _ "$HOME" "$@"' _ "$script" "$user_cache"
+  fi
+}
+
+step_pool_cache() {
+  if ! ensure_cache_config; then
+    miss "invalid agy-pool-cache configuration in $FM_CONFIG_DIR"
+    return
+  fi
+  if [[ "$FM_CACHE_ENABLED" == off ]]; then
+    ok "pool cache relocation disabled (config/agy-pool-cache)"
+    return
+  fi
+  local root_parent
+  root_parent=$(dirname "$FM_CACHE_ROOT")
+  if [[ ! -d "$FM_CACHE_ROOT" && ! -d "$root_parent" ]]; then
+    ok "pool cache root parent $root_parent not present; cache relocation skipped"
+    return
+  fi
+  if [[ ! -d "$FM_CACHE_ROOT" ]]; then
+    if [[ $MODE == apply ]]; then
+      if mkdir -p "$FM_CACHE_ROOT" 2>/dev/null && chmod 0755 "$FM_CACHE_ROOT" 2>/dev/null; then
+        fixed "created pool cache root $FM_CACHE_ROOT"
+      else
+        need_root "cannot create pool cache root $FM_CACHE_ROOT" "sudo install -d -m 0755 -o '$OPERATOR' '$FM_CACHE_ROOT'"
+        return
+      fi
+    else
+      miss "pool cache root $FM_CACHE_ROOT does not exist"
+      return
+    fi
+  fi
+
+  local u user_home user_cache sub d acl_ok rc
+  for u in "${POOL_USERS[@]}"; do
+    id "$u" >/dev/null 2>&1 || continue
+    user_home=$(getent passwd "$u" 2>/dev/null | cut -d: -f6 || true)
+    [[ -n "$user_home" ]] || user_home="/home/$u"
+    user_cache="$FM_CACHE_ROOT/$u"
+
+    acl_ok=1
+    for d in "$user_cache" $(while IFS= read -r sub; do printf '%s/%s\n' "$user_cache" "$sub"; done < <(fm_agy_pool_cache_subdirs)); do
+      if [[ ! -d "$d" ]] || ! has_acl "$d" "^user:${u}:rwx" || ! has_acl "$d" "^default:user:${u}:rwx" || has_acl "$d" "^other::[^-]"; then
+        acl_ok=0
+        break
+      fi
+    done
+
+    if [[ $acl_ok -eq 1 ]]; then
+      ok "pool cache directory and ACLs for $u at $user_cache"
+    elif [[ $MODE == apply ]]; then
+      local dir_fail=0
+      for d in "$user_cache" $(while IFS= read -r sub; do printf '%s/%s\n' "$user_cache" "$sub"; done < <(fm_agy_pool_cache_subdirs)); do
+        mkdir -p "$d" 2>/dev/null || { dir_fail=1; break; }
+        setfacl -m "u:${u}:rwx,u:${OPERATOR}:rwx,g::---,o::---,d:u:${u}:rwx,d:u:${OPERATOR}:rwx,d:g::---,d:o::---" "$d" 2>/dev/null || { dir_fail=1; break; }
+      done
+      if [[ $dir_fail -eq 0 ]]; then
+        fixed "pool cache directory and ACLs for $u at $user_cache"
+      else
+        need_root "cannot prepare pool cache directory $user_cache" "sudo mkdir -p '$user_cache' && sudo setfacl -R -m u:${u}:rwx,u:${OPERATOR}:rwx,g::---,o::---,d:u:${u}:rwx,d:u:${OPERATOR}:rwx,d:g::---,d:o::--- '$user_cache'"
+        continue
+      fi
+    else
+      miss "pool cache directory or ACLs missing for $u at $user_cache"
+    fi
+
+    _run_cache_sh "$u" "$user_home" "$_pool_cache_user_check_sh" "$user_cache" 2>/dev/null; rc=$?
+    if [[ $rc -eq 127 ]]; then
+      if [[ $MODE == apply ]]; then
+        need_root "cannot configure caches inside $user_home for $u" "sudo -u $u /usr/bin/env sh -c '...'"
+      else
+        miss "pool cache config for $u not inspected (cannot inspect without sudo)"
+      fi
+    elif [[ $rc -eq 0 ]]; then
+      ok "pool cache config and symlinks for $u"
+    elif [[ $MODE == apply ]]; then
+      if _run_cache_sh "$u" "$user_home" "$_pool_cache_user_apply_sh" "$user_cache" 2>/dev/null; then
+        fixed "configured pool caches for $u -> $user_cache"
+      else
+        miss "failed to configure pool caches for $u"
+      fi
+    else
+      miss "pool cache config or un-migrated caches drifted for $u"
+    fi
+  done
+}
+
+# --- 8. periodic idle pool cache cleanup cron --------------------------------
+step_cache_cron() {
+  if ! ensure_cache_config; then
+    return
+  fi
+  local tag="$FM_AGY_POOL_CACHE_CRON_TAG"
+  if [[ -z "$CRONTAB_BIN" || ! -x "$CRONTAB_BIN" ]]; then
+    if [[ "$FM_CACHE_ENABLED" == off ]]; then
+      ok "pool cache cleanup cron skipped (disabled)"
+    else
+      miss "crontab command not found; cannot manage pool cache cleanup schedule"
+    fi
+    return
+  fi
+  local cur
+  cur=$("$CRONTAB_BIN" -l 2>/dev/null || true)
+  if [[ "$FM_CACHE_ENABLED" == off ]]; then
+    if grep -Fq "$tag" <<<"$cur"; then
+      if [[ $MODE == apply ]]; then
+        local filtered
+        filtered=$(grep -Fv "$tag" <<<"$cur" || true)
+        if printf '%s\n' "$filtered" | sed '/^$/N;/^\n$/D' | "$CRONTAB_BIN" - 2>/dev/null; then
+          fixed "removed pool cache cleanup cron job (disabled)"
+        else
+          miss "failed to remove pool cache cleanup cron job"
+        fi
+      else
+        miss "pool cache cleanup cron job still installed while disabled"
+      fi
+    else
+      ok "pool cache cleanup cron job not installed (disabled)"
+    fi
+    return
+  fi
+
+  local log_file="${FM_STATE_DIR}/agy-pool-cache-clean.log"
+  local env_part="FM_HOME=${FM_HOME_DIR}"
+  if [[ -n "${FM_CONFIG_OVERRIDE:-}" ]]; then
+    env_part="$env_part FM_CONFIG_OVERRIDE=${FM_CONFIG_OVERRIDE}"
+  fi
+  local desired="${FM_CACHE_CRON_SCHED} ${env_part} ${SETUP_DIR}/fm-agy-pool-cache-clean.sh >> ${log_file} 2>&1 ${tag}"
+
+  if grep -Fxq "$desired" <<<"$cur"; then
+    ok "pool cache cleanup cron job installed ($FM_CACHE_INTERVAL)"
+  elif [[ $MODE == apply ]]; then
+    local filtered
+    filtered=$(grep -Fv "$tag" <<<"$cur" || true)
+    if { [[ -n "$filtered" ]] && printf '%s\n' "$filtered"; printf '%s\n' "$desired"; } | "$CRONTAB_BIN" - 2>/dev/null; then
+      fixed "installed pool cache cleanup cron job ($FM_CACHE_INTERVAL)"
+    else
+      miss "failed to install pool cache cleanup cron job"
+    fi
+  else
+    miss "pool cache cleanup cron job missing or out of date (expected interval $FM_CACHE_INTERVAL)"
+  fi
+}
+
 echo "fm-agy-pool-setup: mode=$MODE operator=$OPERATOR pool=${POOL_USERS[*]:-<none>}"
 step_acl
 step_task_paths
@@ -470,6 +733,8 @@ step_models
 step_run_log
 step_nm_config
 step_fqd_reporter
+step_pool_cache
+step_cache_cron
 
 if (( PROBLEMS > 0 )); then
   echo "result: $PROBLEMS item(s) need attention"

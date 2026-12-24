@@ -69,6 +69,8 @@ AGY_BIN="${AGY_BIN:-/usr/local/bin/agy}"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=bin/fm-agy-pool-state-lib.sh
 . "$SCRIPT_DIR/fm-agy-pool-state-lib.sh"
+# shellcheck source=bin/fm-agy-pool-cache-lib.sh
+. "$SCRIPT_DIR/fm-agy-pool-cache-lib.sh"
 STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
 USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
 MIN_REMAINING_PCT="${FM_AGY_MIN_PCT:-15}"         # Switch accounts when <= 15% left
@@ -2478,6 +2480,14 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     exec 8>&-
   fi
   rm -f "$LIVE_LOCK_TIMEOUT_MARK"
+
+  CACHE_LOCK=$(fm_agy_pool_cache_lock_path "$STATE_DIR" "$SELECTED_USER")
+  exec 6>>"$CACHE_LOCK"
+  chmod 0644 "$CACHE_LOCK" 2>/dev/null || true
+  if ! flock -s -n 6; then
+    echo "[fm-agy-pool] Waiting for cache cleanup on '$SELECTED_USER' to finish..." >&2
+    flock -s 6
+  fi
 
   USE_ARGV_FILES=0
   if [[ -n "$ARGV_SLOTS" && -n "$ARGV_DIR" ]]; then

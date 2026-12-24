@@ -2440,6 +2440,23 @@ Each key may appear at most once, and a line without `=`, an entry that is not a
 When the override file sets only one key, provisioning reads the other key from `PRIMARY_USER`'s global git config.
 Because `sudo` strips `FM_HOME` and `FM_CONFIG_OVERRIDE` by default, pass them explicitly on the `sudo` invocation when provisioning against a home outside the repository root.
 
+## Agy pool cache (config/agy-pool-cache)
+
+The optional local, gitignored `config/agy-pool-cache` file under the effective `FM_HOME` (or `FM_CONFIG_OVERRIDE`) configures per-account rebuildable cache relocation and periodic idle cleanup for `agy` pool accounts.
+Blank lines and lines whose first non-blank character is `#` are ignored, and each remaining line is `key=value`:
+
+```text
+enabled=on
+root=/mnt/hdd-storage/fm-pool-cache
+interval=6h
+```
+
+When the file is absent, defaults are `enabled=on`, `root=/mnt/hdd-storage/fm-pool-cache`, and `interval=6h`.
+`enabled` accepts `on` or `off`; setting `enabled=off` skips cache relocation, removes the cleanup cron entry on `bin/fm-agy-pool-setup.sh apply`, and makes `bin/fm-agy-pool-cache-clean.sh` exit without touching caches.
+`root` must be an absolute path without whitespace; when its parent directory does not exist on the host, `bin/fm-agy-pool-setup.sh` skips the relocation step without failing.
+`interval` accepts `<N>m` (`1` to `59`), `<N>h` (`1` to `24`), or `1d` and maps to the user crontab schedule installed by `bin/fm-agy-pool-setup.sh apply`.
+[`bin/fm-agy-pool-cache-lib.sh`](../bin/fm-agy-pool-cache-lib.sh) owns the file format and environment overrides (`FM_AGY_POOL_CACHE_CONF`, `FM_AGY_POOL_CACHE_ENABLED`, `FM_AGY_POOL_CACHE_ROOT`, `FM_AGY_POOL_CACHE_INTERVAL`).
+
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
