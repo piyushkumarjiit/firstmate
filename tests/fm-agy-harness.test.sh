@@ -1015,8 +1015,8 @@ test_agy_pool_allows_local_only_and_scout_tasks() {
   pc="$CASE_DIR/gpro-pool.conf"
   printf '%s\n' gpro1 > "$pc"
   rc=0
-  out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
-    --kind scout --model gemini-4-neon-medium --effort low) || rc=$?
+  out=$(AGY_SPAWN_MODE_ARGS='' POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
+    --scout --model gemini-4-neon-medium --effort low) || rc=$?
   expect_code 0 "$rc" "an agy scout must still spawn on a pool config: $out"
   assert_contains "$(cat "$CASE_DIR/launch.log")" "agy-pool/agy" "scout must still route through the pool launcher"
   pass "fm-spawn: local-only ships and scouts still route through the agy pool launcher"
@@ -1120,7 +1120,7 @@ test_agy_pool_spawn_grants_project_worktrees_to_pool_group() {
   setfacl -R -b "$PROJ_DIR/.git/worktrees" 2>/dev/null || { pass "skipped: ACLs unsupported here"; return; }
   rc=0
   out=$(POOL_CONF="$pc" run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" \
-    --mode direct-PR --model gemini-4-neon-medium --effort low) || rc=$?
+    --mode local-only --model gemini-4-neon-medium --effort low) || rc=$?
   expect_code 0 "$rc" "pool agy ship must spawn: $out"
   getfacl -p "$PROJ_DIR/.git/worktrees" | grep -q '^default:group:agents:rwx' ||
     fail "project .git/worktrees lacks the agents default grant: $(getfacl -p "$PROJ_DIR/.git/worktrees")"

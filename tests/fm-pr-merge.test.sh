@@ -6102,7 +6102,9 @@ test_github_no_ci_contradiction_guard() {
   printf 'no_ci: true\n' > "$case_dir/github-no-ci-head.yaml"
   printf '{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree.json"
   set +e
-  FM_PR_GITHUB_MERGEABLE_RETRY_DELAY=1 \
+  # The post-update poll budget is 5x this delay; the first post-update pass
+  # reads three extra no_ci sources, so a 1s delay races a loaded host.
+  FM_PR_GITHUB_MERGEABLE_RETRY_DELAY=3 \
     run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/80 --update-branch \
     > "$case_dir/stdout" 2> "$case_dir/stderr"
   expect_code 0 "$?" "G11: should keep polling after contradiction and merge when green: $(cat "$case_dir/stderr")"
