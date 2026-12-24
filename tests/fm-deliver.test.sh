@@ -4136,6 +4136,53 @@ EOF2
   pass "pool format gate fails and steers the builder when a passing check leaves the worktree dirty"
 }
 
+test_pool_format_gate_just_lint_requires_exact_recipe() {
+  local sha
+  sha=$(setup_fixture task_fmt_justfix)
+  local tdir="$TMP_ROOT/task_fmt_justfix"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_justfix.meta"
+  printf 'lint-fix:\n\techo fix\n\ntest:\n\techo test\n' > "$tdir/wt/justfile"
+  git -C "$tdir/wt" add justfile
+  git -C "$tdir/wt" commit -q -m "add justfile without lint recipe"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_justfix.status"
+
+  cat > "$tdir/bin/just" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/just-calls.log"
+case "\$1" in
+  --summary) echo "lint-fix test"; exit 0 ;;
+  --show) [[ "\$2" == lint-fix || "\$2" == test ]] && exit 0
+          echo "error: Justfile does not contain recipe \\\`\$2\\\`" >&2; exit 1 ;;
+  lint-fix|test) exit 0 ;;
+  *) echo "error: Justfile does not contain recipe \\\`\$1\\\`" >&2; exit 1 ;;
+esac
+EOF2
+  chmod +x "$tdir/bin/just"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-justfix"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_justfix run >/dev/null 2>&1 \
+    || fail "a justfile with only lint-fix must not select 'just lint'"
+
+  grep -qx 'lint' "$tdir/just-calls.log" && fail "'just lint' must not run without a lint recipe"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must run when no lint recipe exists"
+  assert_contains "$(cat "$tdir/data/task_fmt_justfix/drive.log")" "no declared format/lint check" "drive.log must log skip notice"
+  pass "pool format gate selects 'just lint' only for an exact lint recipe"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -4239,4 +4286,5 @@ fm_test_run \
   test_pool_format_gate_no_declared_check_skips \
   test_pool_format_gate_timeout_relaunches_and_blocks_done \
   test_pool_format_gate_opt_out_skips \
-  test_pool_format_gate_fails_when_passing_check_dirties_tree
+  test_pool_format_gate_fails_when_passing_check_dirties_tree \
+  test_pool_format_gate_just_lint_requires_exact_recipe

@@ -458,7 +458,7 @@ discover_pool_format_check_cmd() {
     fi
   fi
   if command -v just >/dev/null 2>&1 && { [[ -f "$WORKTREE/justfile" || -f "$WORKTREE/Justfile" || -f "$WORKTREE/.justfile" ]]; }; then
-    if ( cd "$WORKTREE" && just --summary 2>/dev/null | grep -qw 'lint' ); then
+    if ( cd "$WORKTREE" && just --show lint >/dev/null 2>&1 ); then
       FMT_CHECK_KIND="just-lint"
       FMT_CHECK_DESC="just lint"
       return 0
