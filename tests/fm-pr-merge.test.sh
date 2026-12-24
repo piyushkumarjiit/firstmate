@@ -5995,9 +5995,7 @@ test_actions_fallback_green_merges() {
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "actions-fallback-green: expected merge to succeed: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 71 example/repo --squash
-  grep -qxF 'merge_checks_source=actions_runs' "$case_dir/state/task-x1.meta" \
-    || fail "actions-fallback-green: expected merge_checks_source=actions_runs in task-x1.meta"
-  pass "fm-pr-merge falls back to Actions runs on 403 without Checks access, merges when all jobs are green, and records merge_checks_source=actions_runs"
+  pass "fm-pr-merge falls back to Actions runs on 403 without Checks access and merges when all jobs are green"
 }
 
 test_actions_fallback_failed_job_refuses() {
@@ -6110,7 +6108,7 @@ test_actions_fallback_required_checks_and_unreadable_required() {
   expect_code 1 "$?" "actions-fallback-req-missing: expected merge to be refused"
   set -e
 
-  # 2. Unreadable required checks in fallback mode -> relies on all-jobs-green and merges
+  # 2. Unreadable required checks in fallback mode -> refuses, as the rollup path does
   case_dir=$(make_case actions-fallback-req-unreadable)
   add_gh_mocks "$case_dir" "$head"
   printf 'gh: Resource not accessible by personal access token (HTTP 403)\n' \
@@ -6121,11 +6119,16 @@ test_actions_fallback_required_checks_and_unreadable_required() {
     "$head" > "$case_dir/github-actions-runs.json"
   printf '{"total_count":1,"jobs":[{"id":1,"run_id":107,"name":"build","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
     "$head" > "$case_dir/github-actions-jobs-107.json"
+  set +e
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/77 \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" \
-    || fail "actions-fallback-req-unreadable: expected merge to succeed: $(cat "$case_dir/stderr")"
-  assert_logged_gh_merge "$case_dir" 77 example/repo --squash
-  pass "fm-pr-merge enforces readable required checks and falls back to all-jobs-green when required checks are unreadable"
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-req-unreadable: expected merge to be refused"
+  set -e
+  grep -qF 'a required check that has not reported cannot be ruled out' "$case_dir/stderr" \
+    || fail "actions-fallback-req-unreadable: expected the unreadable-required refusal: $(cat "$case_dir/stderr")"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" \
+    || fail "actions-fallback-req-unreadable: gh pr merge must not run"
+  pass "fm-pr-merge enforces readable required checks and refuses when required checks are unreadable in the Actions fallback"
 }
 
 test_actions_fallback_from_check_runs_403_and_unreadable_actions() {
@@ -6145,8 +6148,6 @@ test_actions_fallback_from_check_runs_403_and_unreadable_actions() {
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "actions-fallback-check-runs-403: expected merge to succeed: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 78 example/repo --squash
-  grep -qxF 'merge_checks_source=actions_runs' "$case_dir/state/task-x1.meta" \
-    || fail "actions-fallback-check-runs-403: expected merge_checks_source=actions_runs"
 
   # 2. Unreadable Actions API refuses merge
   case_dir=$(make_case actions-fallback-actions-unreadable)
@@ -6305,6 +6306,39 @@ test_actions_fallback_zero_job_cancelled_run_superseded() {
   grep -qF "check 'CI' is not green" "$case_dir/stderr" \
     || fail "actions-fallback-zero-job-cancelled-alone: expected CI to be reported red: $(cat "$case_dir/stderr")"
   pass "fm-pr-merge drops a cancelled zero-job Actions run once a later run of its workflow is green"
+}
+
+test_actions_fallback_no_runs_follows_no_ci() {
+  local head=7272727272727272727272727272727272727272 case_dir
+  # A declared no-CI repository with no workflow at head merges with zero runs.
+  case_dir=$(make_case actions-fallback-no-runs-no-ci)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":0,"workflow_runs":[]}\n' > "$case_dir/github-actions-runs.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/84 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "actions-fallback-no-runs-no-ci: expected merge to succeed: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 84 example/repo --squash
+
+  # The same declaration with a workflow at head is a contradiction and waits.
+  case_dir=$(make_case actions-fallback-no-runs-no-ci-workflow)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":0,"workflow_runs":[]}\n' > "$case_dir/github-actions-runs.json"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-default.yaml"
+  printf 'no_ci: true\n' > "$case_dir/github-no-ci-head.yaml"
+  printf '{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}\n' > "$case_dir/github-tree.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/84 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-no-runs-no-ci-workflow: expected merge to be refused"
+  set -e
+  assert_grep '.github/workflows/ci.yml' "$case_dir/stderr" "actions-fallback-no-runs-no-ci-workflow: must name CI path"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "actions-fallback-no-runs-no-ci-workflow: must not call gh pr merge"
+  pass "fm-pr-merge follows a no_ci declaration when the Actions fallback sees zero workflow runs"
 }
 
 test_squash_summary_uses_title_and_what_changed
@@ -6541,3 +6575,4 @@ test_actions_fallback_check_runs_403_keeps_rollup_red
 test_actions_fallback_newer_green_run_supersedes_failed_run
 test_actions_fallback_required_pinned_to_other_app_refuses
 test_actions_fallback_zero_job_cancelled_run_superseded
+test_actions_fallback_no_runs_follows_no_ci

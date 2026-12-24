@@ -1138,7 +1138,6 @@ github_verify_mergeable() {
   FM_PR_GITHUB_OTHER_REFUSAL=false
   FM_PR_GITHUB_UNREPORTED=false
   FM_PR_GITHUB_LIVE_HEAD=
-  FM_PR_GITHUB_CHECKS_SOURCE=rollup
 
   view_err=$(mktemp "${TMPDIR:-/tmp}/fm-pr-merge-view.XXXXXX") || return 1
   if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,statusCheckRollup 2>"$view_err") \
@@ -1211,7 +1210,6 @@ FIELDS
   checks_json=$json
   producers=$FM_PR_GITHUB_PRODUCERS
   if [ "$use_actions_fallback" = true ]; then
-    FM_PR_GITHUB_CHECKS_SOURCE=actions_runs
     if ! github_read_actions_runs_checks "$PR_OWNER" "$PR_REPO" "$live_head" \
       || ! producers=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -c --argjson app "$FM_PR_GITHUB_ACTIONS_APP_ID" '
         [ .statusCheckRollup[] | select(.name != "") | {name, app: {id: $app}} ]' 2>/dev/null) \
@@ -1222,9 +1220,17 @@ FIELDS
     if [ "$rollup_forbidden" = true ]; then
       checks_json=$FM_PR_ACTIONS_CHECKS_JSON
       if [ "$run_count" -eq 0 ]; then
-        FM_PR_GITHUB_UNREPORTED=true
-        refusals="$refusals  - no GitHub Actions workflow runs have reported at head $live_head
+        local no_ci_declared=0
+        _github_read_no_ci_file || no_ci_declared=$?
+        if [ "$no_ci_declared" -eq 1 ]; then
+          FM_PR_GITHUB_UNREPORTED=true
+          refusals="$refusals  - no GitHub Actions workflow runs have reported at head $live_head
 "
+        elif [ "$no_ci_declared" -ne 0 ]; then
+          FM_PR_GITHUB_OTHER_REFUSAL=true
+          refusals="$refusals  - whether this repository has CI could not be read
+"
+        fi
       fi
     fi
   fi
@@ -1293,7 +1299,7 @@ $red
 EOF
 
   unreported=''
-  if [ "$req_ctx_ok" = false ] && [ "$use_actions_fallback" = false ]; then
+  if [ "$req_ctx_ok" = false ]; then
     FM_PR_GITHUB_OTHER_REFUSAL=true
     while IFS= read -r line; do
       refusals="$refusals  - $line, so a required check that has not reported cannot be ruled out
@@ -1324,7 +1330,7 @@ $missing
 EOF
   fi
 
-  if printf '%s' "$json" | jq -e '(.statusCheckRollup | type) == "array" and (.statusCheckRollup | length) == 0' >/dev/null 2>&1; then
+  if printf '%s' "$checks_json" | jq -e '(.statusCheckRollup | type) == "array" and (.statusCheckRollup | length) == 0' >/dev/null 2>&1; then
     local no_ci_rc=0
     github_no_ci_contradiction "$live_head" "$base" || no_ci_rc=$?
     if [ "$no_ci_rc" -eq 1 ]; then
@@ -1688,27 +1694,6 @@ require_current_away_authority() {
   fi
 }
 
-record_merge_checks_source_locked() {
-  local state_device meta_tmp line
-  state_device=$(fm_pr_file_device "$STATE") || return 1
-  fm_pr_private_file_valid "$META" 600 "$state_device" || return 1
-  meta_tmp=$(mktemp "$STATE/.fm-pr-meta.XXXXXX") || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      merge_checks_source=*) ;;
-      *) printf '%s\n' "$line" >> "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; } ;;
-    esac
-  done < "$META"
-  printf 'merge_checks_source=%s\n' "$FM_PR_GITHUB_CHECKS_SOURCE" >> "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; }
-  chmod 0600 "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; }
-  fm_pr_private_file_valid "$meta_tmp" 600 "$state_device" || { rm -f -- "$meta_tmp"; return 1; }
-  fm_pr_metadata_identity_parse "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; }
-  fm_pr_regular_destination_on_device_or_absent "$META" "$state_device" || { rm -f -- "$meta_tmp"; return 1; }
-  mv -f -- "$meta_tmp" "$META" || { rm -f -- "$meta_tmp"; return 1; }
-  fm_pr_private_file_valid "$META" 600 "$state_device" || return 1
-  fm_pr_metadata_identity_parse "$META" || return 1
-}
-
 persist_accepted_merge_authority() {
   local status=0
   MERGE_META_LOCK=$(fm_meta_lock_path "$META") || return 1
@@ -1716,10 +1701,6 @@ persist_accepted_merge_authority() {
   fm_merge_authority_persist "$STATE" "$ID" "$META" \
     "$PROVIDER" "$PR_HOST" "$PR_PATH" "$PR_NUMBER" "$FM_PR_MERGE_AUTHORITY" \
     || status=1
-  if [ "$status" -eq 0 ] && [ "$PROVIDER" = github ] \
-    && [ "${FM_PR_GITHUB_CHECKS_SOURCE:-}" = actions_runs ]; then
-    record_merge_checks_source_locked || status=1
-  fi
   fm_lock_release "$MERGE_META_LOCK" || status=1
   MERGE_META_LOCK=
   if [ "$status" -eq 0 ]; then

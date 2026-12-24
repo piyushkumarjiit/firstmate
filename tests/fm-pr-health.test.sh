@@ -1290,6 +1290,24 @@ test_actions_fallback_action_required_run_is_maintainer_gated() {
   pass 'pr-health records an Actions run awaiting approval as maintainer-gated in the fallback'
 }
 
+test_actions_fallback_action_required_superseded_by_green_run() {
+  local home
+  home=$(new_home actions-fallback-gated-superseded)
+  task "$home" ship1 pr=https://github.com/o/r/pull/42
+  pr "$home" 42 "$HEAD_A" "$BASE_1" true false
+  # shellcheck disable=SC2016 # $h is a jq variable, not a shell variable.
+  set_pr "$home" 42 --arg h "$HEAD_A" '
+    .gql_rollup_forbidden = true
+    | .actions_runs = [{id:401,workflow_id:9,name:"CI",head_sha:$h,status:"completed",conclusion:"action_required"},
+                       {id:402,workflow_id:9,name:"CI",head_sha:$h,status:"completed",conclusion:"success"}]
+    | .actions_jobs = [{id:1,run_id:402,name:"build",head_sha:$h,status:"completed",conclusion:"success"}]'
+  arm "$home"
+  expect_silent "$home" 'an approved, green rerun must not wake the task'
+  jq -e '(.prs["https://github.com/o/r/pull/42"].maintainer_gated // []) | any(.[]; .name == "CI") | not' \
+    "$home/state/pr-health.json" >/dev/null || fail 'a workflow approved and rerun green must not stay maintainer-gated'
+  pass 'pr-health drops an Actions run awaiting approval once a later run of its workflow is green'
+}
+
 failures=0
 for test_name in test_any_failure_off_still_reports_only_required_checks \
   test_any_failure_confirms_on_the_next_pass test_any_failure_clears_when_the_check_passes \
@@ -1316,7 +1334,8 @@ for test_name in test_any_failure_off_still_reports_only_required_checks \
   test_unsupported_provider_has_no_github_reads test_final_contributions_are_not_enrolled_again \
   test_many_recorded_contributions_do_not_starve_a_new_branch_pr \
   test_actions_fallback_approved_green_and_no_runs \
-  test_actions_fallback_action_required_run_is_maintainer_gated; do
+  test_actions_fallback_action_required_run_is_maintainer_gated \
+  test_actions_fallback_action_required_superseded_by_green_run; do
   ( "$test_name" ) || failures=$((failures + 1))
 done
 [ "$failures" -eq 0 ] || fail "$failures PR health regressions"

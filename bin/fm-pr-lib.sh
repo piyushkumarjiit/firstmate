@@ -510,7 +510,7 @@ fm_pr_metadata_identity_parse() {
           fm_pr_head_valid "$value" || post_pr_invalid=1
         fi
         ;;
-      pr_open=*|control_relaunch_tx=*|claude_session_id=*|merge_checks_source=*|x_request=*|x_request_ts=*|x_followups=*|x_platform=*|x_reply_max_chars=*)
+      pr_open=*|control_relaunch_tx=*|claude_session_id=*|x_request=*|x_request_ts=*|x_followups=*|x_platform=*|x_reply_max_chars=*)
         # Lifecycle, open-PR, and relay fields may be appended after the PR identity.
         ;;
       *)
@@ -1431,7 +1431,9 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
                }
            ]) as $checks
     | {run_count: ($run_ids | length), statusCheckRollup: $checks,
-       action_required: ([ $runs[] | select(.conclusion == "action_required") | .name // "workflow run" ] | unique)}
+       action_required: ([ $runs[] | . as $r | select(.conclusion == "action_required"
+           and (any($green_runs[]; (.workflow_id // .name) == ($r.workflow_id // $r.name) and .id > $r.id) | not))
+         | .name // "workflow run" ] | unique)}
   ' 2>/dev/null
 }
 
