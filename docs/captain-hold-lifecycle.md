@@ -95,6 +95,9 @@ With [answer words enabled](configuration.md#answer-words-confighold-answer-word
 `answer --release` is attended-only: while the away-posture record exists it is refused before anything is written, and the keyed-answer intake refuses a `release` line the same way, because only the captain in an attended session releases a captain hold.
 A quiet record is a present captain and does not refuse.
 While `state/.standin` exists, including after its end time until `bin/fm-standin.sh exit`, `answer --release` is also refused for a security-destructive hold, for a hold set before stand-in entry, and whenever the stand-in record or the hold-set stamp cannot be read.
+As a narrow exception, `answer --release --captain-present` releases a pre-existing non-security hold only when caller identity and the primary session's dialog mirror (`state/.host-mirror.jsonl`) mechanically prove an active live captain chat turn after stand-in entry.
+The proof requires the home to run the supervision host with a verified dialog mirror writer for the primary harness, and takes the newest mirror entry for the primary session being a non-`/standin` captain prompt after stand-in entry and within the last 30 minutes as the live turn; a turn whose end was never mirrored (an empty final reply or a failed append) leaves that prompt newest, so the proof can fail open for up to that window.
+`--security-destructive` holds, stand-in scouts, branch turns, keyed `answers`, and automated `settle-pr` remain refused.
 It then works in this order:
 
 1. It durably writes a resolution block carrying the decision digest and a `Resolution mode:`.

@@ -102,9 +102,13 @@ session_owned() {
 
 retry_delivery() {
   local pane_pid ancestor message verdict=deferred tmp pgid tpgid
-  local target proven=0 agent_out h_session h_pane
+  local target proven=0 agent_out h_session h_pane defer_reason=''
   # No fallback target: a guessed pane can belong to another home.
-  if session_owned; then
+  if ! session_owned; then
+    defer_reason='session-lost'
+  elif [ -z "$TRANSPORT" ]; then
+    defer_reason=no-transport
+  else
     case "$TRANSPORT" in
       tmux)
         target=$TMUX_PANE
@@ -115,45 +119,71 @@ retry_delivery() {
           ancestor=$(ps -o ppid= -p "$ancestor" 2>/dev/null | tr -d ' ')
         done
         read -r pgid tpgid < <(ps -o pgid=,tpgid= -p "$SESSION" 2>/dev/null) || pgid=
-        if [ -n "$ancestor" ] && [ "$ancestor" = "$pane_pid" ] \
-          && [ -n "$pgid" ] && [ "$pgid" = "$tpgid" ] && [ "$pgid" -gt 0 ] 2>/dev/null \
-          && fm_harness_pid_alive "$SESSION" \
-          && [ "$(fm_pane_busy_state "$TMUX_PANE" claude 2>/dev/null)" = idle ] \
-          && [ "$(fm_backend_composer_state tmux "$TMUX_PANE" 2>/dev/null)" = empty ]; then
+        if [ -z "$ancestor" ] || [ "$ancestor" != "$pane_pid" ]; then
+          defer_reason='pane-unowned'
+        elif [ -z "$pgid" ] || [ "$pgid" != "$tpgid" ] || ! [ "$pgid" -gt 0 ] 2>/dev/null; then
+          defer_reason=not-foreground
+        elif ! fm_harness_pid_alive "$SESSION"; then
+          defer_reason='harness-dead'
+        elif [ "$(fm_pane_busy_state "$TMUX_PANE" claude 2>/dev/null)" != idle ]; then
+          defer_reason=busy
+        elif [ "$(fm_backend_composer_state tmux "$TMUX_PANE" 2>/dev/null)" != empty ]; then
+          defer_reason=composer-not-empty
+        else
           proven=1
         fi
         ;;
       herdr)
         target=$HERDR_TARGET
-        if fm_backend_herdr_parse_target "$target" \
-          && [ "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" = running ]; then
+        if ! fm_backend_herdr_parse_target "$target"; then
+          defer_reason=bad-target
+        elif [ "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" != running ]; then
+          defer_reason=server-down
+        else
           h_session=$FM_BACKEND_HERDR_SESSION
           h_pane=$FM_BACKEND_HERDR_PANE
           # One read carries both halves of the registered-identity proof: the
           # pane's agent must be claude, and any session binding it carries
           # must be claude's own - a foreign label or binding never delivers.
           agent_out=$(fm_backend_herdr_cli "$h_session" agent get "$h_pane" 2>/dev/null) || agent_out=
-          if fm_backend_herdr_pane_owns_session "$h_session" "$h_pane" "$SESSION" \
-            && [ "$(printf '%s' "$agent_out" | jq -r '.result.agent.agent // empty' 2>/dev/null)" = claude ] \
-            && printf '%s' "$agent_out" | jq -er '(.result.agent.agent_session.agent // "claude") == "claude"' >/dev/null 2>&1 \
-            && fm_harness_pid_alive "$SESSION" \
-            && [ "$(fm_backend_herdr_busy_state "$target" 2>/dev/null)" = idle ] \
-            && [ "$(fm_backend_herdr_rendered_busy_state "$target" claude 2>/dev/null)" = idle ] \
-            && [ "$(fm_backend_composer_state herdr "$target" 2>/dev/null)" = empty ]; then
+          if ! fm_backend_herdr_pane_owns_session "$h_session" "$h_pane" "$SESSION"; then
+            defer_reason='pane-unowned'
+          elif [ "$(printf '%s' "$agent_out" | jq -r '.result.agent.agent // empty' 2>/dev/null)" != claude ]; then
+            defer_reason=agent-mismatch
+          elif ! printf '%s' "$agent_out" | jq -er '(.result.agent.agent_session.agent // "claude") == "claude"' >/dev/null 2>&1; then
+            defer_reason='binding-mismatch'
+          elif ! fm_harness_pid_alive "$SESSION"; then
+            defer_reason='harness-dead'
+          elif [ "$(fm_backend_herdr_busy_state "$target" 2>/dev/null)" != idle ]; then
+            defer_reason=busy
+          elif [ "$(fm_backend_herdr_rendered_busy_state "$target" claude 2>/dev/null)" != idle ]; then
+            defer_reason=rendered-busy
+          elif [ "$(fm_backend_composer_state herdr "$target" 2>/dev/null)" != empty ]; then
+            defer_reason=composer-not-empty
+          else
             proven=1
           fi
         fi
         ;;
     esac
   fi
-  if [ "$proven" -eq 1 ] \
-    && session_owned && [ "$(cat "$PENDING" 2>/dev/null)" = "$TOKEN" ]; then
-    if fm_operational_record_write "$STATE" watcher \
+  if [ "$proven" -eq 1 ]; then
+    if ! session_owned; then
+      defer_reason='session-lost'
+    elif [ "$(cat "$PENDING" 2>/dev/null)" != "$TOKEN" ]; then
+      defer_reason='pending-cleared'
+    elif fm_operational_record_write "$STATE" watcher \
       'check: supervision-handoff - the host hand-back is still unacknowledged. Run bin/fm-wake-drain.sh, handle its queued work, and run its exact WAKE_ACK_REQUIRED command. This is automatic supervision, not a captain return.' message; then
       verdict=$(fm_backend_send_text_submit "$TRANSPORT" "$target" "$message" 2 0.2 0.2 2>/dev/null) || verdict=unconfirmed
+    else
+      defer_reason='record-write-failed'
     fi
   fi
-  printf '%s\tretry\t%s\t%s\n' "$(date +%s)" "$TOKEN" "$verdict" >> "$LOG"
+  if [ "$verdict" = deferred ]; then
+    printf '%s\tretry\t%s\t%s\t%s\n' "$(date +%s)" "$TOKEN" "$verdict" "${defer_reason:-unknown}" >> "$LOG"
+  else
+    printf '%s\tretry\t%s\t%s\n' "$(date +%s)" "$TOKEN" "$verdict" >> "$LOG"
+  fi
   if [ "$(wc -l < "$LOG")" -gt 200 ]; then
     tmp=$(mktemp "$LOG.XXXXXX") || return 0
     tail -100 "$LOG" > "$tmp" && mv -f "$tmp" "$LOG"
@@ -173,6 +203,7 @@ while session_owned && [ -e "$CONFIG/supervision-handoff-ack" ] && [ ! -e "$STAT
   while ! fm_watcher_healthy "$STATE" "$SCRIPT_DIR/fm-watch.sh" "$GRACE" "$FM_HOME" \
     || ! grep -Eq '^watcher: (started|attached) pid=[0-9]+' "$OUT"; do
     if ! fm_pid_alive "$ARM" || [ "$SECONDS" -ge "$deadline" ]; then
+      printf '%s\tarm-failed\t%s\t%s\n' "$(date +%s)" "$TOKEN" "$(head -c 200 "$OUT" 2>/dev/null | tr '\t\n' '  ')" >> "$LOG"
       kill -TERM "$ARM" 2>/dev/null || true
       wait "$ARM" 2>/dev/null || true
       exit 1

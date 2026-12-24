@@ -26,6 +26,7 @@ See [`docs/configuration.md`](../../../docs/configuration.md#stand-in-mode-confi
 - On `/standin status` or `/standin ledger`, run `bin/fm-standin.sh status` or `bin/fm-standin.sh ledger --markdown` and relay the result in section 9 language without exiting.
 - Before `end_time` when `auto_exit_on_captain_chat` is `false`, handle ordinary captain chat normally without exiting stand-in mode.
   Apply any new chat overrides with `bin/fm-standin.sh update-overrides` (all override flags except `--dispatch-rule`, which is entry-only).
+  When the captain answers a pre-existing non-security hold directly in chat during stand-in, record their words with `bin/fm-captain-hold.sh answer <id> --decision-file <path> --release --captain-present` (never during a wake turn or from a stand-in verdict; `--security-destructive` holds still require `/standin off`).
 - When `end_time` passes (`bin/fm-standin.sh expired` exits `0` or `supervision-host: standin-expired` arrives), stop delegating new decisions to stand-in scouts and hold them for the captain instead.
   Continue routine supervision (plus `spawn-gate` deferral of new non-scout spawns when `end_behavior` is `pause_new_dispatch`), and exit automatically on the captain's next message.
 
@@ -70,3 +71,8 @@ When a decision would normally escalate to the captain while `state/.standin` is
 
 1. Run `bin/fm-standin.sh exit`, which renders `data/standin-ledger-<YYYY-MM-DD>-<session-id>.md` and archives `state/.standin` to `state/standin-sessions/<session-id>.standin`.
 2. Relay the morning ledger summary in `AGENTS.md` section 9 language: decisions settled by the stand-in, items held for the captain, landed PRs with full URLs, and any open blockers or failures.
+
+## Evidence status
+
+Measured: `tests/fm-standin-guards.test.sh` exercises `--captain-present` release of pre-existing holds in a live captain turn and refusal on wake turns, `/standin` prompts, stale prompts, crewmates, branch turns, `--security-destructive` holds, missing mirrors, disabled mirror writers, and missing `--release`.
+Unproven: live-home Claude hook mirror timing across real `/standin` chat sessions beyond the deterministic test harness.
