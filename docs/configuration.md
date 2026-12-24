@@ -1116,7 +1116,9 @@ This never touches a secondmate home's own pool, a slot leased by another task, 
 
 ## Pool-builder format gate opt-out (config/pool-format-gate-opt-out)
 
-The optional local, gitignored `config/pool-format-gate-opt-out` file opts specific projects out of the pre-validation format and lint gate in [`bin/fm-deliver.sh`](../bin/fm-deliver.sh) for `builder=pool` ships.
+For a `builder=pool` ship, `bin/fm-deliver.sh run` runs the project's first declared check before `no-mistakes` starts: the `make` `check-format` and `lint` targets that exist (run together with `make -k`), else `just lint`, else `pre-commit run --all-files`, else ruff or prettier when the project configures them; a project with none of these is not gated.
+A check that fails, exceeds `FM_DELIVER_FORMAT_TIMEOUT` seconds (default 120), or leaves the worktree dirty records the head in `data/<task>/format-gate-failed`, steers the builder with the output, and makes `run` refuse that head until the builder recommits; `FM_DELIVER_RETRY=1` only re-runs the check on the same head and does not bypass it.
+The optional local, gitignored `config/pool-format-gate-opt-out` file opts specific projects out of this pre-validation format and lint gate in [`bin/fm-deliver.sh`](../bin/fm-deliver.sh).
 Each non-empty, non-comment line names one `<project-id>` (with `#` starting comments and surrounding whitespace ignored), where `<project-id>` is the basename of the task's `project=` directory (or worktree directory for a standalone repository).
 When a project matches, `bin/fm-deliver.sh` logs the opt-out in `drive.log` and proceeds directly to `no-mistakes` without running the project's declared format or lint check.
 Unlisted projects still run the gate whenever `builder=pool` is set in `state/<task>.meta`.
