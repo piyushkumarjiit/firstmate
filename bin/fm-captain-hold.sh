@@ -24,7 +24,7 @@
 #     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] [--security-destructive] \
 #     [--choice <id>=<mode>:<label>]...
 #   fm-captain-hold.sh choices <task-id>
-#   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
+#   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release] [--captain-present]
 #   fm-captain-hold.sh pr-policy <task-id> <PR-url> <merged|closed|terminal> <close|release>
 #   fm-captain-hold.sh settle-pr <task-id> <PR-url>
 #   fm-captain-hold.sh answers [<legacy-origin> | --any-origin] --source <provenance>   (keyed answers on stdin)
@@ -77,7 +77,13 @@
 # before anything is written, so an unattended supervisor cannot free held work
 # with its own words and then steer it; the captain releases the hold in an
 # attended session. A closing answer without `--release` is not gated by
-# posture. An exact retry also completes unfinished ordering normalization and
+# posture. While stand-in mode is active (state/.standin exists), `--release`
+# also refuses security-destructive holds, holds with missing or unparseable
+# hold-set timestamps, and holds created before stand-in entry unless
+# `--captain-present` is passed and verified mechanically against the active
+# primary session's dialog mirror (state/.host-mirror.jsonl) during a live
+# captain chat turn (never from a crewmate, stand-in scout, branch turn, or
+# post-Stop wake turn). An exact retry also completes unfinished ordering normalization and
 # is idempotent only when its requested close mode matches the newest record;
 # a changed decision or a mode mismatch is rejected.
 # A re-held task may record a new answer on top. On a task already closed outside this script,
@@ -1463,10 +1469,87 @@ release_attended() {
 }
 
 # While stand-in mode is active a release never lifts a security-destructive
-# hold or one set before stand-in entry. Every release path asks this first.
+# hold or one set before stand-in entry (unless --captain-present is verified
+# against a live captain turn in the primary session's dialog mirror).
+# Every release path asks this first.
+CAPTAIN_PRESENT_DENY=
+captain_present_in_live_turn() {
+  local key entered now window entry
+  CAPTAIN_PRESENT_DENY=
+  if [ -n "${FM_TASK_ID:-}" ]; then
+    CAPTAIN_PRESENT_DENY='crewmate or stand-in scout sessions cannot assert --captain-present'
+    return 1
+  fi
+  if [ "${FM_SUPERVISION_ACTOR:-main}" != main ]; then
+    CAPTAIN_PRESENT_DENY='branch supervision turns cannot assert --captain-present'
+    return 1
+  fi
+  if ! command -v fm_session_lock_owned_by_self >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-session-lock-lib.sh
+    . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fi
+  if ! command -v fm_supervision_host_main_key >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-supervision-engine-lib.sh
+    . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
+  fi
+  if ! fm_session_lock_owned_by_self "$STATE"; then
+    CAPTAIN_PRESENT_DENY="caller does not own this home's primary session lock"
+    return 1
+  fi
+  if ! command -v jq >/dev/null 2>&1 || [ ! -f "$STATE/.host-mirror.jsonl" ] || [ -L "$STATE/.host-mirror.jsonl" ]; then
+    CAPTAIN_PRESENT_DENY='live dialog mirror is absent; exit stand-in with /standin off'
+    return 1
+  fi
+  key=$(fm_supervision_host_main_key "$STATE" 2>/dev/null) || {
+    CAPTAIN_PRESENT_DENY='cannot resolve primary session key for dialog mirror'
+    return 1
+  }
+  entered=$(fm_standin_field "$STATE" entered_epoch 2>/dev/null) || {
+    CAPTAIN_PRESENT_DENY='cannot read stand-in entered_epoch'
+    return 1
+  }
+  case "$entered" in ''|*[!0-9]*)
+    CAPTAIN_PRESENT_DENY='invalid stand-in entered_epoch'
+    return 1
+  ;; esac
+  now=$(fm_standin_now_epoch 2>/dev/null) || {
+    CAPTAIN_PRESENT_DENY='cannot read current clock'
+    return 1
+  }
+  window=${FM_STANDIN_CAPTAIN_PRESENT_WINDOW:-1800}
+  case "$window" in ''|0|*[!0-9]*)
+    CAPTAIN_PRESENT_DENY='invalid FM_STANDIN_CAPTAIN_PRESENT_WINDOW'
+    return 1
+  ;; esac
+  entry=$(jq -sc --arg key "$key" 'map(select(.key == $key)) | max_by(.seq) // empty' "$STATE/.host-mirror.jsonl" 2>/dev/null) || {
+    CAPTAIN_PRESENT_DENY='cannot read dialog mirror'
+    return 1
+  }
+  [ -n "$entry" ] || {
+    CAPTAIN_PRESENT_DENY='no dialog mirror entry for this primary session'
+    return 1
+  }
+  if ! printf '%s\n' "$entry" | jq -e \
+    --argjson entered "$entered" \
+    --argjson now "$now" \
+    --argjson window "$window" \
+    '
+      .tag == "captain"
+      and (.epoch | type) == "number"
+      and .epoch > $entered
+      and ((.text // "") | test("^\\s*/standin(\\s|$)") | not)
+      and ($now - .epoch) >= 0
+      and ($now - .epoch) <= $window
+    ' >/dev/null 2>&1; then
+    CAPTAIN_PRESENT_DENY='dialog mirror does not show an active live captain chat turn after stand-in entry'
+    return 1
+  fi
+  return 0
+}
+
 STANDIN_RELEASE_REASON=
-standin_release_refused() {  # <shown-body>
-  local entered body hold_ts hold_ep
+standin_release_refused() {  # <shown-body> [<captain-present-0-or-1>]
+  local captain_present=${2:-0} entered body hold_ts hold_ep
   fm_standin_present "$STATE" || return 1
   STANDIN_RELEASE_REASON='cannot read stand-in entered_epoch'
   entered=$(fm_standin_field "$STATE" entered_epoch) || return 0
@@ -1483,7 +1566,16 @@ standin_release_refused() {  # <shown-body>
   STANDIN_RELEASE_REASON="unparseable hold-set timestamp '$hold_ts'"
   hold_ep=$(fm_standin_parse_iso_epoch "$hold_ts") || return 0
   STANDIN_RELEASE_REASON='holds created before stand-in entry cannot be released while stand-in mode is active'
-  [ "$hold_ep" -lt "$entered" ] && return 0
+  if [ "$hold_ep" -lt "$entered" ]; then
+    if [ "$captain_present" = 1 ] && captain_present_in_live_turn; then
+      STANDIN_RELEASE_REASON=
+      return 1
+    fi
+    if [ "$captain_present" = 1 ] && [ -n "${CAPTAIN_PRESENT_DENY:-}" ]; then
+      STANDIN_RELEASE_REASON="holds created before stand-in entry cannot be released while stand-in mode is active ($CAPTAIN_PRESENT_DENY; exit stand-in with /standin off first)"
+    fi
+    return 0
+  fi
   STANDIN_RELEASE_REASON=
   return 1
 }
@@ -1520,18 +1612,20 @@ remove_interrupted_answer_stamp() {  # <task-id>
 }
 
 command_answer() {
-  local id=${1:-} decision_file='' release=0 show state hold_kind body outcome recorded_mode occurrence
+  local id=${1:-} decision_file='' release=0 captain_present=0 show state hold_kind body outcome recorded_mode occurrence
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --decision-file) shift; decision_file=${1:-} ;;
       --release) release=1 ;;
+      --captain-present) captain_present=1 ;;
       *) usage >&2; exit 2 ;;
     esac
     shift
   done
   validate_slug task-id "$id"
+  [ "$captain_present" = 0 ] || [ "$release" = 1 ] || fail "--captain-present requires --release"
   if [ "$release" = 1 ] && ! release_attended; then
     fail "task $id stays held: $RELEASE_AWAY_REASON"
   fi
@@ -1547,7 +1641,7 @@ command_answer() {
   state=$(show_field "$show" state)
   hold_kind=$(show_field_value "$show" hold_kind)
   body=$(show_field "$show" body)
-  if [ "$release" = 1 ] && standin_release_refused "$body"; then
+  if [ "$release" = 1 ] && standin_release_refused "$body" "$captain_present"; then
     fail "task $id stays held: $STANDIN_RELEASE_REASON"
   fi
   if [ "$release" = 1 ]; then outcome=released; else outcome=answered; fi
