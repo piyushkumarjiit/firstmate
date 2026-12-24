@@ -146,7 +146,70 @@ case "$provider" in
       fi
     }
     if [ "$snapshot" = 1 ]; then
-      poll_gh pr view "$url" --json state,headRefOid,statusCheckRollup,reviewDecision 2>/dev/null || exit 3
+      snap_err=$(mktemp "${TMPDIR:-/tmp}/fm-pr-poll-snap.XXXXXX") || exit 3
+      if snap_json=$(poll_gh pr view "$url" --json state,headRefOid,statusCheckRollup,reviewDecision 2>"$snap_err") \
+        && [ -n "$snap_json" ]; then
+        rm -f "$snap_err"
+        printf '%s\n' "$snap_json"
+        exit 0
+      fi
+      snap_err_text=$(cat "$snap_err" 2>/dev/null || true)
+      rm -f "$snap_err"
+      case "$snap_err_text" in
+        *"Resource not accessible by personal access token"*) ;;
+        *) exit 3 ;;
+      esac
+      command -v jq >/dev/null 2>&1 || exit 3
+      snap_json=$(poll_gh pr view "$url" --json state,headRefOid,reviewDecision 2>/dev/null) || exit 3
+      [ -n "$snap_json" ] || exit 3
+      snap_head=$(printf '%s' "$snap_json" | jq -r '.headRefOid // ""' 2>/dev/null) || exit 3
+      case "$snap_head" in
+        ''|*[!0-9a-fA-F]*) exit 3 ;;
+      esac
+      [ "${#snap_head}" -eq 40 ] || [ "${#snap_head}" -eq 64 ] || exit 3
+      snap_dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-pr-poll-actions.XXXXXX") || exit 3
+      if ! poll_gh api --paginate "repos/$owner/$repo/actions/runs?head_sha=$snap_head&per_page=100" > "$snap_dir/runs.json" 2>/dev/null \
+        || [ ! -s "$snap_dir/runs.json" ]; then
+        rm -rf "$snap_dir"
+        exit 3
+      fi
+      if ! snap_run_ids=$(jq -r --arg head "$snap_head" '
+          if type == "object" and (.workflow_runs | type) == "array" then
+            .workflow_runs[] | select(type == "object" and .head_sha == $head)
+            | if (.id | type) == "number" then .id else error("invalid run id") end
+          else error("invalid workflow_runs page") end' "$snap_dir/runs.json" 2>/dev/null); then
+        rm -rf "$snap_dir"
+        exit 3
+      fi
+      : > "$snap_dir/jobs.json"
+      while IFS= read -r snap_rid; do
+        [ -n "$snap_rid" ] || continue
+        if ! snap_rjobs=$(poll_gh api --paginate "repos/$owner/$repo/actions/runs/$snap_rid/jobs?per_page=100" 2>/dev/null) \
+          || [ -z "$snap_rjobs" ] \
+          || ! printf '%s' "$snap_rjobs" | jq -c --argjson rid "$snap_rid" '
+            if type == "object" and (.jobs | type) == "array" then
+              .jobs |= map(if type == "object" then . + {run_id: (.run_id // $rid)} else error("invalid job") end)
+            else error("invalid jobs page") end' >> "$snap_dir/jobs.json" 2>/dev/null; then
+          rm -rf "$snap_dir"
+          exit 3
+        fi
+      done <<EOF_SNAP_RUNS
+$snap_run_ids
+EOF_SNAP_RUNS
+      [ -s "$snap_dir/jobs.json" ] || printf '{"jobs":[]}\n' > "$snap_dir/jobs.json"
+      if ! snap_rollup=$(jq -n -c --arg head "$snap_head" --slurpfile runs_raw "$snap_dir/runs.json" --slurpfile jobs_raw "$snap_dir/jobs.json" '
+          ([ $runs_raw[] | .workflow_runs[] | select(type == "object" and .head_sha == $head) ]) as $runs
+          | ([ $jobs_raw[] | .jobs[] | select(type == "object" and (if .head_sha != null then .head_sha == $head else true end)) ]) as $jobs
+          | ([ $runs[] | . as $r | ([ $jobs[] | select(.run_id == $r.id) ]) as $rj
+               | if .status != "completed" then {name:(.name // "workflow run"),status:((.status // "IN_PROGRESS")|ascii_upcase),conclusion:(if .conclusion == null then null else (.conclusion|ascii_upcase) end),startedAt:(.run_started_at // .created_at // null)}
+                 elif ($rj | length) == 0 and ((.conclusion // "") | IN("success","skipped","neutral") | not) then {name:(.name // "workflow run"),status:"COMPLETED",conclusion:(if .conclusion == null then "FAILURE" else (.conclusion|ascii_upcase) end),startedAt:(.run_started_at // .created_at // null)}
+                 else empty end ]
+             + [ $jobs[] | {name:(.name // ""),status:((.status // "IN_PROGRESS")|ascii_upcase),conclusion:(if .conclusion == null then null else (.conclusion|ascii_upcase) end),startedAt:(.started_at // null)} ])' 2>/dev/null); then
+        rm -rf "$snap_dir"
+        exit 3
+      fi
+      rm -rf "$snap_dir"
+      printf '%s' "$snap_json" | jq -c --argjson rollup "$snap_rollup" '. + {statusCheckRollup: $rollup}' || exit 3
       exit 0
     fi
     if [ "$degraded_enabled" != 1 ]; then
