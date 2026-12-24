@@ -1452,11 +1452,12 @@ test_ci_monitoring_no_ci_declared_stays_working() {
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinoci)"
   FM_FAKE_CI_LOGS="$NO_CI_SENTENCE"
   local out; out=$(run_crew_state "$d" feat-cinoci)
-  assert_contains "$out" "state: working" "a no_ci repository -> working"
+  assert_contains "$out" "state: done" "a no_ci repository -> done"
   assert_contains "$out" "repository declares no CI" "the detail names the no_ci condition"
+  assert_contains "$out" "no forge check ran" "the detail notes no forge check ran"
   assert_not_contains "$out" "validating (running)" "a parked no_ci run is not validating"
   assert_not_contains "$out" "checks green" "a no_ci repository is not checks green"
-  pass "a no_ci ci-monitor marker reads as unverified, not validating"
+  pass "a no_ci ci-monitor marker reads as done without checks green"
 }
 
 test_ci_no_ci_status_log_override_stays_working() {
@@ -1469,9 +1470,10 @@ test_ci_no_ci_status_log_override_stays_working() {
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinocisl)"
   FM_FAKE_CI_LOGS="$NO_CI_SENTENCE"
   local out; out=$(run_crew_state "$d" feat-cinocisl)
-  assert_contains "$out" "state: working" "crew-reported green on a no_ci repository -> working"
+  assert_contains "$out" "state: done" "no_ci repository reads done via run-step"
   assert_not_contains "$out" "source: status-log" "no_ci must not reach the status-log override"
-  pass "status-log override refuses a no_ci repository"
+  assert_not_contains "$out" "checks green" "no_ci must not report checks green"
+  pass "no_ci repository resolves done via run-step without status-log override"
 }
 
 test_ci_no_ci_then_red_marker_is_not_ready() {

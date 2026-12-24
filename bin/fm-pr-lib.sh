@@ -1348,6 +1348,124 @@ github_read_required_producers() {  # <head>
   fi
 }
 
+# Canonical regex of CI configuration paths matched against full repo paths.
+# shellcheck disable=SC2034 # shared with bin/fm-ci-detect.sh
+FM_CI_CONFIG_PATH_RE='^(\.github/workflows/[^/]+\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci/config\.ya?ml|azure-pipelines\.ya?ml|\.travis\.ya?ml|Jenkinsfile|\.buildkite/.+\.ya?ml|bitbucket-pipelines\.ya?ml|\.(forgejo|gitea)/workflows/[^/]+\.ya?ml|\.woodpecker(/.+)?\.ya?ml|\.drone\.ya?ml|\.cirrus\.ya?ml)$'
+
+# Reads .no-mistakes.yaml on stdin and returns 0 when the last column-0 no_ci
+# key (optionally quoted) has a truthy value; strips CR, matching quotes, and
+# trailing comments.
+fm_nm_config_declares_no_ci() {
+  local val
+  val=$(awk '
+    BEGIN { found = 0; last = "" }
+    {
+      sub(/\r$/, "")
+      if ($0 ~ /^("no_ci"|'\''no_ci'\''|no_ci)[ \t]*:/) {
+        sub(/^("no_ci"|'\''no_ci'\''|no_ci)[ \t]*:[ \t]*/, "")
+        if ($0 ~ /^"[^"]*"/) {
+          sub(/^"/, ""); sub(/".*$/, "")
+        } else if ($0 ~ /^'\''[^'\'']*'\''/) {
+          sub(/^'\''/, ""); sub(/'\''.*$/, "")
+        } else {
+          sub(/[ \t]*#.*$/, "")
+          sub(/[ \t]+$/, "")
+        }
+        found = 1
+        last = tolower($0)
+      }
+    }
+    END {
+      if (!found) exit 1
+      print last
+    }
+  ') || return 1
+  case "$val" in
+    ""|false|no|off|null|~) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# Reads .no-mistakes.yaml at default branch (no arg) or <ref>.
+# Returns 0 if declared, 1 if absent (404) or not declared, 2 if unreadable.
+_github_read_no_ci_file() {  # [<ref>]
+  local ref=${1:-} endpoint api_err api_err_text cfg
+  endpoint="repos/$PR_OWNER/$PR_REPO/contents/.no-mistakes.yaml"
+  [ -z "$ref" ] || endpoint="$endpoint?ref=$ref"
+  api_err=$(mktemp "${TMPDIR:-/tmp}/fm-pr-no-ci-cfg.XXXXXX") || return 2
+  if ! cfg=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api -H 'Accept: application/vnd.github.raw' "$endpoint" 2>"$api_err"); then
+    api_err_text=$(cat "$api_err" 2>/dev/null)
+    rm -f "$api_err"
+    case "$api_err_text" in
+      *"HTTP 404"*|*"404 Not Found"*) return 1 ;;
+      *) return 2 ;;
+    esac
+  fi
+  rm -f "$api_err"
+  if printf '%s\n' "$cfg" | fm_nm_config_declares_no_ci; then
+    return 0
+  fi
+  return 1
+}
+
+# Lists blob paths at <tree-ref> matching FM_CI_CONFIG_PATH_RE.
+# Returns 0 on success, 2 if unreadable or truncated.
+_github_read_ci_paths() {  # <tree-ref>
+  local tree_ref=$1 ref_enc tree_json paths
+  ref_enc=$(github_urlencode_path_segment "$tree_ref")
+  if ! tree_json=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api "repos/$PR_OWNER/$PR_REPO/git/trees/$ref_enc?recursive=1" 2>/dev/null) \
+    || [ -z "$tree_json" ] \
+    || ! paths=$(printf '%s' "$tree_json" | jq -r '
+      if type != "object" or .truncated == true or (.tree | type) != "array" then
+        error("unreadable tree")
+      else
+        .tree[] | select(.type == "blob") | .path
+      end' 2>/dev/null); then
+    return 2
+  fi
+  printf '%s\n' "$paths" | grep -E "$FM_CI_CONFIG_PATH_RE" || true
+  return 0
+}
+
+# Checks whether default-branch .no-mistakes.yaml declares no_ci: true while
+# <head> has a CI config path (and <head> does not solely clean up no_ci without
+# adding a new CI workflow). Sets FM_PR_GITHUB_CI_PATH on contradiction.
+# Returns 0 for no contradiction, 1 for contradiction, 2 for unreadable.
+FM_PR_GITHUB_CI_PATH=
+github_no_ci_contradiction() {  # <head> [<base>]
+  local head=$1 base=${2:-HEAD} rc head_paths base_paths p
+  FM_PR_GITHUB_CI_PATH=
+  _github_read_no_ci_file
+  rc=$?
+  [ "$rc" -eq 1 ] && return 0
+  [ "$rc" -eq 2 ] && return 2
+
+  head_paths=$(_github_read_ci_paths "$head") || return 2
+  [ -n "$head_paths" ] || return 0
+
+  _github_read_no_ci_file "$head"
+  rc=$?
+  [ "$rc" -eq 2 ] && return 2
+  if [ "$rc" -eq 1 ]; then
+    base_paths=$(_github_read_ci_paths "$base") || return 2
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      if ! printf '%s\n' "$base_paths" | grep -Fqx -- "$p"; then
+        # shellcheck disable=SC2034 # read by bin/fm-pr-merge.sh
+        FM_PR_GITHUB_CI_PATH=$p
+        return 1
+      fi
+    done <<EOF
+$head_paths
+EOF
+    return 0
+  fi
+
+  # shellcheck disable=SC2034 # read by bin/fm-pr-merge.sh
+  FM_PR_GITHUB_CI_PATH=${head_paths%%$'\n'*}
+  return 1
+}
+
 # Reads one merge request's state and its own head commit (the MR's sha, never
 # a merge, squash, or merge-train commit, which is what lets bin/fm-teardown.sh
 # prove a squash-merged or merge-train-merged copy landed).

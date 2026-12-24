@@ -1797,12 +1797,12 @@ EOF2
       "$POOL" --model gemini-4-neon-medium "$flag" hi >/dev/null 2>&1 </dev/null || true
     cat "$fx/gh.log"
   }
-  [ "$(gh_case ship direct-PR interactive)" = "$gh" ] || fail "direct-PR worker must receive gh config"
+  [ "$(gh_case ship direct-PR interactive)" = unset ] || fail "direct-PR worker must not receive gh config"
   [ "$(gh_case ship local-only interactive)" = "$gh" ] || fail "local-only worker must receive gh config"
   [ "$(gh_case ship no-mistakes interactive)" = unset ] || fail "no-mistakes builder must not receive gh config"
   [ "$(gh_case scout '' interactive)" = unset ] || fail "scout must not receive gh config"
-  [ "$(gh_case ship direct-PR print)" = unset ] || fail "non-interactive calls (reviewer/fixer) must not receive gh config"
-  pass "GH_CONFIG_DIR reaches only interactive direct-PR and local-only ship workers"
+  [ "$(gh_case ship local-only print)" = unset ] || fail "non-interactive calls must not receive gh config"
+  pass "GH_CONFIG_DIR reaches only interactive local-only ship workers"
 }
 
 test_check_account_refuses_unserveable_model_on_recorded_account() {

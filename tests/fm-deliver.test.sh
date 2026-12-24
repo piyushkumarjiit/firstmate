@@ -3708,6 +3708,123 @@ test_respond_approve_reason_validates_strips_and_logs() {
   pass "approve-reason validates, strips before nm, and logs in IGNORED_RE format"
 }
 
+test_reattach_breaks_on_non_transient_intent_error_and_polls_status() {
+  local sha tdir calls
+  sha=$(setup_fixture task_reattach_intent)
+  tdir="$TMP_ROOT/task_reattach_intent"
+  mkdir -p "$tdir/config" "$tdir/agy-state" "$tdir/bin"
+  : > "$tdir/status-count"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+cmd="\${1:-} \${2:-}"
+printf '%s\n' "\$cmd" >> "$tdir/nm-calls.log"
+if [[ "\$cmd" == "axi status" ]]; then
+  n=\$(wc -l < "$tdir/status-count" | tr -d ' ')
+  echo x >> "$tdir/status-count"
+  if (( n < 3 )); then
+    printf 'run:\n  id: "01INTENT"\n  status: running\n  head_sha: %s\n' "$sha"
+  else
+    printf 'run:\n  id: "01INTENT"\n  status: completed\n  head_sha: %s\n  pr: https://example.test/o/r/pull/42\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n' "$sha"
+  fi
+  exit 0
+elif [[ "\$cmd" == "axi run" ]]; then
+  if grep -q -- '--intent' <<< "\$*"; then
+    exit 0
+  fi
+  echo 'error: "--intent or --intent-file is required to start a run"' >&2
+  exit 1
+elif [[ "\$cmd" == "axi sync" ]]; then
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  deliver_env "$tdir" FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=5 "$DELIVER" task_reattach_intent run >/dev/null 2>&1 || true
+  calls=$(grep -c '^axi run$' "$tdir/nm-calls.log" || true)
+  [ "$calls" -le 2 ] || fail "reattach must break immediately on --intent error, saw $calls axi run calls"
+  assert_not_contains "$(cat "$tdir/state/task_reattach_intent.status")" "after 5 reattaches" "must not spin to max reattaches"
+  assert_contains "$(tail -n 1 "$tdir/state/task_reattach_intent.status")" "done" "status polling should reach done"
+  pass "fm-deliver breaks immediately on non-transient --intent error and polls status"
+}
+
+test_reattach_stop_keeps_polling_a_long_running_run_until_outcome() {
+  local sha tdir calls
+  sha=$(setup_fixture task_reattach_long)
+  tdir="$TMP_ROOT/task_reattach_long"
+  mkdir -p "$tdir/config" "$tdir/agy-state" "$tdir/bin"
+  : > "$tdir/status-count"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+cmd="\${1:-} \${2:-}"
+printf '%s\n' "\$cmd" >> "$tdir/nm-calls.log"
+if [[ "\$cmd" == "axi status" ]]; then
+  n=\$(wc -l < "$tdir/status-count" | tr -d ' ')
+  echo x >> "$tdir/status-count"
+  if (( n < 12 )); then
+    printf 'run:\n  id: "01LONG"\n  status: running\n  head_sha: %s\n' "$sha"
+  else
+    printf 'run:\n  id: "01LONG"\n  status: completed\n  head_sha: %s\n  pr: https://example.test/o/r/pull/43\noutcome: passed\nbranch_sync:\n  next_action:\n    command: "no-mistakes axi sync"\n' "$sha"
+  fi
+  exit 0
+elif [[ "\$cmd" == "axi run" ]]; then
+  if grep -q -- '--intent' <<< "\$*"; then
+    exit 0
+  fi
+  echo 'error: "--intent or --intent-file is required to start a run"' >&2
+  exit 1
+elif [[ "\$cmd" == "axi sync" ]]; then
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  deliver_env "$tdir" FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=5 "$DELIVER" task_reattach_long run >/dev/null 2>&1 || true
+  calls=$(grep -c '^axi run$' "$tdir/nm-calls.log" || true)
+  [ "$calls" -le 2 ] || fail "reattach must not resume after the --intent error, saw $calls axi run calls"
+  assert_not_contains "$(cat "$tdir/state/task_reattach_long.status")" "blocked" "a run still executing past a short poll window must not be reported blocked"
+  assert_contains "$(tail -n 1 "$tdir/state/task_reattach_long.status")" "done" "status polling should wait for the run's own outcome"
+  pass "fm-deliver keeps polling a long-running run after a reattach stop instead of reporting it blocked"
+}
+
+test_reattach_breaks_on_push_in_progress_and_reports_next_action_once() {
+  local sha tdir calls status_out
+  sha=$(setup_fixture task_reattach_push)
+  tdir="$TMP_ROOT/task_reattach_push"
+  mkdir -p "$tdir/config" "$tdir/agy-state" "$tdir/bin"
+  cat > "$tdir/bin/no-mistakes" <<EOF
+#!/usr/bin/env bash
+cmd="\${1:-} \${2:-}"
+printf '%s\n' "\$cmd" >> "$tdir/nm-calls.log"
+if [[ "\$cmd" == "axi status" ]]; then
+  cat <<TOON
+run:
+  id: "01PUSH"
+  status: running
+  head_sha: $sha
+branch_sync:
+  state: pipeline_owned
+  next_action:
+    code: continue_active_run
+    safety: blocked_push_in_progress
+    command: "no-mistakes axi run"
+TOON
+  exit 0
+elif [[ "\$cmd" == "axi run" ]]; then
+  echo 'error: "the pipeline still owns this branch"' >&2
+  exit 1
+fi
+exit 0
+EOF
+  chmod +x "$tdir/bin/no-mistakes"
+  deliver_env "$tdir" FM_DELIVER_REATTACH_PAUSE=0 FM_DELIVER_REATTACH_MAX=5 FM_DELIVER_STATUS_POLL_MAX=1 "$DELIVER" task_reattach_push run >/dev/null 2>&1 || true
+  calls=$(grep -c '^axi run$' "$tdir/nm-calls.log" || true)
+  [ "$calls" -le 1 ] || fail "must not spin axi run on blocked_push_in_progress, saw $calls calls"
+  status_out=$(cat "$tdir/state/task_reattach_push.status")
+  assert_not_contains "$status_out" "after 5 reattaches" "must not report max reattaches"
+  assert_contains "$status_out" "continue_active_run" "must report branch_sync.next_action once"
+  pass "fm-deliver breaks immediately on blocked_push_in_progress and reports next_action once"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3802,4 +3919,7 @@ fm_test_run \
   test_respond_sigterm_after_gate_departure_keeps_watching_run \
   test_sync_heal_keeps_watching_run \
   test_respond_approve_reason_respects_off_policy \
-  test_respond_approve_reason_validates_strips_and_logs
+  test_respond_approve_reason_validates_strips_and_logs \
+  test_reattach_breaks_on_non_transient_intent_error_and_polls_status \
+  test_reattach_stop_keeps_polling_a_long_running_run_until_outcome \
+  test_reattach_breaks_on_push_in_progress_and_reports_next_action_once

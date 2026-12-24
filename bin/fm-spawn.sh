@@ -4763,6 +4763,10 @@ if [ "$KIND" = ship ]; then
   fi
   # Brief/spawn pool-builder agreement
   BRIEF_BUILDER=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]builder=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  if [ "$HARNESS" = agy ] && agy_pool_configured && [ "$MODE" = direct-PR ]; then
+    echo "error: $ID cannot launch: direct-PR ship spawn is refused on the agy account pool because pool accounts hold no GitHub credential; use --mode no-mistakes with fm-brief.sh --pool-build, or a non-pool harness" >&2
+    exit 1
+  fi
   IS_AGY_POOL=0
   if [ "$HARNESS" = agy ] && agy_pool_configured && [ "$MODE" = no-mistakes ]; then
     IS_AGY_POOL=1

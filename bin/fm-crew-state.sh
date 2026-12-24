@@ -124,7 +124,9 @@
 #      a check of the full ci-step log overrides working -> done once checks read
 #      green, so a green PR is never silently read as still-validating. A ci log
 #      whose last marker reports no CI checks reads working (no-checks), and the
-#      crew's own checks-green report is not promoted over it. And a
+#      crew's own checks-green report is not promoted over it; a last marker
+#      saying the repository declares no CI (no_ci: true) reads
+#      declared-no-ci, which counts as green and reads done. And a
 #      terminal failed or cancelled run whose only unfinished step is the ci
 #      monitor, after every substantive step completed (an explicitly skipped
 #      rebase is allowed) and the ci log's last marker reads checks green,
@@ -931,18 +933,27 @@ nm_failed_run_is_green_held_ci() {
 $rows
 EOF
   [ "$saw_ci_failed" = 1 ] || return 1
-  [ "$(nm_ci_checks_state)" = green ]
+  local ci_state
+  ci_state=$(nm_ci_checks_state)
+  [ "$ci_state" = green ] || [ "$ci_state" = declared-no-ci ]
 }
 
 # Apply the header's terminal-delivery safeguard. The earlier green log cannot
 # prove current PR disposition: a subsequent close can itself end the monitor.
 nm_reclassify_failed_run_as_held_green() {
   nm_failed_run_is_green_held_ci || return 1
-  local disposition pr_url
+  local disposition pr_url ci_state detail_prefix detail_note=''
   disposition=$(passed_pr_detail)
+  ci_state=$(nm_ci_checks_state)
+  if [ "$ci_state" = declared-no-ci ]; then
+    detail_prefix="repository declares no CI"
+    detail_note=", no forge check ran"
+  else
+    detail_prefix="checks green"
+  fi
   case "$disposition" in
-    "run passed: PR open") RUN_DETAIL="checks green: PR held for merge (ci monitor ended)" ;;
-    "run passed: PR merged") RUN_DETAIL="checks green: PR merged (ci monitor ended)" ;;
+    "run passed: PR open") RUN_DETAIL="${detail_prefix}: PR held for merge${detail_note} (ci monitor ended)" ;;
+    "run passed: PR merged") RUN_DETAIL="${detail_prefix}: PR merged${detail_note} (ci monitor ended)" ;;
     *) return 1 ;;
   esac
   RUN_STATE="done"
@@ -1085,9 +1096,10 @@ nm_effective_ci_step_status() {
 # actual PR #252 run), or, for a repository whose config declares no_ci: true,
 # "repository declares no CI (no_ci: true) - treating as all checks passed -
 # still monitoring until merged or closed" (pinned from no-mistakes v1.84.0).
-# That no_ci sentence reads as no-checks, like the zero-checks marker: no check
-# ever verified the PR, so it stays working and never promotes a worker's own
-# "checks green" claim, even though its text says "all checks passed". Reads
+# That no_ci sentence reads as declared-no-ci, which counts as green and reads
+# done, since the repository opted out of CI on purpose. The plain zero-checks
+# marker still reads no-checks: no check ever verified the PR, so it stays
+# working and never promotes a worker's own "checks green" claim. Reads
 # the ci step's log via `axi logs --full` and scans
 # it for the MOST RECENT recognized marker (the log is append-only/chronological,
 # so the last match is current): green with nothing red after it means CI is
@@ -1108,7 +1120,7 @@ nm_ci_checks_state() {
     | grep -E 'CI checks passed|repository declares no CI \(no_ci: true\)|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running' \
     | tail -1)
   case "$marker" in
-    *"repository declares no CI (no_ci: true)"*) printf 'no-checks' ;;
+    *"repository declares no CI (no_ci: true)"*) printf 'declared-no-ci' ;;
     *"checks passed"*) printf 'green' ;;
     *"no CI checks reported - still monitoring"*) printf 'no-checks' ;;
     *"no CI checks reported yet"*|*"checks failed"*|*"issues detected"*|*"CI checks running"*) printf 'not-ready' ;;
@@ -1473,15 +1485,19 @@ if [ "$HAVE_RUN" = 1 ]; then
         case "$CI_STEP_STATUS" in
           running)
             CI_LOG_STATE=$(nm_ci_checks_state)
-            if [ "$CI_LOG_STATE" = green ]; then
+            if [ "$CI_LOG_STATE" = green ] || [ "$CI_LOG_STATE" = declared-no-ci ]; then
               RUN_STATE="done"
-              RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
+              if [ "$CI_LOG_STATE" = declared-no-ci ]; then
+                RUN_DETAIL="repository declares no CI: PR ready for review, no forge check ran"
+              else
+                RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
+              fi
               # The run's own PR URL makes this reading actionable even when
               # the worker never reported it and no pr= was recorded.
               ci_pr_url=$(strip_quotes "$(nm_field pr)")
               [ -z "$ci_pr_url" ] || RUN_DETAIL="$RUN_DETAIL: $ci_pr_url"
             elif [ "$CI_LOG_STATE" = no-checks ]; then
-              RUN_DETAIL="no CI checks reported (or repository declares no CI): nothing has verified the PR (still monitoring for merge/close)"
+              RUN_DETAIL="no CI checks reported: nothing has verified the PR (still monitoring for merge/close)"
             fi
             ;;
           fixing)
