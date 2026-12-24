@@ -1029,7 +1029,7 @@ handle_gate_or_outcome() {
     done
 
     if [[ -n "$reattach_stop_reason" ]] && ! grep -q '^gate:' <<<"$status_toon" && [[ -z "$green_pr" ]]; then
-      local poll_outcome poll_i=0 poll_max="${FM_DELIVER_STATUS_POLL_MAX:-5}"
+      local poll_outcome poll_i=0 poll_max="${FM_DELIVER_STATUS_POLL_MAX:-2400}"
       poll_outcome=$(fm_nm_field "$status_toon" outcome | tr -d '"'"'")
       while [[ -z "$poll_outcome" ]] && ! grep -q '^gate:' <<<"$status_toon" &&
         { fm_nm_run_is_executing "$status_toon" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$status_toon"; } &&
