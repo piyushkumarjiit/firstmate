@@ -1,0 +1,9 @@
+launcher rc=0 elapsed=45.443264999s
+## launcher output
+[fm-agy-pool] Notice: FQD unavailable; falling back to paced live /usage checks.
+[fm-agy-pool] Routing model 'gemini-4-neon-high' to 'gpro1' (90% remaining, floor=0%)...
+[fm-agy-pool] Waiting for cache cleanup on 'gpro1' to finish...
+## timeline
+23:56:28.379207575 cleaner releasing lock
+23:56:28.419216108 agy prompt run; cleanup-done=yes
+cleanup lock held by launcher while agy runs

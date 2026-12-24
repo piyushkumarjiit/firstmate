@@ -1,0 +1,78 @@
+### Go left module dirs read-only (as produced by real go get):
+dr-xr-xr-x 3 agentic agentic 4096 Dec 24 00:09 /tmp/fmcache-clean.LCs5/cache/poolidle/go-pkg-mod/rsc.io/quote@v1.5.2
+read-only dirs: 61
+
+### sizes before:
+poolidle    cache=62012KB
+poolbusy    cache=61960KB
+pooltask    cache=61924KB
+poollocked  cache=61936KB
+
+### dry-run:
+[2026-12-24T06:10:47Z] dry-run poolidle: would clear /tmp/fmcache-clean.LCs5/cache/poolidle/go-pkg-mod (24812 KB)
+[2026-12-24T06:10:47Z] dry-run poolidle: would clear /tmp/fmcache-clean.LCs5/cache/poolidle/go-build (37120 KB)
+[2026-12-24T06:10:47Z] dry-run poolidle: would clear /tmp/fmcache-clean.LCs5/cache/poolidle/npm (68 KB)
+[2026-12-24T06:10:48Z] dry-run poolidle: would clear /tmp/fmcache-clean.LCs5/homes/poolidle/.npm (12 KB)
+[2026-12-24T06:10:48Z] skip    poolbusy: live process(es) active
+[2026-12-24T06:10:48Z] skip    pooltask: in-flight pool task (t-inflight)
+[2026-12-24T06:10:48Z] skip    poollocked: pool launch holds the account
+[2026-12-24T06:10:48Z] summary: dry-run total would free 62012 KB
+exit=0
+### sizes after dry-run (unchanged expected):
+poolidle    cache=62012KB
+poolbusy    cache=61960KB
+pooltask    cache=61924KB
+poollocked  cache=61936KB
+
+### real run:
+[2026-12-24T06:10:48Z] freed   poolidle: /tmp/fmcache-clean.LCs5/cache/poolidle/go-pkg-mod (24812 KB)
+[2026-12-24T06:10:48Z] freed   poolidle: /tmp/fmcache-clean.LCs5/cache/poolidle/go-build (37120 KB)
+[2026-12-24T06:10:49Z] freed   poolidle: /tmp/fmcache-clean.LCs5/cache/poolidle/npm (68 KB)
+[2026-12-24T06:10:49Z] freed   poolidle: /tmp/fmcache-clean.LCs5/homes/poolidle/.npm (12 KB)
+[2026-12-24T06:10:49Z] skip    poolbusy: live process(es) active
+[2026-12-24T06:10:49Z] skip    pooltask: in-flight pool task (t-inflight)
+[2026-12-24T06:10:49Z] skip    poollocked: pool launch holds the account
+[2026-12-24T06:10:49Z] summary: total freed 62012 KB
+exit=0
+### sizes after:
+poolidle    cache=24KB
+poolbusy    cache=61960KB
+pooltask    cache=61924KB
+poollocked  cache=61936KB
+
+### poolidle cache subdirs remaining entries:
+go-pkg-mod: 0 entries
+go-build: 0 entries
+m2-repository: 0 entries
+ms-playwright: 0 entries
+npm: 0 entries
+poolidle home .npm leftover: 0 entries
+### untouched state for poolidle:
+token
+conv
+src
+/tmp/fmcache-clean.LCs5/homes/poolidle/.cache/ms-playwright -> /tmp/fmcache-clean.LCs5/cache/poolidle/ms-playwright
+
+### privileged commands issued (first 8):
+sudo -n -u poolidle /usr/bin/env find $F/cache/poolidle/go-pkg-mod -mindepth 1 -maxdepth 1 -print -quit
+sudo -n -u poolidle /usr/bin/env du -sk $F/cache/poolidle/go-pkg-mod
+sudo -n -u poolidle /usr/bin/env chmod -R u+rwX $F/cache/poolidle/go-pkg-mod
+sudo -n -u poolidle /usr/bin/env find $F/cache/poolidle/go-pkg-mod -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+sudo -n -u poolidle /usr/bin/env find $F/cache/poolidle/go-build -mindepth 1 -maxdepth 1 -print -quit
+sudo -n -u poolidle /usr/bin/env du -sk $F/cache/poolidle/go-build
+sudo -n -u poolidle /usr/bin/env chmod -R u+rwX $F/cache/poolidle/go-build
+sudo -n -u poolidle /usr/bin/env find $F/cache/poolidle/go-build -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+non-'-u poolidle /usr/bin/env' commands: 0
+
+### launcher released poollocked; rerun:
+[2026-12-24T06:10:49Z] skip    poollocked: pool launch holds the account
+[2026-12-24T06:10:49Z] summary: total freed 0 KB
+
+### enabled=off:
+[2026-12-24T06:10:49Z] skipped: pool cache cleanup disabled
+exit=0
+
+NOTE (tester): the "launcher released poollocked; rerun" section above is a fixture artifact, not a product result.
+Killing the `flock -s ... sleep 60` wrapper left the orphaned `sleep` child holding the shared lock fd, so the account
+really was still locked. Lock release and launcher/cleaner coordination are driven end-to-end against the real
+fm-agy-pool.sh in scenario-launcher-cleaner-lock.txt.

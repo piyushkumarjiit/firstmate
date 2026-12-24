@@ -1,0 +1,46 @@
+### A. live process: sudo -u nobody sleep 60 running
+2290488 sleep
+[2026-12-24T05:52:12Z] skip    nobody: live process(es) active
+[2026-12-24T05:52:13Z] summary: total freed 0 KB
+rc=0
+
+### B. in-flight pool task meta (account=nobody)
+[2026-12-24T05:52:13Z] skip    nobody: in-flight pool task (t-123)
+[2026-12-24T05:52:13Z] summary: total freed 0 KB
+rc=0
+
+### C. launch holds shared cache-clean lock (as fm-agy-pool.sh does)
+[2026-12-24T05:52:13Z] skip    nobody: pool launch holds the account
+[2026-12-24T05:52:13Z] summary: total freed 0 KB
+rc=0
+
+### D. dry-run (idle)
+[2026-12-24T05:52:17Z] dry-run nobody: would clear /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/go-pkg-mod (460 KB)
+[2026-12-24T05:52:17Z] dry-run nobody: would clear /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/go-build (35248 KB)
+[2026-12-24T05:52:17Z] dry-run nobody: would clear /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/m2-repository (20 KB)
+[2026-12-24T05:52:18Z] dry-run nobody: would clear /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/ms-playwright (16 KB)
+[2026-12-24T05:52:18Z] dry-run nobody: would clear /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/npm (28 KB)
+[2026-12-24T05:52:18Z] summary: dry-run total would free 35772 KB
+rc=0
+dry-run left module in place
+
+### E. real cleanup (idle, real sudo -n as nobody)
+[2026-12-24T05:52:18Z] freed   nobody: /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/go-pkg-mod (460 KB)
+[2026-12-24T05:52:19Z] freed   nobody: /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/go-build (35248 KB)
+[2026-12-24T05:52:19Z] freed   nobody: /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/m2-repository (20 KB)
+[2026-12-24T05:52:19Z] freed   nobody: /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/ms-playwright (16 KB)
+[2026-12-24T05:52:19Z] freed   nobody: /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/../nobody/npm (28 KB)
+[2026-12-24T05:52:19Z] summary: total freed 35772 KB
+rc=0
+
+## state after cleanup
+8	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-build
+8	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod
+8	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository
+8	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/ms-playwright
+8	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/npm
+total 4
+lrwxrwxrwx 1 nobody nogroup 63 Dec 23 23:51 ms-playwright -> /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/ms-playwright
+secret
+c
+wt

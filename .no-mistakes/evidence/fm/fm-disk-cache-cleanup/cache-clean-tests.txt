@@ -1,0 +1,7 @@
+1..4
+ok - cleanup clears only rebuildable caches on idle pool accounts and respects dry-run
+ok - cleanup exits cleanly without touching caches when disabled
+ok - cache-root subdirs are sized and cleared as the owning pool user via the sudo prefix
+ok - cleanup skips an account whose cache-clean lock is held by a pool launch
+FM_TEST_COMPLETE
+rc=0

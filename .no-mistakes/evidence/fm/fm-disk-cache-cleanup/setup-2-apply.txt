@@ -1,0 +1,24 @@
+$ fm-agy-pool-setup.sh apply
+fm-agy-pool-setup: mode=apply operator=agentic pool=nobody
+fixed   created /tmp/fm-cachelab.uvuTwi/nm/worktrees
+fixed   ACL (access + default) for nobody on /tmp/fm-cachelab.uvuTwi/nm/worktrees
+fixed   traverse ACL for nobody on /tmp/fm-cachelab.uvuTwi/nm
+ok      worktrees directory /tmp/fm-cachelab.uvuTwi/nm/worktrees reachable by nobody
+ok      task directory /tmp/fm-cachelab.uvuTwi/fmhome/state reachable by nobody
+ok      task directory /tmp/fm-cachelab.uvuTwi/fmhome/data reachable by nobody
+ok      projects directory /tmp/fm-cachelab.uvuTwi/fmhome/projects reachable by nobody
+ok      no operator GitHub credential helper for nobody
+MISSING operator push credentials: no working gh login for agentic in /tmp/fm-cachelab.uvuTwi/gh (run: gh auth login)
+MISSING operator push credentials: no git credential for github.com served to agentic (run: git config --global --replace-all 'credential.https://github.com.helper' '!GH_CONFIG_DIR=/tmp/fm-cachelab.uvuTwi/gh /bin/false auth git-credential')
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fm-cachelab.uvuTwi/poolstate (Neon accounts reserved automatically)
+ok      usage log not created yet (pool writes it on first run)
+ok      pool state readable: /tmp/fm-cachelab.uvuTwi/poolstate
+ok      pool run logs readable
+MISSING no-mistakes config /tmp/fm-cachelab.uvuTwi/nm/config.yaml not found
+MISSING FQD reporter hook missing for nobody (/tmp/fm-cachelab.uvuTwi/homes/nobody/.gemini/config/hooks.json); fix: sudo bin/fm-agy-pool-provision.sh
+fixed   created pool cache root /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache
+fixed   pool cache directory and ACLs for nobody at /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody
+fixed   configured pool caches for nobody -> /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody
+fixed   installed pool cache cleanup cron job (6h)
+result: 4 item(s) need attention
+rc=1

@@ -1,0 +1,68 @@
+## home after apply
+/tmp/fm-cachelab.uvuTwi/homes/nobody:
+total 36
+drwxrwxr-x 8 nobody  nogroup 4096 Dec 23 23:51 .
+drwxrwxr-x 3 agentic agentic 4096 Dec 23 23:50 ..
+drwxrwxr-x 2 nobody  nogroup 4096 Dec 23 23:51 .cache
+drwxr-xr-x 3 nobody  nogroup 4096 Dec 23 23:51 .config
+drwxrwxr-x 3 nobody  nogroup 4096 Dec 23 23:50 .gemini
+drwxrwxr-x 2 nobody  nogroup 4096 Dec 23 23:51 .m2
+-rw-r--r-- 1 nobody  nogroup   60 Dec 23 23:51 .npmrc
+drwxrwxr-x 3 nobody  nogroup 4096 Dec 23 23:50 go
+drwxrwxr-x 3 nobody  nogroup 4096 Dec 23 23:50 worktrees
+
+/tmp/fm-cachelab.uvuTwi/homes/nobody/.cache:
+total 12
+drwxrwxr-x 2 nobody nogroup 4096 Dec 23 23:51 .
+drwxrwxr-x 8 nobody nogroup 4096 Dec 23 23:51 ..
+lrwxrwxrwx 1 nobody nogroup   63 Dec 23 23:51 ms-playwright -> /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/ms-playwright
+/tmp/fm-cachelab.uvuTwi/homes/nobody/go
+/tmp/fm-cachelab.uvuTwi/homes/nobody/go/pkg
+/tmp/fm-cachelab.uvuTwi/homes/nobody/.m2
+/tmp/fm-cachelab.uvuTwi/homes/nobody/.m2/settings.xml
+## go env
+GOMODCACHE=/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod
+GOCACHE=/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-build
+## npmrc
+cache=/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/npm
+## settings.xml
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <localRepository>/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository</localRepository>
+</settings>
+## cache root
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-build
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-build/aa
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-build/aa/b
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod/old.example
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod/old.example/pkg@v1
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod/old.example/pkg@v1/a.go
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository/org
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository/org/x
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository/org/x/x.jar
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/ms-playwright
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/ms-playwright/chromium-1
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/ms-playwright/chromium-1/chrome
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/npm
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/npm/_cacache
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/npm/_cacache/x
+# file: /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod
+# owner: agentic
+# group: agentic
+user::rwx
+user:agentic:rwx
+user:nobody:rwx
+group::---
+mask::rwx
+other::---
+default:user::rwx
+default:user:agentic:rwx
+default:user:nobody:rwx
+default:group::---
+default:mask::rwx
+default:other::---
+
+## crontab
+0 */6 * * * FM_HOME=/tmp/fm-cachelab.uvuTwi/fmhome FM_CONFIG_OVERRIDE=/tmp/fm-cachelab.uvuTwi/fmhome/config {run-worktree}/bin/fm-agy-pool-cache-clean.sh >> /tmp/fm-cachelab.uvuTwi/fmhome/state/agy-pool-cache-clean.log 2>&1 # fm-agy-pool-cache-clean

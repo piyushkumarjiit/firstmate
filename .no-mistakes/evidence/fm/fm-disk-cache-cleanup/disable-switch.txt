@@ -1,0 +1,10 @@
+$ config/agy-pool-cache: enabled=off
+$ fm-agy-pool-setup.sh apply
+ok      pool cache relocation disabled (config/agy-pool-cache)
+fixed   removed pool cache cleanup cron job (disabled)
+## crontab now:
+
+(end)
+$ fm-agy-pool-cache-clean.sh
+[2026-12-24T06:02:43Z] skipped: pool cache cleanup disabled
+rc=0

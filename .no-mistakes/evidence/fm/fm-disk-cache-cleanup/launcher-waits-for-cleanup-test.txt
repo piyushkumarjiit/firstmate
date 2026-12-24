@@ -1,0 +1,4 @@
+ok - launch waits for an account's cache cleanup and holds the account lock while agy runs
+ok - launch waits for an account's cache cleanup and holds the account lock while agy runs
+ok - launch waits for an account's cache cleanup and holds the account lock while agy runs
+mutant (no lock wait): not ok - launch must report waiting for cleanup: [fm-agy-pool] Routing model 'gemini-4-neon-high' to 'gpro1' (90% remaining, floor=15%)...

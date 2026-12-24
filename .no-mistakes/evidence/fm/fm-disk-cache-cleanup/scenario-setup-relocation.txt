@@ -1,0 +1,144 @@
+### pool home before:
+.
+./.cache
+./.cache/go-build
+./.cache/go-build/aa
+./.cache/ms-playwright
+./.cache/ms-playwright/chromium-1
+./.cache/ms-playwright/chromium-1/chrome
+./.m2
+./.m2/repository
+./.m2/repository/org
+./.m2/repository/org/x
+./.npm
+./.npm/_cacache
+./.npm/_cacache/idx
+./go
+./go/pkg
+./go/pkg/mod
+./go/pkg/mod/example.com
+
+### setup check with root parent absent (root=/tmp/fmcache-setup.F5wu/nodisk/fm-pool-cache):
+ok      pool cache root parent /tmp/fmcache-setup.F5wu/nodisk not present; cache relocation skipped
+MISSING pool cache cleanup cron job missing or out of date (expected interval 6h)
+
+### setup apply (root=/tmp/fmcache-setup.F5wu/disk/fm-pool-cache):
+fixed   ACL (access + default) for agentic on /tmp/fmcache-setup.F5wu/nm/worktrees
+fixed   traverse ACL for agentic on /tmp/fmcache-setup.F5wu/nm
+ok      worktrees directory /tmp/fmcache-setup.F5wu/nm/worktrees reachable by agentic
+ok      task directory /tmp/fmcache-setup.F5wu/home/state not created yet
+ok      task directory /tmp/fmcache-setup.F5wu/home/data not created yet
+ok      projects directory /tmp/fmcache-setup.F5wu/home/projects not created yet
+MISSING operator push credentials: no working gh login for agentic in /tmp/fmcache-setup.F5wu/gh (run: gh auth login)
+MISSING operator push credentials: no git credential for github.com served to agentic (run: git config --global --replace-all 'credential.https://github.com.helper' '!GH_CONFIG_DIR=/tmp/fmcache-setup.F5wu/gh /tmp/fmcache-setup.F5wu/bin/gh auth git-credential')
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fmcache-setup.F5wu/state (Neon accounts reserved automatically)
+ok      pool state readable: /tmp/fmcache-setup.F5wu/state
+info    review_agents do not use antigravity; Gemini review/fix is not active in /tmp/fmcache-setup.F5wu/nm/config.yaml
+fixed   created pool cache root /tmp/fmcache-setup.F5wu/disk/fm-pool-cache
+fixed   pool cache directory and ACLs for agentic at /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic
+fixed   configured pool caches for agentic -> /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic
+fixed   installed pool cache cleanup cron job (6h)
+result: 2 item(s) need attention
+
+### pool home after:
+.
+./.cache
+./.cache/ms-playwright
+./.config
+./.config/go
+./.config/go/env
+./.m2
+./.m2/settings.xml
+./.npmrc
+./go
+./go/pkg
+lrwxrwxrwx 1 agentic agentic 64 Dec 24 00:09 /tmp/fmcache-setup.F5wu/poolhome/.cache/ms-playwright -> /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic/ms-playwright
+
+### relocated cache root:
+.
+./agentic
+./agentic/go-build
+./agentic/go-build/aa
+./agentic/go-pkg-mod
+./agentic/go-pkg-mod/example.com
+./agentic/go-pkg-mod/example.com/m@v1
+./agentic/go-pkg-mod/example.com/m@v1/go.mod
+./agentic/m2-repository
+./agentic/m2-repository/org
+./agentic/m2-repository/org/x
+./agentic/m2-repository/org/x/x.jar
+./agentic/ms-playwright
+./agentic/ms-playwright/chromium-1
+./agentic/ms-playwright/chromium-1/chrome
+./agentic/npm
+./agentic/npm/_cacache
+./agentic/npm/_cacache/idx
+
+### ACL on agentic cache dir:
+user::rwx
+user:agentic:rwx
+group::---
+mask::rwx
+other::---
+default:user::rwx
+default:user:agentic:rwx
+default:group::---
+default:mask::rwx
+default:other::---
+
+### crontab:
+existing-cron-line # keep me
+0 */6 * * * FM_HOME=/tmp/fmcache-setup.F5wu/home {run-worktree}/bin/fm-agy-pool-cache-clean.sh >> /tmp/fmcache-setup.F5wu/home/state/agy-pool-cache-clean.log 2>&1 # fm-agy-pool-cache-clean
+
+### real consumers as the pool home:
+go env GOMODCACHE = /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic/go-pkg-mod
+go env GOCACHE    = /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic/go-build
+npm config get cache = /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic/npm
+maven settings localRepository: /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic/m2-repository
+
+### second apply (idempotency) and check:
+ok      ACL (access + default) for agentic on /tmp/fmcache-setup.F5wu/nm/worktrees
+ok      traverse ACL for agentic on /tmp/fmcache-setup.F5wu/nm
+ok      worktrees directory /tmp/fmcache-setup.F5wu/nm/worktrees reachable by agentic
+ok      task directory /tmp/fmcache-setup.F5wu/home/state not created yet
+ok      task directory /tmp/fmcache-setup.F5wu/home/data not created yet
+ok      projects directory /tmp/fmcache-setup.F5wu/home/projects not created yet
+MISSING operator push credentials: no working gh login for agentic in /tmp/fmcache-setup.F5wu/gh (run: gh auth login)
+MISSING operator push credentials: no git credential for github.com served to agentic (run: git config --global --replace-all 'credential.https://github.com.helper' '!GH_CONFIG_DIR=/tmp/fmcache-setup.F5wu/gh /tmp/fmcache-setup.F5wu/bin/gh auth git-credential')
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fmcache-setup.F5wu/state (Neon accounts reserved automatically)
+ok      pool state readable: /tmp/fmcache-setup.F5wu/state
+info    review_agents do not use antigravity; Gemini review/fix is not active in /tmp/fmcache-setup.F5wu/nm/config.yaml
+ok      pool cache directory and ACLs for agentic at /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic
+ok      pool cache config and symlinks for agentic
+ok      pool cache cleanup cron job installed (6h)
+ok      ACL (access + default) for agentic on /tmp/fmcache-setup.F5wu/nm/worktrees
+ok      traverse ACL for agentic on /tmp/fmcache-setup.F5wu/nm
+ok      worktrees directory /tmp/fmcache-setup.F5wu/nm/worktrees reachable by agentic
+ok      task directory /tmp/fmcache-setup.F5wu/home/state not created yet
+ok      task directory /tmp/fmcache-setup.F5wu/home/data not created yet
+ok      projects directory /tmp/fmcache-setup.F5wu/home/projects not created yet
+MISSING operator push credentials: no working gh login for agentic in /tmp/fmcache-setup.F5wu/gh (run: gh auth login)
+MISSING operator push credentials: no git credential for github.com served to agentic (run: git config --global --replace-all 'credential.https://github.com.helper' '!GH_CONFIG_DIR=/tmp/fmcache-setup.F5wu/gh /tmp/fmcache-setup.F5wu/bin/gh auth git-credential')
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fmcache-setup.F5wu/state (Neon accounts reserved automatically)
+ok      pool state readable: /tmp/fmcache-setup.F5wu/state
+info    review_agents do not use antigravity; Gemini review/fix is not active in /tmp/fmcache-setup.F5wu/nm/config.yaml
+ok      pool cache directory and ACLs for agentic at /tmp/fmcache-setup.F5wu/disk/fm-pool-cache/agentic
+ok      pool cache config and symlinks for agentic
+ok      pool cache cleanup cron job installed (6h)
+
+### disable via config/agy-pool-cache enabled=off then apply:
+ok      ACL (access + default) for agentic on /tmp/fmcache-setup.F5wu/nm/worktrees
+ok      traverse ACL for agentic on /tmp/fmcache-setup.F5wu/nm
+ok      worktrees directory /tmp/fmcache-setup.F5wu/nm/worktrees reachable by agentic
+ok      task directory /tmp/fmcache-setup.F5wu/home/state not created yet
+ok      task directory /tmp/fmcache-setup.F5wu/home/data not created yet
+ok      projects directory /tmp/fmcache-setup.F5wu/home/projects not created yet
+MISSING operator push credentials: no working gh login for agentic in /tmp/fmcache-setup.F5wu/gh (run: gh auth login)
+MISSING operator push credentials: no git credential for github.com served to agentic (run: git config --global --replace-all 'credential.https://github.com.helper' '!GH_CONFIG_DIR=/tmp/fmcache-setup.F5wu/gh /tmp/fmcache-setup.F5wu/bin/gh auth git-credential')
+ok      model discovery uses per-account cached 'agy models' catalogs in /tmp/fmcache-setup.F5wu/state (Neon accounts reserved automatically)
+ok      pool state readable: /tmp/fmcache-setup.F5wu/state
+info    review_agents do not use antigravity; Gemini review/fix is not active in /tmp/fmcache-setup.F5wu/nm/config.yaml
+ok      pool cache relocation disabled (config/agy-pool-cache)
+fixed   removed pool cache cleanup cron job (disabled)
+crontab now:
+existing-cron-line # keep me

@@ -1,0 +1,16 @@
+## after real 'go build' as nobody
+dr-xr-x--- nobody /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod/dario.cat/mergo@v1.0.0
+-r--r----- nobody /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod/dario.cat/mergo@v1.0.0/merge.go
+user:agentic:rwx	#effective:r-x
+mask::r-x
+default:user:agentic:rwx
+default:mask::rwx
+35180	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-build
+460	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod
+20	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository
+16	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/ms-playwright
+28	/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/npm
+## operator rm without sudo (the hazard the fix addresses):
+rm: cannot remove '/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod/dario.cat/mergo@v1.0.0/issue84_test.go': Permission denied
+rm: cannot remove '/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod/dario.cat/mergo@v1.0.0/issue83_test.go': Permission denied
+-> operator cannot delete read-only module tree

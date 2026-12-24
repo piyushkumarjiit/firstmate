@@ -1,0 +1,18 @@
+=== C1: cleanup in progress on gpro1, then a pool launch picks gpro1 ===
+launcher exit=0 cleaner exit=0
+--- launcher stderr (cache lines):
+[fm-agy-pool] Waiting for cache cleanup on 'gpro1' to finish...
+--- cleaner output:
+[2026-12-24T06:12:15Z] freed   gpro1: /tmp/fmcache-lock.5eVc/cache/gpro1/npm (36 KB)
+[2026-12-24T06:12:16Z] summary: total freed 36 KB
+--- event order (cleaner must finish deleting before agy task starts):
+1: cleaner-deleting-done
+2: agy-task-started
+--- 6h cleaner fired DURING the launched agy task:
+[2026-12-24T06:12:16Z] skip    gpro1: pool launch holds the account
+[2026-12-24T06:12:16Z] summary: total freed 0 KB
+
+=== C2: account idle again after launch exits -> cleaner frees it ===
+[2026-12-24T06:12:35Z] freed   gpro1: /tmp/fmcache-lock.5eVc/cache/gpro1/npm (36 KB)
+[2026-12-24T06:12:35Z] summary: total freed 36 KB
+exit=0

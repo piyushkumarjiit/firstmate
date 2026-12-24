@@ -1,0 +1,8 @@
+$ (as nobody) go env GOMODCACHE GOCACHE
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-pkg-mod
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/go-build
+$ HOME=<pool home> npm config get cache   (npm binary not reachable by nobody; operator npm reads the pool .npmrc)
+/tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/npm
+$ (as nobody) mvn -Duser.home=<pool home> -X -o -N validate | grep "local repository"
+[DEBUG] Reading user settings from /tmp/fm-cachelab.uvuTwi/homes/nobody/.m2/settings.xml
+[DEBUG] Using local repository at /tmp/fm-cachelab.uvuTwi/disk/fm-pool-cache/nobody/m2-repository
