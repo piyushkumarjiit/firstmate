@@ -1,0 +1,4 @@
+post-Stop process (descendant of primary claude pid 220514), newest mirror entry: {"seq":8,"tag":"main"}
+$ bin/fm-captain-hold.sh answer h-pre2 --decision-file decision2.txt --release --captain-present
+fm-captain-hold: task h-pre2 stays held: holds created before stand-in entry cannot be released while stand-in mode is active (dialog mirror does not show an active live captain chat turn after stand-in entry; exit stand-in with /standin off first)
+rc=1

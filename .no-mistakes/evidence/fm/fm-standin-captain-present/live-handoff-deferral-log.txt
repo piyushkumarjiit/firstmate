@@ -1,0 +1,16 @@
+# state/.supervision-handoff.log from live lab (real Claude primary on tmux pane, real fm-supervision-handoff.sh, real watcher)
+1798084922	retry	labtok1	empty
+1798084926	retry	labtok1	deferred	busy
+1798084931	retry	labtok1	deferred	composer-not-empty
+1798084936	retry	labtok1	deferred	composer-not-empty
+1798084941	retry	labtok1	deferred	composer-not-empty
+1798084945	retry	labtok1	deferred	composer-not-empty
+1798084949	retry	labtok1	deferred	composer-not-empty
+1798084954	retry	labtok1	deferred	composer-not-empty
+
+# pane at end (captain draft preserved, not overwritten):
+✻ Sautéed for 6s · done 10:02 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ draft the captain is still typing
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

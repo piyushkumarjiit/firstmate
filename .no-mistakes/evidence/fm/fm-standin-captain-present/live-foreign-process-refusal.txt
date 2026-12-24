@@ -1,0 +1,3 @@
+$ (shell outside the primary claude ancestry) bin/fm-captain-hold.sh answer h-pre2 --decision-file decision2.txt --release --captain-present
+fm-captain-hold: task h-pre2 stays held: holds created before stand-in entry cannot be released while stand-in mode is active (caller does not own this home's primary session lock; exit stand-in with /standin off first)
+rc=1
