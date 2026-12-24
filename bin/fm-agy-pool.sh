@@ -69,6 +69,8 @@ AGY_BIN="${AGY_BIN:-/usr/local/bin/agy}"
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=bin/fm-agy-pool-state-lib.sh
 . "$SCRIPT_DIR/fm-agy-pool-state-lib.sh"
+# shellcheck source=bin/fm-agy-pool-cache-lib.sh
+. "$SCRIPT_DIR/fm-agy-pool-cache-lib.sh"
 STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
 USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
 MIN_REMAINING_PCT="${FM_AGY_MIN_PCT:-15}"         # Switch accounts when <= 15% left
@@ -2495,16 +2497,22 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     fi
   fi
 
+  CACHE_ENV=()
+  if fm_agy_pool_cache_load_config "${FM_CONFIG_OVERRIDE:-${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}/config}" 2>/dev/null \
+     && [[ "$FM_CACHE_ENABLED" == on && -d "$FM_CACHE_ROOT/$SELECTED_USER" ]]; then
+    mapfile -t CACHE_ENV < <(fm_agy_pool_cache_env_lines "$FM_CACHE_ROOT" "$SELECTED_USER")
+  fi
+
   if [[ "$USE_ARGV_FILES" -eq 1 ]]; then
     RUN_CMD=(sudo -H -u "$SELECTED_USER"
       /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
-      "${FORWARD_ENV[@]}"
+      "${FORWARD_ENV[@]}" "${CACHE_ENV[@]}"
       "FM_AGY_ARGV_DIR=$ARGV_DIR" "FM_AGY_ARGV_SLOTS=$ARGV_SLOTS"
       /bin/bash -c "$ARGV_LOADER" fm-agy-pool "$AGY_BIN" "${ARGS_SENT[@]}")
   else
     RUN_CMD=(sudo -H -u "$SELECTED_USER"
       /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
-      "${FORWARD_ENV[@]}"
+      "${FORWARD_ENV[@]}" "${CACHE_ENV[@]}"
       "$AGY_BIN" "${AGY_ARGS[@]}")
   fi
 

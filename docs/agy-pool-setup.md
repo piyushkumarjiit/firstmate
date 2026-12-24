@@ -26,6 +26,8 @@ Its header owns the full setup order, the environment variables, adding or remov
 - Optional FQD quota reporter hook presence (`~/.gemini/config/hooks.json`, checked via `/usr/bin/test -s` when `/usr/local/bin/fqd-quota-reporter.mjs` exists on the host).
 - A report of the no-mistakes reviewer and fixer configuration for Gemini runs, including whether `agent_path_override.antigravity` points at `bin/agy-pool/nm-agy`.
   That file is edited by hand; this step is check-only and the script never writes the no-mistakes config.
+- Per-account rebuildable cache relocation (`go/pkg/mod`, `.cache/go-build`, `.m2/repository`, `.cache/ms-playwright`, `.npm`) to private per-user directories under `/mnt/hdd-storage/fm-pool-cache/<user>` (configured via [agy pool cache](configuration.md#agy-pool-cache-configagy-pool-cache)), migrating or dropping existing root-disk caches and skipping cleanly when the target disk parent is absent.
+- A periodic user crontab entry (default `6h`) running `bin/fm-agy-pool-cache-clean.sh` to clear those rebuildable caches only on idle pool accounts (no live process owned by the user and no in-flight pool task).
 
 ## What changes with a pool configured
 
@@ -80,7 +82,7 @@ Content a pool account wrote is untrusted input to the operator: the operator, o
 
 ## Overrides
 
-Paths and accounts can be redirected with `POOL_CONF`, the legacy model-map path `MODELS_CONF` (reported and ignored), `FM_NM_WORKTREES`, `FM_NM_CONFIG`, `FM_AGY_USAGE_LOG`, `FM_AGY_STATE_DIR`, `FM_HOME`, `FM_STATE_OVERRIDE`, `FM_DATA_OVERRIDE`, `FM_PROJECTS_OVERRIDE`, `FM_GH_CONFIG_DIR`, `FM_GH_BIN`, and `FM_SETUP_SUDO` (set to `none` to print per-account commands instead of running them).
+Paths and accounts can be redirected with `POOL_CONF`, the legacy model-map path `MODELS_CONF` (reported and ignored), `FM_NM_WORKTREES`, `FM_NM_CONFIG`, `FM_AGY_USAGE_LOG`, `FM_AGY_STATE_DIR`, `FM_HOME`, `FM_STATE_OVERRIDE`, `FM_DATA_OVERRIDE`, `FM_PROJECTS_OVERRIDE`, `FM_CONFIG_OVERRIDE`, `FM_AGY_POOL_CACHE_CONF`, `FM_AGY_POOL_CACHE_ENABLED`, `FM_AGY_POOL_CACHE_ROOT`, `FM_AGY_POOL_CACHE_INTERVAL`, `FM_CRONTAB_BIN`, `FM_GH_CONFIG_DIR`, `FM_GH_BIN`, and `FM_SETUP_SUDO` (set to `none` to print per-account commands instead of running them).
 The script header owns the exact list.
-Verification lives in `tests/fm-agy-pool-setup.test.sh` and `tests/fm-agy-pool-provision.test.sh`.
+Verification lives in `tests/fm-agy-pool-setup.test.sh`, `tests/fm-agy-pool-cache-clean.test.sh`, and `tests/fm-agy-pool-provision.test.sh`.
 For large review prompts see [`contrib/no-mistakes-antigravity-stdin/README.md`](../contrib/no-mistakes-antigravity-stdin/README.md).

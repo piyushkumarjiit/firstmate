@@ -1451,6 +1451,10 @@ families_for_changed_path() {
     bin/fm-agy-pool-setup.sh)
       printf '%s\n' "__script__:fm-agy-pool-setup.test.sh"
       ;;
+    bin/fm-agy-pool-cache-clean.sh|bin/fm-agy-pool-cache-lib.sh)
+      printf '%s\n' "__script__:fm-agy-pool-cache-clean.test.sh"
+      printf '%s\n' "__script__:fm-agy-pool-setup.test.sh"
+      ;;
     bin/fm-agy-pool-provision.sh)
       printf '%s\n' "__script__:fm-agy-pool-provision.test.sh"
       ;;
