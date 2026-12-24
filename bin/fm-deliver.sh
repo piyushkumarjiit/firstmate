@@ -539,14 +539,21 @@ run_pool_builder_format_gate() {
   out_file=$(mktemp)
   run_pool_format_check_cmd "$timeout_s" >"$out_file" 2>&1 || rc=$?
 
+  local dirty=""
   if [[ "$rc" -eq 0 ]]; then
-    rm -f "$FORMAT_GATE_FILE" "$out_file"
-    dlog_note "$DRIVE_LOG" "format/lint gate passed ($FMT_CHECK_DESC) on $ACTUAL_SHA"
-    return 0
+    dirty=$(wt_git "$WORKTREE" status --porcelain 2>/dev/null || true)
+    if [[ -z "$dirty" ]]; then
+      rm -f "$FORMAT_GATE_FILE" "$out_file"
+      dlog_note "$DRIVE_LOG" "format/lint gate passed ($FMT_CHECK_DESC) on $ACTUAL_SHA"
+      return 0
+    fi
+    printf 'files changed by the check:\n%s\n' "$dirty" > "$out_file"
   fi
 
   local fail_reason snippet detail builder_msg send_cmd control_cmd steered=0 now
-  if [[ "$rc" -eq 124 ]]; then
+  if [[ -n "$dirty" ]]; then
+    fail_reason="exited 0 but modified the worktree; review and commit the changed files"
+  elif [[ "$rc" -eq 124 ]]; then
     fail_reason="timed out after ${timeout_s}s"
   else
     fail_reason="exited $rc"
@@ -2466,7 +2473,7 @@ case "$SUBCMD" in
       if [[ "${FM_DELIVER_RETRY:-0}" == 1 ]]; then
         rm -f "$FORMAT_GATE_FILE"
       else
-        echo "error: format/lint gate failed on head $ACTUAL_SHA; refusing 'done' until the builder fixes and recommits (or rerun with FM_DELIVER_RETRY=1)" >&2
+        echo "error: format/lint gate failed on head $ACTUAL_SHA; refusing 'done' until the builder fixes and recommits; FM_DELIVER_RETRY=1 only re-runs the check on this head (for a flaky failure or timeout), it does not bypass the gate" >&2
         exit 1
       fi
     fi

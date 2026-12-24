@@ -4089,6 +4089,53 @@ EOF2
   pass "pool format gate respects per-project opt-out in config"
 }
 
+test_pool_format_gate_fails_when_passing_check_dirties_tree() {
+  local sha
+  sha=$(setup_fixture task_fmt_dirty)
+  local tdir="$TMP_ROOT/task_fmt_dirty"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_dirty.meta"
+  printf 'x = 1\n' > "$tdir/wt/code.py"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: lint
+lint:
+	@printf 'x = 1  # fixed\n' > code.py
+EOF2
+  git -C "$tdir/wt" add Makefile code.py
+  git -C "$tdir/wt" commit -q -m "add autofixing lint"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_dirty.status"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_dirty run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when a passing check modifies the worktree"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when the check dirtied the worktree"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_dirty.status")" "working" "status must transition away from done"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_dirty.status")" "code.py" "status must name the modified file"
+  assert_contains "$(cat "$tdir/send-calls.log")" "modified the worktree" "builder must be told the check changed files"
+  assert_not_contains "$(cat "$tdir/data/task_fmt_dirty/drive.log")" "format/lint gate passed" "gate must not log a pass for a dirtied tree"
+  pass "pool format gate fails and steers the builder when a passing check leaves the worktree dirty"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -4191,4 +4238,5 @@ fm_test_run \
   test_pool_format_gate_fail_steers_and_refuses_done \
   test_pool_format_gate_no_declared_check_skips \
   test_pool_format_gate_timeout_relaunches_and_blocks_done \
-  test_pool_format_gate_opt_out_skips
+  test_pool_format_gate_opt_out_skips \
+  test_pool_format_gate_fails_when_passing_check_dirties_tree
