@@ -510,7 +510,7 @@ fm_pr_metadata_identity_parse() {
           fm_pr_head_valid "$value" || post_pr_invalid=1
         fi
         ;;
-      pr_open=*|control_relaunch_tx=*|claude_session_id=*|x_request=*|x_request_ts=*|x_followups=*|x_platform=*|x_reply_max_chars=*)
+      pr_open=*|control_relaunch_tx=*|claude_session_id=*|merge_checks_source=*|x_request=*|x_request_ts=*|x_followups=*|x_platform=*|x_reply_max_chars=*)
         # Lifecycle, open-PR, and relay fields may be appended after the PR identity.
         ;;
       *)
@@ -1331,21 +1331,151 @@ github_required_checks_missing() {
 # Reads the check runs at <head> with their producing app into
 # FM_PR_GITHUB_PRODUCERS, only when a required check in FM_PR_GITHUB_REQUIRED
 # names its app; '[]' otherwise or when the read fails, which returns 1.
+# Sets FM_PR_GITHUB_CHECKS_FORBIDDEN=true when the failure is a token-permission
+# 403 ("Resource not accessible by personal access token").
 FM_PR_GITHUB_PRODUCERS='[]'
+FM_PR_GITHUB_CHECKS_FORBIDDEN=false
 github_read_required_producers() {  # <head>
-  local head=$1 runs
+  local head=$1 runs api_err api_err_text
   FM_PR_GITHUB_PRODUCERS='[]'
+  FM_PR_GITHUB_CHECKS_FORBIDDEN=false
   printf '%s' "$FM_PR_GITHUB_REQUIRED" | jq -e 'any(.[]; .app_id != null)' >/dev/null || return 0
-  if ! runs=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$PR_OWNER/$PR_REPO/commits/$head/check-runs" 2>/dev/null) \
+  api_err=$(mktemp "${TMPDIR:-/tmp}/fm-pr-producers-err.XXXXXX") || return 1
+  if ! runs=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$PR_OWNER/$PR_REPO/commits/$head/check-runs" 2>"$api_err") \
     || [ -z "$runs" ] \
     || ! FM_PR_GITHUB_PRODUCERS=$(printf '%s' "$runs" | jq -sc --arg head "$head" '
       [ .[] | if (.check_runs | type) == "array" then .check_runs[] else error("invalid check runs") end
         | if (.name | type) == "string" and (.app.id | type) == "number" and .head_sha == $head
           then . else error("invalid check producer") end ]' 2>/dev/null); then
+    api_err_text=$(cat "$api_err" 2>/dev/null || true)
+    rm -f "$api_err"
+    if github_checks_forbidden_by_token "$api_err_text"; then
+      # shellcheck disable=SC2034 # read by callers
+      FM_PR_GITHUB_CHECKS_FORBIDDEN=true
+    fi
     # shellcheck disable=SC2034 # read by the callers
     FM_PR_GITHUB_PRODUCERS='[]'
     return 1
   fi
+  rm -f "$api_err"
+}
+
+# Whether a failed GitHub checks/rollup read (the gh stderr given) is an HTTP 403
+# caused by a token without Checks access ("Resource not accessible by personal
+# access token"), as opposed to a 404, network error, rate limit, or unrelated 403.
+github_checks_forbidden_by_token() {
+  case "$1" in
+    *"Resource not accessible by personal access token"*) return 0 ;;
+  esac
+  return 1
+}
+
+# Normalize paginated GitHub Actions workflow runs and jobs JSON files for <head>
+# into {"run_count": N, "statusCheckRollup": [...]}.
+github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
+  local head=$1 runs_file=$2 jobs_file=$3
+  [ -s "$runs_file" ] || return 1
+  if [ ! -s "$jobs_file" ]; then
+    printf '{"jobs":[]}\n' > "$jobs_file" || return 1
+  fi
+  jq -n -c --arg head "$head" --slurpfile runs_raw "$runs_file" --slurpfile jobs_raw "$jobs_file" '
+    ([ $runs_raw[]
+       | if type == "object" and (.workflow_runs | type) == "array" then .workflow_runs[]
+         else error("invalid workflow_runs page") end
+       | select(type == "object" and .head_sha == $head)
+       | if (.id | type) != "number" then error("invalid run id") else . end
+     ]) as $runs
+    | ([ $jobs_raw[]
+         | if type == "object" and (.jobs | type) == "array" then .jobs[]
+           else error("invalid jobs page") end
+         | select(type == "object" and (if .head_sha != null then .head_sha == $head else true end))
+       ]) as $jobs
+    | ([ $runs[] | .id ]) as $run_ids
+    | ([ $runs[]
+         | . as $r
+         | ([ $jobs[] | select(.run_id == $r.id) ]) as $rjobs
+         | if .status != "completed" then
+             {
+               __typename: "CheckRun",
+               name: (.name // "workflow run"),
+               status: ((.status // "IN_PROGRESS") | ascii_upcase),
+               conclusion: (if .conclusion == null then null else (.conclusion | ascii_upcase) end),
+               startedAt: (.run_started_at // .created_at // null),
+               isRequired: false
+             }
+           elif (($rjobs | length) == 0)
+             and ((.conclusion // "") | IN("success", "skipped", "neutral") | not) then
+             {
+               __typename: "CheckRun",
+               name: (.name // "workflow run"),
+               status: "COMPLETED",
+               conclusion: (if .conclusion == null then "FAILURE" else (.conclusion | ascii_upcase) end),
+               startedAt: (.run_started_at // .created_at // null),
+               isRequired: false
+             }
+           else empty end
+       ] + [ $jobs[]
+             | {
+                 __typename: "CheckRun",
+                 name: (.name // ""),
+                 status: ((.status // "IN_PROGRESS") | ascii_upcase),
+                 conclusion: (if .conclusion == null then null else (.conclusion | ascii_upcase) end),
+                 startedAt: (.started_at // null),
+                 detailsUrl: (.html_url // ""),
+                 isRequired: false
+               }
+           ]) as $checks
+    | {run_count: ($run_ids | length), statusCheckRollup: $checks}
+  ' 2>/dev/null
+}
+
+FM_PR_ACTIONS_CHECKS_JSON=
+github_read_actions_runs_checks() {  # <owner> <repo> <head>
+  local owner=$1 repo=$2 head=$3
+  local tmp_dir runs_file jobs_file run_ids run_id run_jobs_raw
+  FM_PR_ACTIONS_CHECKS_JSON=
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-pr-actions.XXXXXX") || return 1
+  runs_file="$tmp_dir/runs.json"
+  jobs_file="$tmp_dir/jobs.json"
+  : > "$jobs_file"
+  if ! fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$owner/$repo/actions/runs?head_sha=$head&per_page=100" > "$runs_file" 2>/dev/null \
+    || [ ! -s "$runs_file" ]; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  if ! run_ids=$(jq -r --arg head "$head" '
+      if type == "object" and (.workflow_runs | type) == "array" then
+        .workflow_runs[]
+        | select(type == "object" and .head_sha == $head)
+        | if (.id | type) == "number" then .id else error("invalid run id") end
+      else
+        error("invalid workflow_runs page")
+      end' "$runs_file" 2>/dev/null); then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  while IFS= read -r run_id; do
+    [ -n "$run_id" ] || continue
+    if ! run_jobs_raw=$(fm_gh_exec "$(_fm_pr_gh_config_dir)" "${FM_PR_GH_PROJECT:-}" gh api --paginate "repos/$owner/$repo/actions/runs/$run_id/jobs?per_page=100" 2>/dev/null) \
+      || [ -z "$run_jobs_raw" ] \
+      || ! printf '%s' "$run_jobs_raw" | jq -c --argjson rid "$run_id" '
+        if type == "object" and (.jobs | type) == "array" then
+          .jobs |= map(if type == "object" then . + {run_id: (.run_id // $rid)} else error("invalid job") end)
+        else
+          error("invalid jobs page")
+        end' >> "$jobs_file" 2>/dev/null; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+  done <<EOF_RUNS
+$run_ids
+EOF_RUNS
+  # shellcheck disable=SC2034 # read by callers
+  FM_PR_ACTIONS_CHECKS_JSON=$(github_actions_runs_normalize_json_files "$head" "$runs_file" "$jobs_file") || {
+    rm -rf "$tmp_dir"
+    return 1
+  }
+  rm -rf "$tmp_dir"
 }
 
 # Reads one merge request's state and its own head commit (the MR's sha, never

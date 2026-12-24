@@ -1127,17 +1127,33 @@ github_verify_mergeable() {
   local json fields line red failed name covered missing unreported producers pending
   local total=0 named=0 refusals='' mergeable_refusal=''
   local state='' draft='' mergeable='' merge_state='' live_head='' base=''
+  local view_err view_err_text use_actions_fallback=false req_ctx_ok=true req_prod_ok=true run_count=0
   FM_PR_GITHUB_BEHIND=false
   FM_PR_GITHUB_CHECKS_PENDING=false
   FM_PR_GITHUB_CHECKS_FAILED=false
   FM_PR_GITHUB_OTHER_REFUSAL=false
   FM_PR_GITHUB_UNREPORTED=false
   FM_PR_GITHUB_LIVE_HEAD=
+  FM_PR_GITHUB_CHECKS_SOURCE=rollup
 
-  if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,statusCheckRollup 2>/dev/null) \
+  view_err=$(mktemp "${TMPDIR:-/tmp}/fm-pr-merge-view.XXXXXX") || return 1
+  if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,statusCheckRollup 2>"$view_err") \
     || [ -z "$json" ]; then
-    echo "error: could not read the GitHub pull request state before merging" >&2
-    return 1
+    view_err_text=$(cat "$view_err" 2>/dev/null || true)
+    rm -f "$view_err"
+    if github_checks_forbidden_by_token "$view_err_text"; then
+      if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName 2>/dev/null) \
+        || [ -z "$json" ]; then
+        echo "error: could not read the GitHub pull request state before merging" >&2
+        return 1
+      fi
+      use_actions_fallback=true
+    else
+      echo "error: could not read the GitHub pull request state before merging" >&2
+      return 1
+    fi
+  else
+    rm -f "$view_err"
   fi
   if ! fields=$(printf '%s' "$json" | jq -r '
       if type == "object" then
@@ -1178,14 +1194,66 @@ FIELDS
   fi
   FM_PR_GITHUB_LIVE_HEAD=$live_head
   [ "$merge_state" != BEHIND ] || FM_PR_GITHUB_BEHIND=true
-  if ! red=$(github_checks_not_green "$json"); then
-    echo "error: could not read the GitHub pull request state before merging" >&2
-    return 1
+
+  github_read_required_contexts "$base" || req_ctx_ok=false
+  if [ "$use_actions_fallback" = false ]; then
+    github_read_required_producers "$live_head" || req_prod_ok=false
+    if [ "$req_prod_ok" = false ] && [ "$FM_PR_GITHUB_CHECKS_FORBIDDEN" = true ]; then
+      use_actions_fallback=true
+    fi
   fi
-  # Reuse current-run supersession when separating settled failures from waits.
-  if ! failed=$(github_checks_not_green "$json" true); then
-    echo "error: could not read the GitHub pull request checks before merging" >&2
-    return 1
+
+  if [ "$use_actions_fallback" = true ]; then
+    FM_PR_GITHUB_CHECKS_SOURCE=actions_runs
+    if ! github_read_actions_runs_checks "$PR_OWNER" "$PR_REPO" "$live_head"; then
+      echo "error: could not read GitHub Actions workflow runs before merging" >&2
+      return 1
+    fi
+    run_count=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '.run_count // 0' 2>/dev/null) || {
+      echo "error: could not read GitHub Actions workflow runs before merging" >&2
+      return 1
+    }
+    if [ "$run_count" -eq 0 ]; then
+      red=''
+      failed=''
+      pending=''
+      FM_PR_GITHUB_UNREPORTED=true
+      refusals="$refusals  - no GitHub Actions workflow runs have reported at head $live_head
+"
+    else
+      red=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '
+        .statusCheckRollup[]?
+        | select(.status != "COMPLETED" or (.conclusion != "SUCCESS" and .conclusion != "NEUTRAL" and .conclusion != "SKIPPED"))
+        | if (.name // "") == "" then "(unnamed check)" else .name end' 2>/dev/null) || {
+        echo "error: could not read GitHub Actions workflow runs before merging" >&2
+        return 1
+      }
+      failed=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '
+        .statusCheckRollup[]?
+        | select(.status == "COMPLETED" and (.conclusion != "SUCCESS" and .conclusion != "NEUTRAL" and .conclusion != "SKIPPED"))
+        | if (.name // "") == "" then "(unnamed check)" else .name end' 2>/dev/null) || {
+        echo "error: could not read GitHub Actions workflow runs before merging" >&2
+        return 1
+      }
+      pending=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '
+        .statusCheckRollup[]?
+        | select(.status != "COMPLETED")
+        | if (.name // "") == "" then "(unnamed check)" else .name end' 2>/dev/null) || pending=''
+    fi
+  else
+    if ! red=$(github_checks_not_green "$json"); then
+      echo "error: could not read the GitHub pull request state before merging" >&2
+      return 1
+    fi
+    # Reuse current-run supersession when separating settled failures from waits.
+    if ! failed=$(github_checks_not_green "$json" true); then
+      echo "error: could not read the GitHub pull request checks before merging" >&2
+      return 1
+    fi
+    pending=$(printf '%s' "$json" | jq -r '.statusCheckRollup[] |
+      if .__typename == "CheckRun" and .status != "COMPLETED" then .name // "(unnamed check)"
+      elif .__typename == "StatusContext" and (.state == "PENDING" or .state == "EXPECTED") then .context // "(unnamed check)"
+      else empty end' 2>/dev/null) || pending=''
   fi
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -1194,10 +1262,6 @@ FIELDS
   done <<EOF
 $failed
 EOF
-  pending=$(printf '%s' "$json" | jq -r '.statusCheckRollup[] |
-    if .__typename == "CheckRun" and .status != "COMPLETED" then .name // "(unnamed check)"
-    elif .__typename == "StatusContext" and (.state == "PENDING" or .state == "EXPECTED") then .context // "(unnamed check)"
-    else empty end' 2>/dev/null) || pending=''
   [ -z "$pending" ] || FM_PR_GITHUB_CHECKS_PENDING=true
 
   case "$state" in
@@ -1243,36 +1307,58 @@ $red
 EOF
 
   unreported=''
-  if ! github_read_required_contexts "$base"; then
-    FM_PR_GITHUB_OTHER_REFUSAL=true
-    while IFS= read -r line; do
-      refusals="$refusals  - $line, so a required check that has not reported cannot be ruled out
+  if [ "$use_actions_fallback" = true ]; then
+    if [ "$req_ctx_ok" = true ]; then
+      if ! missing=$(github_required_checks_missing "$FM_PR_ACTIONS_CHECKS_JSON" \
+        "$(printf '%s' "$FM_PR_GITHUB_REQUIRED" | jq -c 'map(.app_id = null)')" '[]'); then
+        FM_PR_GITHUB_OTHER_REFUSAL=true
+        refusals="$refusals  - the GitHub Actions workflow runs could not be matched against required checks
 "
-    done <<EOF
-$FM_PR_GITHUB_REQUIRED_ERROR
-EOF
-  fi
-  if ! github_read_required_producers "$live_head"; then
-    FM_PR_GITHUB_OTHER_REFUSAL=true
-    refusals="$refusals  - required check producers at head $live_head could not be read
+      else
+        while IFS= read -r name; do
+          [ -n "$name" ] || continue
+          [ "${#ALLOW_MISSING[@]}" -gt 0 ] && [ "${ALLOW_MISSING[0]}" = "$name" ] && continue
+          refusals="$refusals  - required check '$name' has not reported at head $live_head
 "
-  fi
-  producers=$FM_PR_GITHUB_PRODUCERS
-  if ! missing=$(github_required_checks_missing "$json" "$FM_PR_GITHUB_REQUIRED" "$producers"); then
-    FM_PR_GITHUB_OTHER_REFUSAL=true
-    refusals="$refusals  - the GitHub pull request check rollup could not be read
-"
-  else
-    while IFS= read -r name; do
-      [ -n "$name" ] || continue
-      [ "${#ALLOW_MISSING[@]}" -gt 0 ] && [ "${ALLOW_MISSING[0]}" = "$name" ] && continue
-      refusals="$refusals  - required check '$name' has not reported at head $live_head
-"
-      FM_PR_GITHUB_UNREPORTED=true
-      unreported="${unreported:+$unreported, }$name"
-    done <<EOF
+          FM_PR_GITHUB_UNREPORTED=true
+          unreported="${unreported:+$unreported, }$name"
+        done <<EOF
 $missing
 EOF
+      fi
+    fi
+  else
+    if [ "$req_ctx_ok" = false ]; then
+      FM_PR_GITHUB_OTHER_REFUSAL=true
+      while IFS= read -r line; do
+        refusals="$refusals  - $line, so a required check that has not reported cannot be ruled out
+"
+      done <<EOF
+$FM_PR_GITHUB_REQUIRED_ERROR
+EOF
+    fi
+    if [ "$req_prod_ok" = false ]; then
+      FM_PR_GITHUB_OTHER_REFUSAL=true
+      refusals="$refusals  - required check producers at head $live_head could not be read
+"
+    fi
+    producers=$FM_PR_GITHUB_PRODUCERS
+    if ! missing=$(github_required_checks_missing "$json" "$FM_PR_GITHUB_REQUIRED" "$producers"); then
+      FM_PR_GITHUB_OTHER_REFUSAL=true
+      refusals="$refusals  - the GitHub pull request check rollup could not be read
+"
+    else
+      while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        [ "${#ALLOW_MISSING[@]}" -gt 0 ] && [ "${ALLOW_MISSING[0]}" = "$name" ] && continue
+        refusals="$refusals  - required check '$name' has not reported at head $live_head
+"
+        FM_PR_GITHUB_UNREPORTED=true
+        unreported="${unreported:+$unreported, }$name"
+      done <<EOF
+$missing
+EOF
+    fi
   fi
 
   note_expected_head "$live_head"
@@ -1625,6 +1711,27 @@ require_current_away_authority() {
   fi
 }
 
+record_merge_checks_source_locked() {
+  local state_device meta_tmp line
+  state_device=$(fm_pr_file_device "$STATE") || return 1
+  fm_pr_private_file_valid "$META" 600 "$state_device" || return 1
+  meta_tmp=$(mktemp "$STATE/.fm-pr-meta.XXXXXX") || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      merge_checks_source=*) ;;
+      *) printf '%s\n' "$line" >> "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; } ;;
+    esac
+  done < "$META"
+  printf 'merge_checks_source=%s\n' "$FM_PR_GITHUB_CHECKS_SOURCE" >> "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; }
+  chmod 0600 "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; }
+  fm_pr_private_file_valid "$meta_tmp" 600 "$state_device" || { rm -f -- "$meta_tmp"; return 1; }
+  fm_pr_metadata_identity_parse "$meta_tmp" || { rm -f -- "$meta_tmp"; return 1; }
+  fm_pr_regular_destination_on_device_or_absent "$META" "$state_device" || { rm -f -- "$meta_tmp"; return 1; }
+  mv -f -- "$meta_tmp" "$META" || { rm -f -- "$meta_tmp"; return 1; }
+  fm_pr_private_file_valid "$META" 600 "$state_device" || return 1
+  fm_pr_metadata_identity_parse "$META" || return 1
+}
+
 persist_accepted_merge_authority() {
   local status=0
   MERGE_META_LOCK=$(fm_meta_lock_path "$META") || return 1
@@ -1632,6 +1739,10 @@ persist_accepted_merge_authority() {
   fm_merge_authority_persist "$STATE" "$ID" "$META" \
     "$PROVIDER" "$PR_HOST" "$PR_PATH" "$PR_NUMBER" "$FM_PR_MERGE_AUTHORITY" \
     || status=1
+  if [ "$status" -eq 0 ] && [ "$PROVIDER" = github ] \
+    && [ "${FM_PR_GITHUB_CHECKS_SOURCE:-}" = actions_runs ]; then
+    record_merge_checks_source_locked || status=1
+  fi
   fm_lock_release "$MERGE_META_LOCK" || status=1
   MERGE_META_LOCK=
   if [ "$status" -eq 0 ]; then

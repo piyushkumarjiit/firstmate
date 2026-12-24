@@ -14,6 +14,16 @@ cat > "$TMP_ROOT/tools/gh" <<'SH'
 printf 'read\n' >> "$FM_FOLLOW_READS"
 case "$*" in
   *'--json state --jq .state') jq -r .state "$FM_FOLLOW_FIXTURE" ;;
+  *'--json state,headRefOid,statusCheckRollup,reviewDecision'*)
+    if [ -f "${FM_FOLLOW_ROLLUP_ERR:-}" ]; then
+      cat "$FM_FOLLOW_ROLLUP_ERR" >&2
+      exit 1
+    fi
+    cat "$FM_FOLLOW_FIXTURE" ;;
+  *'api --paginate repos/'*'/actions/runs/'*'/jobs'*)
+    cat "$FM_FOLLOW_ACTIONS_JOBS" ;;
+  *'api --paginate repos/'*'/actions/runs?head_sha='*)
+    cat "$FM_FOLLOW_ACTIONS_RUNS" ;;
   *) cat "$FM_FOLLOW_FIXTURE" ;;
 esac
 SH
@@ -229,3 +239,24 @@ rm "$home/data/pr-follows.json"
 ln -s "$TMP_ROOT/safe.json" "$home/data/pr-follows.json"
 if follow add "$url" --requested 'Follow this' > "$TMP_ROOT/out" 2>&1; then fail 'symlinked follow store accepted'; fi
 pass 'enrollment requires explicit request, canonical URL, and a safe durable record'
+
+# Restore a regular follow store and test Actions fallback on 403 without Checks access.
+rm -f "$home/data/pr-follows.json"
+printf '{"schema":"fm-pr-follows.v1","surface_missing":false,"cursor":"","follows":[]}\n' > "$home/data/pr-follows.json"
+export FM_FOLLOW_ROLLUP_ERR="$TMP_ROOT/rollup.err"
+export FM_FOLLOW_ACTIONS_RUNS="$TMP_ROOT/actions-runs.json"
+export FM_FOLLOW_ACTIONS_JOBS="$TMP_ROOT/actions-jobs.json"
+printf 'GraphQL: Resource not accessible by personal access token\n' > "$FM_FOLLOW_ROLLUP_ERR"
+printf '{"state":"OPEN","headRefOid":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","reviewDecision":"APPROVED"}\n' > "$FM_FOLLOW_FIXTURE"
+printf '{"total_count":1,"workflow_runs":[{"id":301,"name":"CI","head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"success"}]}\n' > "$FM_FOLLOW_ACTIONS_RUNS"
+printf '{"total_count":1,"jobs":[{"id":1,"run_id":301,"name":"test","head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"success"}]}\n' > "$FM_FOLLOW_ACTIONS_JOBS"
+actions_url=https://github.com/example/project/pull/99
+follow add "$actions_url" --requested 'Follow with Actions fallback' > "$TMP_ROOT/out"
+jq -e --arg url "$actions_url" '.follows[] | select(.url == $url) | .observation.checks | length == 0' "$home/data/pr-follows.json" >/dev/null \
+  || fail 'Actions fallback green PR should have zero failing checks'
+printf '{"total_count":1,"workflow_runs":[{"id":301,"name":"CI","head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"failure"}]}\n' > "$FM_FOLLOW_ACTIONS_RUNS"
+printf '{"total_count":1,"jobs":[{"id":1,"run_id":301,"name":"test","head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"failure"}]}\n' > "$FM_FOLLOW_ACTIONS_JOBS"
+follow poll
+jq -s -e --arg url "$actions_url" '.[-1].summary | contains($url) and contains("test: FAILURE")' "$home/state/branch-outcomes.jsonl" >/dev/null \
+  || fail 'Actions fallback failed job should report failure'
+pass 'pr-follow snapshot falls back to Actions runs on 403 without Checks access'

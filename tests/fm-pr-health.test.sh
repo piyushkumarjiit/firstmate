@@ -48,6 +48,12 @@ case "$1 $2" in
     esac
     n= suite_cursor=
     for arg in "$@"; do case "$arg" in number=*) n=${arg#number=} ;; suiteCursor=*) suite_cursor=${arg#suiteCursor=} ;; esac; done
+    case "$*" in *statusCheckRollup*)
+      if [ "$(model "$n" | jq -r '.gql_rollup_forbidden // false')" = true ]; then
+        printf 'GraphQL: Resource not accessible by personal access token\n' >&2
+        exit 1
+      fi ;;
+    esac
     case "$*" in *'after:$suiteCursor'*)
       # The check-suite query: page 1 is suites, a later page suites_page2,
       # and every page claims another while suites_truncated.
@@ -115,6 +121,16 @@ case "$1 $2" in
   'api repos/o/r/issues/'*) printf '[[]]\n' ;;
   'api repos/o/r/commits/'*)
     case "$2" in *check-runs*) printf '[{"check_runs":[]}]\n' ;; *) printf '[[]]\n' ;; esac ;;
+  'api --paginate')
+    case "$3" in
+      repos/o/r/actions/runs/*/jobs*)
+        rid=${3#repos/o/r/actions/runs/}; rid=${rid%%/jobs*}
+        jq -sc --argjson rid "$rid" '[.[] | select(.actions_runs != null) | .actions_jobs[]? | select(.run_id == $rid)] | {total_count:length,jobs:.}' "$FORGE"/pr-*.json 2>/dev/null || printf '{"total_count":0,"jobs":[]}\n' ;;
+      repos/o/r/actions/runs*)
+        head_arg=${3#*head_sha=}; head_arg=${head_arg%%&*}
+        jq -sc --arg h "$head_arg" '[.[] | select(.head == $h) | .actions_runs[]?] | {total_count:length,workflow_runs:.}' "$FORGE"/pr-*.json 2>/dev/null || printf '{"total_count":0,"workflow_runs":[]}\n' ;;
+      *) printf 'unexpected gh fixture call: %s\n' "$*" >&2; exit 1 ;;
+    esac ;;
   *) printf 'unexpected gh fixture call: %s\n' "$*" >&2; exit 1 ;;
 esac
 SH
@@ -1233,6 +1249,29 @@ test_final_report_forgets_open_seen_when_the_flag_is_removed() {
   pass 'open_seen does not survive a poll with the flag off'
 }
 
+test_actions_fallback_approved_green_and_no_runs() {
+  local home out
+  home=$(new_home actions-fallback-home)
+  opt "$home" pr-health-approved-green
+  task "$home" act1 pr=https://github.com/o/r/pull/10
+  pr "$home" 10 "$HEAD_A" "$BASE_1" true false
+  # shellcheck disable=SC2016 # $h is a jq variable, not a shell variable.
+  set_pr "$home" 10 --arg h "$HEAD_A" '
+    .gql_rollup_forbidden = true
+    | .actions_runs = [{id:201,name:"CI",head_sha:$h,status:"completed",conclusion:"success"}]
+    | .actions_jobs = [{id:1,run_id:201,name:"build",head_sha:$h,status:"completed",conclusion:"success"}]'
+  arm "$home"
+  out=$(with_home "$home" "$ROOT/bin/fm-pr-health.sh" poll)
+  [ "$out" = "pr-health: https://github.com/o/r/pull/10 approved, checks green at latest commit ${HEAD_A:0:7} (task act1)" ] \
+    || fail "expected approved-green via Actions fallback, got '$out'"
+  # Zero runs must not report green.
+  task "$home" act2 pr=https://github.com/o/r/pull/11
+  pr "$home" 11 "$HEAD_B" "$BASE_1" true false
+  set_pr "$home" 11 '.gql_rollup_forbidden = true | .actions_runs = [] | .actions_jobs = []'
+  expect_silent "$home" 'zero Actions runs must not report approved-green'
+  pass 'pr-health falls back to Actions runs on 403 without Checks access'
+}
+
 failures=0
 for test_name in test_any_failure_off_still_reports_only_required_checks \
   test_any_failure_confirms_on_the_next_pass test_any_failure_clears_when_the_check_passes \
@@ -1257,7 +1296,8 @@ for test_name in test_any_failure_off_still_reports_only_required_checks \
   test_watcher_surfaces_one_wake test_failure_once_per_latest_commit_after_cleanup \
   test_all_owned_pr_reads_start_in_one_wave test_checks_on_later_pages \
   test_unsupported_provider_has_no_github_reads test_final_contributions_are_not_enrolled_again \
-  test_many_recorded_contributions_do_not_starve_a_new_branch_pr; do
+  test_many_recorded_contributions_do_not_starve_a_new_branch_pr \
+  test_actions_fallback_approved_green_and_no_runs; do
   ( "$test_name" ) || failures=$((failures + 1))
 done
 [ "$failures" -eq 0 ] || fail "$failures PR health regressions"
