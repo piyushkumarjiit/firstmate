@@ -1474,7 +1474,7 @@ release_attended() {
 # Every release path asks this first.
 CAPTAIN_PRESENT_DENY=
 captain_present_in_live_turn() {
-  local key entered now window entry
+  local primary key entered now window entry
   CAPTAIN_PRESENT_DENY=
   if [ -n "${FM_TASK_ID:-}" ]; then
     CAPTAIN_PRESENT_DENY='crewmate or stand-in scout sessions cannot assert --captain-present'
@@ -1494,6 +1494,12 @@ captain_present_in_live_turn() {
   fi
   if ! fm_session_lock_owned_by_self "$STATE"; then
     CAPTAIN_PRESENT_DENY="caller does not own this home's primary session lock"
+    return 1
+  fi
+  primary=$(fm_supervision_host_primary)
+  if ! fm_supervision_host_enabled "$CONFIG" "$primary" \
+    || ! "$SCRIPT_DIR/fm-host-mirror.sh" verified "$primary"; then
+    CAPTAIN_PRESENT_DENY="no live verified dialog mirror writer for primary '$primary'; exit stand-in with /standin off"
     return 1
   fi
   if ! command -v jq >/dev/null 2>&1 || [ ! -f "$STATE/.host-mirror.jsonl" ] || [ -L "$STATE/.host-mirror.jsonl" ]; then

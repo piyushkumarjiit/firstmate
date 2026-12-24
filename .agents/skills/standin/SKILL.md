@@ -74,5 +74,5 @@ When a decision would normally escalate to the captain while `state/.standin` is
 
 ## Evidence status
 
-Measured: `tests/fm-standin-guards.test.sh` exercises `--captain-present` release of pre-existing holds in a live captain turn and refusal on wake turns, `/standin` prompts, stale prompts, crewmates, branch turns, `--security-destructive` holds, missing mirrors, and missing `--release`.
+Measured: `tests/fm-standin-guards.test.sh` exercises `--captain-present` release of pre-existing holds in a live captain turn and refusal on wake turns, `/standin` prompts, stale prompts, crewmates, branch turns, `--security-destructive` holds, missing mirrors, disabled mirror writers, and missing `--release`.
 Unproven: live-home Claude hook mirror timing across real `/standin` chat sessions beyond the deterministic test harness.

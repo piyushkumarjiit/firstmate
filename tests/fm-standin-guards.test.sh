@@ -458,6 +458,8 @@ test_captain_present_refused_without_flag() {
     run_in_primary_session_with_mirror "$home" captain "$ep_0805" "1=A, go ahead" \
     "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --release" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release without --captain-present must refuse pre-existing hold"
+  [[ "$err" == *"holds created before stand-in entry cannot be released while stand-in mode is active"* ]] \
+    || fail "expected pre-existing-hold refusal, got: $err"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     "$CAPTAIN_HOLD" open h-pre || fail "h-pre must remain held"
   pass "captain-present refused without --captain-present flag"
@@ -494,6 +496,7 @@ test_captain_present_refused_after_stop_on_wake_turn() {
       eval "$FM_TEST_CMD"
     ' 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release --captain-present must refuse when newest mirror entry is main"
+  [[ "$err" == *"dialog mirror does not show an active live captain chat turn after stand-in entry"* ]] || fail "expected live-turn refusal after Stop, got: $err"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     "$CAPTAIN_HOLD" open h-pre || fail "h-pre must remain held after Stop"
   pass "captain-present refused after Stop on wake turn"
@@ -518,6 +521,7 @@ test_captain_present_refused_for_standin_entry_prompt() {
     run_in_primary_session_with_mirror "$home" captain "$ep_0801" "/standin" \
     "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --release --captain-present" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release --captain-present must refuse /standin entry prompt"
+  [[ "$err" == *"dialog mirror does not show an active live captain chat turn after stand-in entry"* ]] || fail "expected live-turn refusal for /standin prompt, got: $err"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     "$CAPTAIN_HOLD" open h-pre || fail "h-pre must remain held"
   pass "captain-present refused for /standin entry prompt"
@@ -542,6 +546,7 @@ test_captain_present_refused_for_stale_prompt() {
     run_in_primary_session_with_mirror "$home" captain "$ep_0805" "1=A, go ahead" \
     "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --release --captain-present" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release --captain-present must refuse stale captain prompt (>1800s)"
+  [[ "$err" == *"dialog mirror does not show an active live captain chat turn after stand-in entry"* ]] || fail "expected live-turn refusal for stale prompt, got: $err"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     "$CAPTAIN_HOLD" open h-pre || fail "h-pre must remain held"
   pass "captain-present refused for stale prompt"
@@ -567,6 +572,8 @@ test_captain_present_refused_for_crewmate_and_branch() {
     run_in_primary_session_with_mirror "$home" captain "$ep_0805" "1=A, go ahead" \
     "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --release --captain-present" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release --captain-present must refuse when FM_TASK_ID is set"
+  [[ "$err" == *"crewmate or stand-in scout sessions cannot assert --captain-present"* ]] \
+    || fail "expected crewmate refusal, got: $err"
 
   rc=0
   err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
@@ -574,6 +581,8 @@ test_captain_present_refused_for_crewmate_and_branch() {
     run_in_primary_session_with_mirror "$home" captain "$ep_0805" "1=A, go ahead" \
     "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --release --captain-present" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release --captain-present must refuse when FM_SUPERVISION_ACTOR=branch"
+  [[ "$err" == *"branch supervision turns cannot assert --captain-present"* ]] \
+    || fail "expected branch refusal, got: $err"
 
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     "$CAPTAIN_HOLD" open h-pre || fail "h-pre must remain held"
@@ -626,6 +635,7 @@ test_captain_present_refused_without_mirror_and_without_release() {
     run_in_primary_session_with_mirror "$home" "" "$ep_0805" "" \
     "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --release --captain-present" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --release --captain-present must fail closed without .host-mirror.jsonl"
+  [[ "$err" == *"live dialog mirror is absent"* ]] || fail "expected absent-mirror refusal, got: $err"
 
   # (b) Valid mirror -> --captain-present without --release fails
   rc=0
@@ -634,10 +644,37 @@ test_captain_present_refused_without_mirror_and_without_release() {
     run_in_primary_session_with_mirror "$home" captain "$ep_0805" "1=A, go ahead" \
     "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --captain-present" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "answer --captain-present without --release must fail"
+  [[ "$err" == *"--captain-present requires --release"* ]] || fail "expected usage refusal, got: $err"
 
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
     "$CAPTAIN_HOLD" open h-pre || fail "h-pre must remain held"
   pass "captain-present refused without mirror and without --release"
+}
+
+test_captain_present_refused_when_mirror_writers_off() {
+  command -v tasks-axi >/dev/null 2>&1 || skip "tasks-axi required"
+  local home dec ep_0805 err rc=0
+  home=$(make_home cp-host-off)
+  : >"$home/data/backlog.md"
+  dec="$home/decision.txt"
+  printf 'Host off attempt.\n' >"$dec"
+
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    FM_CAPTAIN_HOLD_NOW="2026-12-05T07:00:00Z" \
+    "$CAPTAIN_HOLD" hold h-pre --title "Preexisting" --reason "preexisting question" >/dev/null
+  setup_standin_home "$home" null "2026-12-05T08:00:00Z" "2099-12-31T23:59:59Z"
+  : >"$home/config/supervision-host-off"
+
+  ep_0805=$(date -u -d "2026-12-05T08:05:00Z" +%s)
+  err=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    FM_TEST_SEAM=1 FM_STANDIN_NOW="2026-12-05T08:06:00Z" \
+    run_in_primary_session_with_mirror "$home" captain "$ep_0805" "1=A, go ahead" \
+    "\"$CAPTAIN_HOLD\" answer h-pre --decision-file \"$dec\" --release --captain-present" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "answer --release --captain-present must refuse when the mirror writers are off"
+  [[ "$err" == *"no live verified dialog mirror writer"* ]] || fail "expected mirror-writer refusal, got: $err"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
+    "$CAPTAIN_HOLD" open h-pre || fail "h-pre must remain held"
+  pass "captain-present refused when the dialog mirror writers are off"
 }
 
 fm_test_run \
@@ -657,4 +694,5 @@ fm_test_run \
   test_captain_present_refused_for_stale_prompt \
   test_captain_present_refused_for_crewmate_and_branch \
   test_captain_present_refused_for_security_destructive \
-  test_captain_present_refused_without_mirror_and_without_release
+  test_captain_present_refused_without_mirror_and_without_release \
+  test_captain_present_refused_when_mirror_writers_off
