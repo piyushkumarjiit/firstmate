@@ -1474,7 +1474,7 @@ release_attended() {
 # Every release path asks this first.
 CAPTAIN_PRESENT_DENY=
 captain_present_in_live_turn() {
-  local primary key entered now window entry
+  local primary key entered now entry
   CAPTAIN_PRESENT_DENY=
   if [ -n "${FM_TASK_ID:-}" ]; then
     CAPTAIN_PRESENT_DENY='crewmate or stand-in scout sessions cannot assert --captain-present'
@@ -1522,11 +1522,6 @@ captain_present_in_live_turn() {
     CAPTAIN_PRESENT_DENY='cannot read current clock'
     return 1
   }
-  window=${FM_STANDIN_CAPTAIN_PRESENT_WINDOW:-1800}
-  case "$window" in ''|0|*[!0-9]*)
-    CAPTAIN_PRESENT_DENY='invalid FM_STANDIN_CAPTAIN_PRESENT_WINDOW'
-    return 1
-  ;; esac
   entry=$(jq -sc --arg key "$key" 'map(select(.key == $key)) | max_by(.seq) // empty' "$STATE/.host-mirror.jsonl" 2>/dev/null) || {
     CAPTAIN_PRESENT_DENY='cannot read dialog mirror'
     return 1
@@ -1538,14 +1533,13 @@ captain_present_in_live_turn() {
   if ! printf '%s\n' "$entry" | jq -e \
     --argjson entered "$entered" \
     --argjson now "$now" \
-    --argjson window "$window" \
     '
       .tag == "captain"
       and (.epoch | type) == "number"
       and .epoch > $entered
       and ((.text // "") | test("^\\s*/standin(\\s|$)") | not)
       and ($now - .epoch) >= 0
-      and ($now - .epoch) <= $window
+      and ($now - .epoch) <= 1800
     ' >/dev/null 2>&1; then
     CAPTAIN_PRESENT_DENY='dialog mirror does not show an active live captain chat turn after stand-in entry'
     return 1
