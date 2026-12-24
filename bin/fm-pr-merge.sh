@@ -1131,7 +1131,7 @@ github_verify_mergeable() {
   local json fields line red failed name covered missing unreported producers pending
   local total=0 named=0 refusals='' mergeable_refusal=''
   local state='' draft='' mergeable='' merge_state='' live_head='' base=''
-  local view_err view_err_text use_actions_fallback=false rollup_forbidden=false req_ctx_ok=true req_prod_ok=true run_count=0 checks_json
+  local view_err view_err_text use_actions_fallback=false rollup_forbidden=false req_ctx_ok=true req_prod_ok=true checks_json
   FM_PR_GITHUB_BEHIND=false
   FM_PR_GITHUB_CHECKS_PENDING=false
   FM_PR_GITHUB_CHECKS_FAILED=false
@@ -1212,19 +1212,18 @@ FIELDS
   if [ "$use_actions_fallback" = true ]; then
     if ! github_read_actions_runs_checks "$PR_OWNER" "$PR_REPO" "$live_head" \
       || ! producers=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -c --argjson app "$FM_PR_GITHUB_ACTIONS_APP_ID" '
-        [ .statusCheckRollup[] | select(.__typename == "CheckRun" and .name != "") | {name, app: {id: $app}} ]' 2>/dev/null) \
-      || ! run_count=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '.run_count // 0' 2>/dev/null); then
+        [ .statusCheckRollup[] | select(.__typename == "CheckRun" and .name != "") | {name, app: {id: $app}} ]' 2>/dev/null); then
       echo "error: could not read GitHub Actions workflow runs before merging" >&2
       return 1
     fi
     if [ "$rollup_forbidden" = true ]; then
       checks_json=$FM_PR_ACTIONS_CHECKS_JSON
-      if [ "$run_count" -eq 0 ]; then
+      if printf '%s' "$checks_json" | jq -e '(.statusCheckRollup | length) == 0' >/dev/null 2>&1; then
         local no_ci_declared=0
         _github_read_no_ci_file || no_ci_declared=$?
         if [ "$no_ci_declared" -eq 1 ]; then
           FM_PR_GITHUB_UNREPORTED=true
-          refusals="$refusals  - no GitHub Actions workflow runs have reported at head $live_head
+          refusals="$refusals  - no GitHub Actions workflow run or commit status has reported at head $live_head
 "
         fi
       fi

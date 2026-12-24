@@ -1372,7 +1372,7 @@ github_checks_forbidden_by_token() {
 
 # Normalize paginated GitHub Actions workflow runs and jobs JSON files for <head>
 # and the commit's combined status pages into
-# {"run_count": N, "statusCheckRollup": [...], "action_required": [names]}.
+# {"statusCheckRollup": [...], "action_required": [names]}.
 # A completed run without jobs is dropped once a later run of the same workflow
 # completed green, as GitHub's rollup never shows such a run. The commit's
 # combined status pages add one StatusContext per context.
@@ -1395,7 +1395,6 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file> <
            else error("invalid jobs page") end
          | select(type == "object" and (if .head_sha != null then .head_sha == $head else true end))
        ]) as $jobs
-    | ([ $runs[] | .id ]) as $run_ids
     | ([ $runs[] | select(.status == "completed" and ((.conclusion // "") | IN("success", "skipped", "neutral"))) ]) as $green_runs
     | ([ $runs[]
          | . as $r
@@ -1445,7 +1444,7 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file> <
                }
                else error("invalid commit status") end
            ]) as $checks
-    | {run_count: ($run_ids | length), statusCheckRollup: $checks,
+    | {statusCheckRollup: $checks,
        action_required: ([ $runs[] | . as $r | select(.conclusion == "action_required"
            and (any($green_runs[]; (.workflow_id // .name) == ($r.workflow_id // $r.name) and .id > $r.id) | not))
          | .name // "workflow run" ] | unique)}

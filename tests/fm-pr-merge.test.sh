@@ -6432,6 +6432,39 @@ test_actions_fallback_no_runs_unreadable_no_ci_refuses_once() {
   pass "fm-pr-merge refuses once when zero Actions runs meet an unreadable no_ci declaration"
 }
 
+test_actions_fallback_status_only_head_merges() {
+  local head=7575757575757575757575757575757575757575 case_dir
+  # No Actions workflow ran, but an external commit status is green: the head
+  # has a green check, as the rollup would show, so it merges.
+  case_dir=$(make_case actions-fallback-status-only)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":0,"workflow_runs":[]}\n' > "$case_dir/github-actions-runs.json"
+  printf '{"state":"success","total_count":1,"statuses":[{"context":"ci/circleci","state":"success","created_at":"2026-12-01T10:00:00Z"}]}\n' \
+    > "$case_dir/github-commit-status.json"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/87 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "actions-fallback-status-only: expected merge to succeed: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 87 example/repo --squash
+
+  # The same head with a pending status waits instead.
+  case_dir=$(make_case actions-fallback-status-only-pending)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":0,"workflow_runs":[]}\n' > "$case_dir/github-actions-runs.json"
+  printf '{"state":"pending","total_count":1,"statuses":[{"context":"ci/circleci","state":"pending","created_at":"2026-12-01T10:00:00Z"}]}\n' \
+    > "$case_dir/github-commit-status.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/87 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-status-only-pending: expected merge to be refused"
+  set -e
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "actions-fallback-status-only-pending: must not call gh pr merge"
+  pass "fm-pr-merge judges a commit-status-only head in the Actions fallback the way the rollup path would"
+}
+
 test_squash_summary_uses_title_and_what_changed
 test_squash_summary_reads_crlf_bodies
 test_squash_summary_falls_back_to_repository_default
@@ -6669,3 +6702,4 @@ test_actions_fallback_zero_job_cancelled_run_superseded
 test_actions_fallback_no_runs_follows_no_ci
 test_actions_fallback_reads_commit_statuses
 test_actions_fallback_no_runs_unreadable_no_ci_refuses_once
+test_actions_fallback_status_only_head_merges
