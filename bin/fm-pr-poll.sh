@@ -200,7 +200,9 @@ EOF_SNAP_RUNS
       if ! snap_rollup=$(jq -n -c --arg head "$snap_head" --slurpfile runs_raw "$snap_dir/runs.json" --slurpfile jobs_raw "$snap_dir/jobs.json" '
           ([ $runs_raw[] | .workflow_runs[] | select(type == "object" and .head_sha == $head) ]) as $runs
           | ([ $jobs_raw[] | .jobs[] | select(type == "object" and (if .head_sha != null then .head_sha == $head else true end)) ]) as $jobs
+          | ([ $runs[] | select(.status == "completed" and ((.conclusion // "") | IN("success","skipped","neutral"))) ]) as $green_runs
           | ([ $runs[] | . as $r | ([ $jobs[] | select(.run_id == $r.id) ]) as $rj
+               | select((.status == "completed" and ($rj | length) == 0 and any($green_runs[]; (.workflow_id // .name) == ($r.workflow_id // $r.name) and .id > $r.id)) | not)
                | if .status != "completed" then {name:(.name // "workflow run"),status:((.status // "IN_PROGRESS")|ascii_upcase),conclusion:(if .conclusion == null then null else (.conclusion|ascii_upcase) end),startedAt:(.run_started_at // .created_at // null)}
                  elif ($rj | length) == 0 and ((.conclusion // "") | IN("success","skipped","neutral") | not) then {name:(.name // "workflow run"),status:"COMPLETED",conclusion:(if .conclusion == null then "FAILURE" else (.conclusion|ascii_upcase) end),startedAt:(.run_started_at // .created_at // null)}
                  else empty end ]

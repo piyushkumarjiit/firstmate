@@ -6269,6 +6269,44 @@ test_actions_fallback_required_pinned_to_other_app_refuses() {
   pass "fm-pr-merge does not let an Actions job satisfy a required check pinned to a different app"
 }
 
+test_actions_fallback_zero_job_cancelled_run_superseded() {
+  local head=7171717171717171717171717171717171717171 case_dir
+  # A concurrency group cancelled the older run before it started any job; the
+  # newer run of the same workflow is green, so GitHub shows nothing red.
+  case_dir=$(make_case actions-fallback-zero-job-cancelled)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":2,"workflow_runs":[{"id":114,"workflow_id":7,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"},{"id":113,"workflow_id":7,"name":"CI","head_sha":"%s","status":"completed","conclusion":"cancelled"}]}\n' \
+    "$head" "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":0,"jobs":[]}\n' > "$case_dir/github-actions-jobs-113.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":114,"name":"build","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-114.json"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/83 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "actions-fallback-zero-job-cancelled: expected merge to succeed: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 83 example/repo --squash
+
+  # Without a later green run of that workflow, the cancelled run stays red.
+  case_dir=$(make_case actions-fallback-zero-job-cancelled-alone)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":2,"workflow_runs":[{"id":114,"workflow_id":8,"name":"Lint","head_sha":"%s","status":"completed","conclusion":"success"},{"id":113,"workflow_id":7,"name":"CI","head_sha":"%s","status":"completed","conclusion":"cancelled"}]}\n' \
+    "$head" "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":0,"jobs":[]}\n' > "$case_dir/github-actions-jobs-113.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":114,"name":"lint","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-114.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/83 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-zero-job-cancelled-alone: expected merge to be refused"
+  set -e
+  grep -qF "check 'CI' is not green" "$case_dir/stderr" \
+    || fail "actions-fallback-zero-job-cancelled-alone: expected CI to be reported red: $(cat "$case_dir/stderr")"
+  pass "fm-pr-merge drops a cancelled zero-job Actions run once a later run of its workflow is green"
+}
+
 test_squash_summary_uses_title_and_what_changed
 test_squash_summary_reads_crlf_bodies
 test_squash_summary_falls_back_to_repository_default
@@ -6502,3 +6540,4 @@ test_actions_fallback_from_check_runs_403_and_unreadable_actions
 test_actions_fallback_check_runs_403_keeps_rollup_red
 test_actions_fallback_newer_green_run_supersedes_failed_run
 test_actions_fallback_required_pinned_to_other_app_refuses
+test_actions_fallback_zero_job_cancelled_run_superseded

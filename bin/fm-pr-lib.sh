@@ -1371,7 +1371,9 @@ github_checks_forbidden_by_token() {
 }
 
 # Normalize paginated GitHub Actions workflow runs and jobs JSON files for <head>
-# into {"run_count": N, "statusCheckRollup": [...]}.
+# into {"run_count": N, "statusCheckRollup": [...], "action_required": [names]}.
+# A completed run without jobs is dropped once a later run of the same workflow
+# completed green, as GitHub's rollup never shows such a run.
 github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
   local head=$1 runs_file=$2 jobs_file=$3
   [ -s "$runs_file" ] || return 1
@@ -1391,9 +1393,12 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
          | select(type == "object" and (if .head_sha != null then .head_sha == $head else true end))
        ]) as $jobs
     | ([ $runs[] | .id ]) as $run_ids
+    | ([ $runs[] | select(.status == "completed" and ((.conclusion // "") | IN("success", "skipped", "neutral"))) ]) as $green_runs
     | ([ $runs[]
          | . as $r
          | ([ $jobs[] | select(.run_id == $r.id) ]) as $rjobs
+         | select((.status == "completed" and ($rjobs | length) == 0
+             and any($green_runs[]; (.workflow_id // .name) == ($r.workflow_id // $r.name) and .id > $r.id)) | not)
          | if .status != "completed" then
              {
                __typename: "CheckRun",
@@ -1425,7 +1430,8 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
                  isRequired: false
                }
            ]) as $checks
-    | {run_count: ($run_ids | length), statusCheckRollup: $checks}
+    | {run_count: ($run_ids | length), statusCheckRollup: $checks,
+       action_required: ([ $runs[] | select(.conclusion == "action_required") | .name // "workflow run" ] | unique)}
   ' 2>/dev/null
 }
 

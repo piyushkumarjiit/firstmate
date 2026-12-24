@@ -348,8 +348,10 @@ read_pr_actions_fallback() { # owner repo number deadline out -> gql.json
   jq -e --arg head "$head" --slurpfile norm "$out/actions_norm.json" '
     (if type == "array" then .[0] else . end)
     | {data:{repository:{pullRequest:(.data.repository.pullRequest
-      + {statusCheckRollup:{contexts:{nodes:($norm[0].statusCheckRollup // [])}},
-         commits:{nodes:[{commit:{oid:$head,checkSuites:{pageInfo:{hasNextPage:false,endCursor:null},nodes:[]}}}]}})}}}' \
+      + {statusCheckRollup:{contexts:{nodes:([($norm[0].action_required // []) as $gated | ($norm[0].statusCheckRollup // [])[]
+           | select((.conclusion == "ACTION_REQUIRED" and (.name as $n | $gated | index($n))) | not)])}},
+         commits:{nodes:[{commit:{oid:$head,checkSuites:{pageInfo:{hasNextPage:false,endCursor:null},
+           nodes:[($norm[0].action_required // [])[] | {conclusion:"ACTION_REQUIRED",app:{slug:"github-actions"},workflowRun:{workflow:{name:.}}}]}}}]}})}}}' \
     "$out/gql_base.json" > "$out/gql.json" || return 1
 }
 
