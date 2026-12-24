@@ -1,0 +1,80 @@
+lab root: /tmp/fmgate-live.OGCaYo  pool user: deepak  operator: agentic
+
+===== S1/S2/S3: unformatted + over-100-char commit -> gate fails, builder steered, done refused; fix -> proceeds
+bad head 89c5281a366ccbdf0bc6a7ffb3db216914f466c9
+run rc=1
+--- nm-calls.log (must be absent)
+(absent)
+--- send-calls.log (builder steer)
+s1 Format/lint gate failed before validation on commit 89c5281a366ccbdf0bc6a7ffb3db216914f466c9. Command: make check-format lint (exited 2). Output: make: Entering directory '/tmp/fmgate-live.OGCaYo/s1/wt' 1:x = 1 check-format: trailing whitespace make: *** [Makefile:4: check-format] Error 1 src.py:2: E501 line too long (126 > 100). Please fix the formatting/lint issues in your worktree, run 'make check-format lint' locally to verify, commit the fix, and report done with the new commit SHA.
+--- last status:
+working [at=1798146611]: format/lint gate failed (make check-format lint): make: Entering directory '/tmp/fmgate-live.OGCaYo/s1/wt' 1:x = 1 check-format: trailing whitespace make: *** [Makefile:4: check-format] Error 1 src.py:2: E501 line too long (126 > 100)
+--- format-gate-failed marker
+head=89c5281a366ccbdf0bc6a7ffb3db216914f466c9
+cmd=make check-format lint
+rc=2
+--- check ran as:
+deepak
+--- drive.log gate lines:
+1:2026-12-24T21:10:11Z [fm-deliver] format/lint gate failed (make check-format lint, exited 2) on 89c5281a366ccbdf0bc6a7ffb3db216914f466c9
+4:check-format: trailing whitespace
+6:src.py:2: E501 line too long (126 > 100)
+9:2026-12-24T21:10:11Z [fm-deliver] steered pool builder via /tmp/fmgate-live.OGCaYo/s1/bin/send to fix format/lint failure
+S2: builder re-reports done on same head
+ready rc=1 (expect 1)
+error: format/lint gate failed on head 89c5281a366ccbdf0bc6a7ffb3db216914f466c9; refusing 'done' until the builder fixes and recommits; FM_DELIVER_RETRY=1 only re-runs the check on this head (for a flaky failure or timeout), it does not bypass the gate
+run rc=1 (expect 1, refusal)
+RETRY=1 run rc=1 (expect 1: re-ran, still fails)
+send-calls after retry: 2  (expect 2: re-steered)
+UNEXPECTED: no-mistakes started
+S3: builder fixes and recommits
+fixed head 8f8506f22f347dfe6932119c1ea0dfe91672a88b
+ready rc=0 (expect 0)
+2026-12-24T21:10:15Z [fm-deliver] Running axi run in foreground...
+run rc=0 (expect 0)
+--- nm-calls.log (must contain axi run)
+axi status
+axi status
+axi run --intent live gate check --skip push,pr,ci
+axi status
+--- drive.log gate lines:
+1:2026-12-24T21:10:11Z [fm-deliver] format/lint gate failed (make check-format lint, exited 2) on 89c5281a366ccbdf0bc6a7ffb3db216914f466c9
+10:2026-12-24T21:10:13Z [fm-deliver] format/lint gate failed (make check-format lint, exited 2) on 89c5281a366ccbdf0bc6a7ffb3db216914f466c9
+19:2026-12-24T21:10:15Z [fm-deliver] format/lint gate passed (make check-format lint) on 8f8506f22f347dfe6932119c1ea0dfe91672a88b
+
+===== S4: check that passes but autofixes (dirties tree) is a gate failure
+run rc=1 (expect 1)
+--- nm-calls.log (must be absent)
+(absent)
+--- autofix.out owner:
+deepak /tmp/fmgate-live.OGCaYo/s4/wt/autofix.out
+--- last status:
+working [at=1798146617]: format/lint gate failed (make lint): files changed by the check: ?? autofix.out
+--- send-calls.log
+s4 Format/lint gate failed before validation on commit fa7e3c00b71d7a2d495b49afdebbf684d14ab2b3. Command: make lint (exited 0 but modified the worktree; review and commit the changed files). Output: files changed by the check: ?? autofix.out. Please fix the formatting/lint issues in your worktree, run 'make lint' locally to verify, commit the fix, and report done with the new commit SHA.
+
+===== S5: no pool-user record -> skip, nothing runs as operator, proceeds
+2026-12-24T21:10:17Z [fm-deliver] Running axi run in foreground...
+run rc=0 (expect 0)
+check did not run
+1:2026-12-24T21:10:17Z [fm-deliver] format/lint gate: skipped (could not resolve pool user for task 's5'; running nothing as operator)
+--- nm-calls.log
+axi run --intent live gate check --skip push,pr,ci
+axi status
+
+===== S6: non-pool builder -> no gate
+2026-12-24T21:10:19Z [fm-deliver] Running axi run in foreground...
+run rc=0 (expect 0)
+check did not run
+0
+--- nm-calls.log
+axi run --intent live gate check --skip push,pr,ci
+axi status
+
+===== S7: forged record naming the operator -> refused, nothing runs as operator
+2026-12-24T21:10:20Z [fm-deliver] Running axi run in foreground...
+run rc=0
+check did not run
+1:2026-12-24T21:10:20Z [fm-deliver] format/lint gate: skipped (could not resolve pool user for task 's7'; running nothing as operator)
+
+lab removed: yes
