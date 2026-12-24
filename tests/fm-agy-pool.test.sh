@@ -3507,6 +3507,26 @@ test_fqd_lock_conf_absent_and_malformed_fallback() {
   pass "absent and malformed agy-lock.conf fall back safely without sourcing"
 }
 
+test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock() {
+  local fx="$TMP_ROOT/fqd_lock_no_last"
+  make_discovery_fixture "$fx" --clock 1000 gpro1
+  printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n' > "$fx/models.default"
+  printf "Gemini Models\tWeekly Limit Remaining\t80%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx/usage.default"
+
+  mkdir -p "$fx/fqd-lock-dir"
+  : > "$fx/fqd-lock-dir/live-query.lock"
+  chmod 0660 "$fx/fqd-lock-dir/live-query.lock"
+  printf 'FQD_AGY_STATE_DIR=%s\n' "$fx/fqd-lock-dir" > "$fx/agy-lock.conf"
+
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/agy-lock.conf" FM_AGY_PACING_SEC=0 FM_AGY_LIVE_TIMEOUT=0 -- --usage gpro1
+  [ "$RC" -eq 0 ] || fail "FQD dir without last-live-query must fall back and succeed, got $RC: $OUT"
+  assert_contains "$OUT" "falling back" "fallback notice when FQD last-live-query is missing"
+  assert_contains "$(cat "$fx/state/last-live-query" 2>/dev/null)" "gpro1" "pool last-live-query records the query on fallback"
+  [ ! -e "$fx/fqd-lock-dir/last-live-query" ] || fail "pool must not create FQD last-live-query"
+
+  pass "FQD lock dir without last-live-query falls back to the pool lock so pacing is kept"
+}
+
 test_live_query_lock_timeout_returns_error() {
   local fx="$TMP_ROOT/live_lock_timeout"
   make_discovery_fixture "$fx" --clock 1000 gpro1
@@ -3615,4 +3635,5 @@ fm_test_run \
   test_noninteractive_prompt_without_input_format_does_not_block_on_open_stdin \
   test_fqd_lock_conf_uses_fqd_lock_without_changing_mode \
   test_fqd_lock_conf_absent_and_malformed_fallback \
-  test_live_query_lock_timeout_returns_error
+  test_live_query_lock_timeout_returns_error \
+  test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock

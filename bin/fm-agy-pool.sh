@@ -702,8 +702,8 @@ run_live_agy_query() {
   local _LIVE_LOCK_IS_FQD=0 _LIVE_LOCK_DIR="$STATE_DIR"
   resolve_live_lock_dir
   local lockfile="$_LIVE_LOCK_DIR/live-query.lock" last_file="$_LIVE_LOCK_DIR/last-live-query"
-  if (( _LIVE_LOCK_IS_FQD == 1 )) && [[ ! -e "$lockfile" ]]; then
-    echo "[fm-agy-pool] Notice: FQD lock file '$lockfile' does not exist; falling back to '$STATE_DIR'." >&2
+  if (( _LIVE_LOCK_IS_FQD == 1 )) && [[ ! -f "$lockfile" || ! -w "$lockfile" || ! -f "$last_file" || ! -w "$last_file" ]]; then
+    echo "[fm-agy-pool] Notice: FQD lock files '$lockfile' and '$last_file' must both exist and be writable; falling back to '$STATE_DIR'." >&2
     _LIVE_LOCK_IS_FQD=0
     lockfile="$STATE_DIR/live-query.lock"
     last_file="$STATE_DIR/last-live-query"
@@ -735,11 +735,9 @@ run_live_agy_query() {
       cmd=(timeout "$LIVE_TIMEOUT" "${cmd[@]}")
     fi
     "${cmd[@]}" </dev/null 2>/dev/null || qrc=$?
+    printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
     if (( _LIVE_LOCK_IS_FQD == 0 )); then
-      printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
       chmod 0644 "$last_file" 2>/dev/null || true
-    elif [[ -e "$last_file" ]]; then
-      printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
     fi
     exit "$qrc"
   ) 9>>"$lockfile" || rc=$?
