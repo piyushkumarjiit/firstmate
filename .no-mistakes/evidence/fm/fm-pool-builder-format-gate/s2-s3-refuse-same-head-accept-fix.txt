@@ -1,0 +1,19 @@
+### Scenario 2: builder re-reports done on the SAME failed head dd88355455bca38f9153f8ace7f78b70a126a5eb
+$ fm-deliver.sh fmtlive ready -> exit=1
+$ fm-deliver.sh fmtlive run -> exit=1
+error: format/lint gate failed on head dd88355455bca38f9153f8ace7f78b70a126a5eb; refusing 'done' until the builder fixes and recommits; FM_DELIVER_RETRY=1 only re-runs the check on this head (for a flaky failure or timeout), it does not bypass the gate
+no-mistakes calls: 1
+
+### Scenario 3: builder fixes (ruff format + wrap long line), recommits, reports done
+$ fm-deliver.sh fmtlive ready -> exit=0 (head 82a6a8b6116f147bdd90c0e43c82b0911615dad0)
+$ fm-deliver.sh fmtlive run -> exit=0
+--- drive.log tail:
+2026-12-24T20:07:36Z [fm-deliver] format/lint gate passed (make check-format lint) on 82a6a8b6116f147bdd90c0e43c82b0911615dad0
+2026-12-24T20:07:39Z [fm-deliver] could not exit the pool builder (exit 1); its slot stays held: fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fmgate-drv.24Pm2j/s1
+2026-12-24T20:07:39Z [fm-deliver] builder pane skipped: not a herdr task
+--- no-mistakes calls:
+axi status
+axi status
+axi run --intent x --skip push,pr,ci
+axi status
+--- marker present? no

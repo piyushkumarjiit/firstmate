@@ -1,0 +1,56 @@
+### Scenario 1: pool builder commits unformatted code + a 116-char line; operator runs fm-deliver run
+$ fm-deliver.sh fmtlive run   (head dd88355455bca38f9153f8ace7f78b70a126a5eb)
+
+exit=1
+--- no-mistakes calls:
+(none - validation never started)
+--- status tail:
+working [at=1798142844]: format/lint gate failed (make check-format lint): make: Entering directory '/tmp/fmgate-drv.24Pm2j/s1/wt' ruff format --check . unformatted: File would be reformatted --> bad.py:1:7 |
+--- drive.log:
+2026-12-24T20:07:15Z [fm-deliver] format/lint gate failed (make check-format lint, exited 2) on dd88355455bca38f9153f8ace7f78b70a126a5eb
+make: Entering directory '/tmp/fmgate-drv.24Pm2j/s1/wt'
+ruff format --check .
+unformatted: File would be reformatted
+ --> bad.py:1:7
+  |
+  - def g( a,b ):
+  -     return  a+b
+1 + def g(a, b):
+2 +     return a + b
+3 +
+4 +
+5 | X = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  |
+
+1 file would be reformatted, 1 file already formatted
+make: *** [Makefile:3: check-format] Error 1
+ruff check .
+E501 Line too long (116 > 100)
+ --> bad.py:3:101
+  |
+1 | def g( a,b ):
+2 |     return  a+b
+3 | X = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  |                                                                                                     ^^^^^^^^^^^^^^^^
+
+Found 1 error.
+make: *** [Makefile:5: lint] Error 1
+make: Leaving directory '/tmp/fmgate-drv.24Pm2j/s1/wt'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fmgate-drv.24Pm2j/s1
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+2026-12-24T20:07:24Z [fm-deliver] steered pool builder via {run-worktree}/bin/fm-send.sh to fix format/lint failure
+--- format-gate-failed marker:
+head=dd88355455bca38f9153f8ace7f78b70a126a5eb
+cmd=make check-format lint
+rc=2
+--- steering inbox records (real fm-send):
+[/tmp/fmgate-drv.24Pm2j/s1/state/fmtlive.inbox/001.msg]
+schema=fm-task-inbox.v1
+at=2026-12-24T20:07:20Z
+body-terminator=1
+--
+Format/lint gate failed before validation on commit dd88355455bca38f9153f8ace7f78b70a126a5eb. Command: make check-format lint (exited 2). Output: make: Entering directory '/tmp/fmgate-drv.24Pm2j/s1/wt' ruff format --check . unformatted: File would be reformatted --> bad.py:1:7 |. Please fix the formatting/lint issues in your worktree, run 'make check-format lint' locally to verify, commit the fix, and report done with the new commit SHA.
+
+--- builder pane (doorbell):
+: Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'fmtlive.inbox' steering inbox, read and act on each in numeric order, then mv each into its handled/.
+: Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'fmtlive.inbox' steering inbox, read and act on each in numeric order, then mv each into its handled/.

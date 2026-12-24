@@ -1,0 +1,12 @@
+1..10
+ok - pool format gate failure steers builder, refuses done for failed head, and accepts fixed recommit
+ok - pool format gate fails and steers the builder when a passing check leaves the worktree dirty
+ok - pool format gate selects 'just lint' only for an exact lint recipe
+ok - pool format gate reports make lint failures even when make check-format fails
+ok - pool format gate skips with logged notice when no check is declared
+ok - pool format gate respects per-project opt-out in config
+ok - pool format gate passes and proceeds to no-mistakes
+ok - pool format gate reports ruff format failures even when ruff check fails
+ok - pool format gate runs make lint alongside make check-format
+ok - pool format gate enforces timeout, relaunches builder on send failure, and refuses done
+FM_TEST_COMPLETE

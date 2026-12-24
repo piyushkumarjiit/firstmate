@@ -1,0 +1,13 @@
+### Scenario 4: non-pool (claude) builder commits the same unformatted code -> gate must not run
+$ fm-deliver.sh t4 run -> exit=0
+gate lines in drive.log: 0
+0
+no-mistakes axi run called: 1
+
+### Scenario 5: pool project whose 'lint' target autofixes (ruff format, exit 0) -> tree dirtied -> gate must fail
+$ fm-deliver.sh t5 run -> exit=1
+2026-12-24T20:07:52Z [fm-deliver] format/lint gate failed (make lint, exited 0 but modified the worktree; review and commit the changed files) on 22c6b8f2e52749a03faedb39d5f68b8803db1225
+files changed by the check:
+ M bad.py
+status: blocked [at=1798142872]: format/lint gate failed (make lint) and builder steer/relaunch failed: files changed by the check: M bad.py
+no-mistakes axi run called: 0
