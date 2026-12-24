@@ -2406,6 +2406,7 @@ fi
 
 while (( ATTEMPT < MAX_ATTEMPTS )); do
   ATTEMPT=$(( ATTEMPT + 1 ))
+  rm -f "$LIVE_LOCK_TIMEOUT_MARK"
   SELECTED_USER=""
   SELECTED_PCT=""
   select_rc=0
