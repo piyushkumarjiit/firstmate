@@ -962,6 +962,11 @@ classify_blocker() {
 }
 
 # Helper to inspect gate/outcome and update status file (with quota failover restart)
+nm_push_in_progress_blocked() {  # <status_toon>
+  [[ "$(fm_nm_branch_sync_nested "$1" next_action code)" == "continue_active_run" ]] &&
+    [[ "$(fm_nm_branch_sync_nested "$1" next_action safety)" == "blocked_push_in_progress" ]]
+}
+
 handle_gate_or_outcome() {
   local wt="$1" stat_file="$2" dlog="$3" log_offset="${4:-0}"
   local failover_budget=$(( ${#REVIEW_MODELS[@]} + ${#FIX_MODELS[@]} ))
@@ -982,8 +987,7 @@ handle_gate_or_outcome() {
     while ! grep -q '^gate:' <<<"$status_toon" &&
       { fm_nm_run_is_executing "$status_toon" || grep -Eq '^[[:space:]]*awaiting_agent:' <<<"$status_toon"; } &&
       (( attempts < max_reattach )); do
-      if [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action code)" == "continue_active_run" ]] \
-        && [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action safety)" == "blocked_push_in_progress" || "$status_toon" == *"safety: blocked_push_in_progress"* ]]; then
+      if nm_push_in_progress_blocked "$status_toon"; then
         reattach_stop_reason="blocked_push_in_progress"
         break
       fi
@@ -1014,8 +1018,7 @@ handle_gate_or_outcome() {
         reattach_stop_reason="pipeline-owns-branch"
         break
       fi
-      if [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action code)" == "continue_active_run" ]] \
-        && [[ "$(fm_nm_branch_sync_nested "$status_toon" next_action safety)" == "blocked_push_in_progress" || "$status_toon" == *"safety: blocked_push_in_progress"* ]]; then
+      if nm_push_in_progress_blocked "$status_toon"; then
         reattach_stop_reason="blocked_push_in_progress"
         break
       fi
