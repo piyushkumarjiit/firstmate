@@ -4233,6 +4233,114 @@ EOF2
   pass "pool format gate runs make lint alongside make check-format"
 }
 
+test_pool_format_gate_make_reports_lint_when_check_format_fails() {
+  local sha
+  sha=$(setup_fixture task_fmt_bothfail)
+  local tdir="$TMP_ROOT/task_fmt_bothfail"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_bothfail.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format lint
+check-format:
+	@echo "format ran" >> ../targets-ran.log
+	@echo "Would reformat: code.py"
+	@exit 1
+lint:
+	@echo "lint ran" >> ../targets-ran.log
+	@echo "code.py:1:101: E501 Line too long (120 > 100)"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile where both checks fail"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_bothfail.status"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_bothfail run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when both checks fail"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when the checks fail"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "format ran" "check-format must run"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "lint ran" "lint must still run after check-format fails"
+  assert_contains "$(cat "$tdir/send-calls.log")" "Would reformat: code.py" "builder must get the format failure"
+  assert_contains "$(cat "$tdir/send-calls.log")" "E501 Line too long" "builder must get the lint failure in the same pass"
+  pass "pool format gate reports make lint failures even when make check-format fails"
+}
+
+test_pool_format_gate_ruff_reports_format_when_lint_fails() {
+  local sha
+  sha=$(setup_fixture task_fmt_ruffboth)
+  local tdir="$TMP_ROOT/task_fmt_ruffboth"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_ruffboth.meta"
+  printf '[lint]\nline-length = 100\n' > "$tdir/wt/ruff.toml"
+  git -C "$tdir/wt" add ruff.toml
+  git -C "$tdir/wt" commit -q -m "add ruff config"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_ruffboth.status"
+
+  cat > "$tdir/bin/ruff" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/ruff-calls.log"
+if [[ "\$1" == "check" ]]; then
+  echo "code.py:1:101: E501 Line too long (120 > 100)"
+  exit 1
+fi
+if [[ "\$1" == "format" ]]; then
+  echo "Would reformat: code.py"
+  exit 1
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/ruff"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_ruffboth run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when ruff lint and format both fail"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when ruff fails"
+  assert_contains "$(cat "$tdir/ruff-calls.log")" "format --check" "ruff format --check must still run after ruff check fails"
+  assert_contains "$(cat "$tdir/send-calls.log")" "E501 Line too long" "builder must get the lint failure"
+  assert_contains "$(cat "$tdir/send-calls.log")" "Would reformat: code.py" "builder must get the format failure in the same pass"
+  pass "pool format gate reports ruff format failures even when ruff check fails"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -4338,4 +4446,6 @@ fm_test_run \
   test_pool_format_gate_opt_out_skips \
   test_pool_format_gate_fails_when_passing_check_dirties_tree \
   test_pool_format_gate_just_lint_requires_exact_recipe \
-  test_pool_format_gate_runs_lint_alongside_check_format
+  test_pool_format_gate_runs_lint_alongside_check_format \
+  test_pool_format_gate_make_reports_lint_when_check_format_fails \
+  test_pool_format_gate_ruff_reports_format_when_lint_fails

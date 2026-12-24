@@ -489,7 +489,7 @@ run_pool_format_check_cmd() {
   local timeout_s="$1"
   case "$FMT_CHECK_KIND" in
     make)
-      fm_run_timed "$timeout_s" make -C "$WORKTREE" "${FMT_MAKE_TARGETS[@]}"
+      fm_run_timed "$timeout_s" make -k -C "$WORKTREE" "${FMT_MAKE_TARGETS[@]}"
       ;;
     just-lint)
       # shellcheck disable=SC2016  # $1 expands inside the inner bash
@@ -501,7 +501,7 @@ run_pool_format_check_cmd() {
       ;;
     ruff)
       # shellcheck disable=SC2016  # $1 expands inside the inner bash
-      fm_run_timed "$timeout_s" bash -c 'cd "$1" && ruff check . && ruff format --check .' _ "$WORKTREE"
+      fm_run_timed "$timeout_s" bash -c 'cd "$1" || exit 1; lint_rc=0; fmt_rc=0; ruff check . || lint_rc=$?; ruff format --check . || fmt_rc=$?; exit $(( lint_rc ? lint_rc : fmt_rc ))' _ "$WORKTREE"
       ;;
     prettier)
       # shellcheck disable=SC2016  # $1 expands inside the inner bash
