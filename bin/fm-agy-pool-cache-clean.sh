@@ -83,29 +83,33 @@ user_inflight_task() {
   return 1
 }
 
-run_as_user() {
+as_owner() {
   local user=$1; shift
-  [[ "$SUDO_PREFIX" != none ]] || return 127
-  # shellcheck disable=SC2086
-  $SUDO_PREFIX -u "$user" "$@"
+  if [[ "$SUDO_PREFIX" != none ]] && [[ "$(id -un)" != "$user" ]]; then
+    # shellcheck disable=SC2086
+    $SUDO_PREFIX -u "$user" /usr/bin/env "$@"
+  else
+    "$@"
+  fi
 }
 
-dir_kb() {
-  local d=$1 kb
-  kb=$(du -sk "$d" 2>/dev/null | awk '{print $1}')
+clean_target() {
+  local u=$1 target=$2 kb has
+  has=$(as_owner "$u" find "$target" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true)
+  [[ -n "$has" ]] || return 0
+  kb=$(as_owner "$u" du -sk "$target" 2>/dev/null | awk '{print $1}')
   [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-  printf '%s' "$kb"
-}
-
-dir_has_entries() {
-  local d=$1
-  [[ -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]
-}
-
-clear_dir_contents() {
-  local d=$1
-  chmod -R u+rwX "$d" 2>/dev/null || true
-  find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null
+  if (( DRY_RUN )); then
+    log_line "dry-run $u: would clear $target (${kb} KB)"
+    user_kb=$((user_kb + kb))
+  elif { as_owner "$u" chmod -R u+rwX "$target" 2>/dev/null || true; } &&
+       as_owner "$u" find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then
+    log_line "freed   $u: $target (${kb} KB)"
+    user_kb=$((user_kb + kb))
+  else
+    log_line "error   $u: failed to clear $target"
+    errors=$((errors + 1))
+  fi
 }
 
 total_kb=0
@@ -129,18 +133,7 @@ for u in "${POOL_USERS[@]}"; do
     while IFS= read -r sub; do
       target="$user_cache/$sub"
       [[ -d "$target" && ! -L "$target" ]] || continue
-      dir_has_entries "$target" || continue
-      kb=$(dir_kb "$target")
-      if (( DRY_RUN )); then
-        log_line "dry-run $u: would clear $target (${kb} KB)"
-        user_kb=$((user_kb + kb))
-      elif clear_dir_contents "$target"; then
-        log_line "freed   $u: $target (${kb} KB)"
-        user_kb=$((user_kb + kb))
-      else
-        log_line "error   $u: failed to clear $target"
-        errors=$((errors + 1))
-      fi
+      clean_target "$u" "$target"
     done < <(fm_agy_pool_cache_subdirs)
   fi
 
@@ -153,36 +146,7 @@ for u in "${POOL_USERS[@]}"; do
       if [[ -L "$target" || ! -d "$target" ]]; then
         continue
       fi
-      if [[ "$SUDO_PREFIX" != none ]] && [[ "$(id -un)" != "$u" ]]; then
-        has=$(run_as_user "$u" /usr/bin/env find "$target" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true)
-        [[ -n "$has" ]] || continue
-        kb=$(run_as_user "$u" /usr/bin/env du -sk "$target" 2>/dev/null | awk '{print $1}')
-        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
-        if (( DRY_RUN )); then
-          log_line "dry-run $u: would clear $target (${kb} KB)"
-          user_kb=$((user_kb + kb))
-        elif { run_as_user "$u" /usr/bin/env chmod -R u+rwX "$target" 2>/dev/null || true; } &&
-             run_as_user "$u" /usr/bin/env find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then
-          log_line "freed   $u: $target (${kb} KB)"
-          user_kb=$((user_kb + kb))
-        else
-          log_line "error   $u: failed to clear $target"
-          errors=$((errors + 1))
-        fi
-      else
-        dir_has_entries "$target" || continue
-        kb=$(dir_kb "$target")
-        if (( DRY_RUN )); then
-          log_line "dry-run $u: would clear $target (${kb} KB)"
-          user_kb=$((user_kb + kb))
-        elif clear_dir_contents "$target"; then
-          log_line "freed   $u: $target (${kb} KB)"
-          user_kb=$((user_kb + kb))
-        else
-          log_line "error   $u: failed to clear $target"
-          errors=$((errors + 1))
-        fi
-      fi
+      clean_target "$u" "$target"
     done
   fi
 

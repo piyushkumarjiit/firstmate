@@ -115,4 +115,33 @@ test_disabled_config_skips_cleanup() {
   pass "cleanup exits cleanly without touching caches when disabled"
 }
 
-fm_test_run test_dry_run_and_idle_only_cleanup test_disabled_config_skips_cleanup
+test_cache_root_cleared_as_pool_user() {
+  seed_caches
+  local log="$TMP_ROOT/sudo.log" out rc
+  : > "$log"
+  cat > "$TMP_ROOT/bin/fake-sudo" <<EOF
+#!/usr/bin/env bash
+printf '%s\\n' "\$*" >> "$log"
+[[ "\$1" == "-u" ]] || exit 99
+shift 2
+exec "\$@"
+EOF
+  chmod +x "$TMP_ROOT/bin/fake-sudo"
+  out=$(PATH="$TMP_ROOT/bin:$PATH" POOL_CONF="$TMP_ROOT/pool.conf" \
+    FM_HOME="$TMP_ROOT" FM_STATE_OVERRIDE="$TMP_ROOT/state" FM_CONFIG_OVERRIDE="$TMP_ROOT/config" \
+    FM_AGY_POOL_CACHE_ROOT="$TMP_ROOT/cache" FM_PGREP_BIN="$TMP_ROOT/bin/pgrep" \
+    FM_SETUP_SUDO="$TMP_ROOT/bin/fake-sudo" bash "$CLEAN" 2>&1); rc=$?
+  [[ $rc -eq 0 ]] || { fail "sudo-mode cleanup failed (rc=$rc): $out"; return; }
+  [[ ! -e "$TMP_ROOT/cache/poolidle/go-pkg-mod/pkg" ]] || { fail "idle go-pkg-mod not cleared: $out"; return; }
+  grep -q "^-u poolidle /usr/bin/env find $TMP_ROOT/cache/poolidle/go-pkg-mod .*-exec rm -rf" "$log" ||
+    { fail "cache-root deletion did not run as the pool user: $(cat "$log")"; return; }
+  grep -q "^-u poolidle /usr/bin/env chmod -R u+rwX $TMP_ROOT/cache/poolidle/go-pkg-mod\$" "$log" ||
+    { fail "cache-root chmod did not run as the pool user: $(cat "$log")"; return; }
+  if grep -Eq "^-u (poolbusy|pooltask) " "$log"; then
+    fail "busy or in-flight user was touched through sudo: $(cat "$log")"; return
+  fi
+  [[ -f "$TMP_ROOT/cache/poolbusy/go-pkg-mod/pkg/mod.zip" ]] || { fail "busy user cache was cleared"; return; }
+  pass "cache-root subdirs are sized and cleared as the owning pool user via the sudo prefix"
+}
+
+fm_test_run test_dry_run_and_idle_only_cleanup test_disabled_config_skips_cleanup test_cache_root_cleared_as_pool_user
