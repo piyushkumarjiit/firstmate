@@ -28,6 +28,9 @@ Its header owns the full setup order, the environment variables, adding or remov
   That file is edited by hand; this step is check-only and the script never writes the no-mistakes config.
 - Per-account rebuildable cache relocation (`go/pkg/mod`, `.cache/go-build`, `.m2/repository`, `.cache/ms-playwright`, `.npm`) to private per-user directories under `/mnt/hdd-storage/fm-pool-cache/<user>` (configured via [agy pool cache](configuration.md#agy-pool-cache-configagy-pool-cache)), migrating or dropping existing root-disk caches and skipping cleanly when the target disk parent is absent.
 - A periodic user crontab entry (default `6h`) running `bin/fm-agy-pool-cache-clean.sh` to clear those rebuildable caches only on idle pool accounts (no live process owned by the user and no in-flight pool task).
+  Each account is cleaned under an exclusive per-account lock (`cache-clean.<user>.lock` in the pool state directory) that `fm-agy-pool.sh` holds shared for every run, so a launch waits for a running cleanup and a cleanup skips an account in use.
+  Cleanup runs every command as the pool account through the sudoers-permitted `/usr/bin/env`, because Go leaves its module cache read-only to everyone but the owner.
+- `~/.gemini/antigravity-cli` is deliberately not relocated, shared, or cleaned: almost all of its size is per-account `conversations/` and `brain/` state that conversation ownership depends on, and the `agy` binary itself is already one shared system copy.
 
 ## What changes with a pool configured
 

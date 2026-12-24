@@ -2481,6 +2481,14 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   fi
   rm -f "$LIVE_LOCK_TIMEOUT_MARK"
 
+  CACHE_LOCK=$(fm_agy_pool_cache_lock_path "$STATE_DIR" "$SELECTED_USER")
+  exec 6>>"$CACHE_LOCK"
+  chmod 0644 "$CACHE_LOCK" 2>/dev/null || true
+  if ! flock -s -n 6; then
+    echo "[fm-agy-pool] Waiting for cache cleanup on '$SELECTED_USER' to finish..." >&2
+    flock -s 6
+  fi
+
   USE_ARGV_FILES=0
   if [[ -n "$ARGV_SLOTS" && -n "$ARGV_DIR" ]]; then
     if [[ -n "$ARGV_GRANTED_USER" && "$ARGV_GRANTED_USER" != "$SELECTED_USER" ]]; then
@@ -2497,22 +2505,16 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     fi
   fi
 
-  CACHE_ENV=()
-  if fm_agy_pool_cache_load_config "${FM_CONFIG_OVERRIDE:-${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}/config}" 2>/dev/null \
-     && [[ "$FM_CACHE_ENABLED" == on && -d "$FM_CACHE_ROOT/$SELECTED_USER" ]]; then
-    mapfile -t CACHE_ENV < <(fm_agy_pool_cache_env_lines "$FM_CACHE_ROOT" "$SELECTED_USER")
-  fi
-
   if [[ "$USE_ARGV_FILES" -eq 1 ]]; then
     RUN_CMD=(sudo -H -u "$SELECTED_USER"
       /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
-      "${FORWARD_ENV[@]}" "${CACHE_ENV[@]}"
+      "${FORWARD_ENV[@]}"
       "FM_AGY_ARGV_DIR=$ARGV_DIR" "FM_AGY_ARGV_SLOTS=$ARGV_SLOTS"
       /bin/bash -c "$ARGV_LOADER" fm-agy-pool "$AGY_BIN" "${ARGS_SENT[@]}")
   else
     RUN_CMD=(sudo -H -u "$SELECTED_USER"
       /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
-      "${FORWARD_ENV[@]}" "${CACHE_ENV[@]}"
+      "${FORWARD_ENV[@]}"
       "$AGY_BIN" "${AGY_ARGS[@]}")
   fi
 

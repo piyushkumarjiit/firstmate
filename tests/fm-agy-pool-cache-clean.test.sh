@@ -57,7 +57,7 @@ EOF
 run_clean() {
   PATH="$TMP_ROOT/bin:$PATH" POOL_CONF="$TMP_ROOT/pool.conf" \
     FM_HOME="$TMP_ROOT" FM_STATE_OVERRIDE="$TMP_ROOT/state" FM_CONFIG_OVERRIDE="$TMP_ROOT/config" \
-    FM_AGY_POOL_CACHE_ROOT="$TMP_ROOT/cache" FM_PGREP_BIN="$TMP_ROOT/bin/pgrep" \
+    FM_AGY_POOL_CACHE_ROOT="$TMP_ROOT/cache" FM_PGREP_BIN="$TMP_ROOT/bin/pgrep" FM_AGY_STATE_DIR="$TMP_ROOT/poolstate" \
     FM_SETUP_SUDO=none bash "$CLEAN" "$@" 2>&1
 }
 
@@ -129,7 +129,7 @@ EOF
   chmod +x "$TMP_ROOT/bin/fake-sudo"
   out=$(PATH="$TMP_ROOT/bin:$PATH" POOL_CONF="$TMP_ROOT/pool.conf" \
     FM_HOME="$TMP_ROOT" FM_STATE_OVERRIDE="$TMP_ROOT/state" FM_CONFIG_OVERRIDE="$TMP_ROOT/config" \
-    FM_AGY_POOL_CACHE_ROOT="$TMP_ROOT/cache" FM_PGREP_BIN="$TMP_ROOT/bin/pgrep" \
+    FM_AGY_POOL_CACHE_ROOT="$TMP_ROOT/cache" FM_PGREP_BIN="$TMP_ROOT/bin/pgrep" FM_AGY_STATE_DIR="$TMP_ROOT/poolstate" \
     FM_SETUP_SUDO="$TMP_ROOT/bin/fake-sudo" bash "$CLEAN" 2>&1); rc=$?
   [[ $rc -eq 0 ]] || { fail "sudo-mode cleanup failed (rc=$rc): $out"; return; }
   [[ ! -e "$TMP_ROOT/cache/poolidle/go-pkg-mod/pkg" ]] || { fail "idle go-pkg-mod not cleared: $out"; return; }
@@ -144,4 +144,22 @@ EOF
   pass "cache-root subdirs are sized and cleared as the owning pool user via the sudo prefix"
 }
 
-fm_test_run test_dry_run_and_idle_only_cleanup test_disabled_config_skips_cleanup test_cache_root_cleared_as_pool_user
+test_account_held_by_launch_is_skipped() {
+  seed_caches
+  mkdir -p "$TMP_ROOT/poolstate"
+  local lock="$TMP_ROOT/poolstate/cache-clean.poolidle.lock" out rc holder i=0
+  : > "$lock"
+  flock -s "$lock" bash -c ": > '$TMP_ROOT/held'; for _ in \$(seq 100); do [[ -e '$TMP_ROOT/release' ]] && exit 0; sleep 0.1; done" &
+  holder=$!
+  while [[ ! -e "$TMP_ROOT/held" ]] && (( i < 50 )); do sleep 0.1; i=$((i + 1)); done
+  out=$(run_clean); rc=$?
+  : > "$TMP_ROOT/release"; wait "$holder" 2>/dev/null; rm -f "$TMP_ROOT/held" "$TMP_ROOT/release"
+  [[ $rc -eq 0 ]] || { fail "cleanup with a held account failed (rc=$rc): $out"; return; }
+  grep -q "skip    poolidle: pool launch holds the account" <<<"$out" || { fail "held account not skipped: $out"; return; }
+  [[ -f "$TMP_ROOT/cache/poolidle/go-pkg-mod/pkg/mod.zip" ]] || { fail "cache of an account held by a launch was cleared"; return; }
+  out=$(run_clean); rc=$?
+  [[ $rc -eq 0 && ! -e "$TMP_ROOT/cache/poolidle/go-pkg-mod/pkg" ]] || { fail "released account not cleaned (rc=$rc): $out"; return; }
+  pass "cleanup skips an account whose cache-clean lock is held by a pool launch"
+}
+
+fm_test_run test_dry_run_and_idle_only_cleanup test_disabled_config_skips_cleanup test_cache_root_cleared_as_pool_user test_account_held_by_launch_is_skipped

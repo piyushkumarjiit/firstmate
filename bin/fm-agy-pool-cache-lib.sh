@@ -109,12 +109,6 @@ fm_agy_pool_cache_subdirs() {
   printf '%s\n' go-pkg-mod go-build m2-repository ms-playwright npm
 }
 
-fm_agy_pool_cache_env_lines() {
-  local root=$1 user=$2
-  local base="${root%/}/$user"
-  printf 'GOMODCACHE=%s/go-pkg-mod\n' "$base"
-  printf 'GOCACHE=%s/go-build\n' "$base"
-  printf 'npm_config_cache=%s/npm\n' "$base"
-  printf 'PLAYWRIGHT_BROWSERS_PATH=%s/ms-playwright\n' "$base"
-  printf 'MAVEN_OPTS=-Dmaven.repo.local=%s/m2-repository\n' "$base"
+fm_agy_pool_cache_lock_path() {
+  printf '%s/cache-clean.%s.lock\n' "${1%/}" "$2"
 }

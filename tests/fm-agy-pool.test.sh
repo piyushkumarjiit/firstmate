@@ -1359,6 +1359,55 @@ EOF
   pass "stdin prompt is replayed to the next account after a quota rotation"
 }
 
+test_launch_waits_for_cache_cleanup_lock() {
+  local fx="$TMP_ROOT/cache_clean_lock"
+  mkdir -p "$fx/bin" "$fx/state"
+  printf '%s\n' gpro1 > "$fx/pool.conf"
+  printf '%s\n' '*neon* gpro1' > "$fx/models.conf"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/id"
+  cat > "$fx/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 ]]; do
+  case "$1" in -n|-H) shift ;; -u) shift 2 ;; *) break ;; esac
+done
+if [[ "${1:-}" == "test" ]]; then exit 0; fi
+exec "$@"
+EOF
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$fx/bin/fake-pgrep"
+  local lock="$fx/state/cache-clean.gpro1.lock"
+  cat > "$fx/bin/agy" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+  exit 0
+fi
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
+  exit 0
+fi
+[[ -e "$fx/clean-done" ]] && echo cleanup-finished >> "$fx/agy-saw"
+flock -x -n "$lock" true || echo lock-held >> "$fx/agy-saw"
+exit 0
+EOF
+  chmod +x "$fx/bin/"*
+  : > "$lock"
+  flock -x "$lock" bash -c ": > '$fx/ready'; sleep 2; : > '$fx/clean-done'" &
+  local holder=$! i=0
+  while [[ ! -e "$fx/ready" ]] && (( i < 50 )); do sleep 0.1; i=$((i + 1)); done
+  local rc=0 out
+  out=$(env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
+    AGY_BIN="$fx/bin/agy" FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 \
+    "$POOL" --model gemini-4-neon-high -p hello 2>&1 </dev/null) || rc=$?
+  wait "$holder" 2>/dev/null
+  [ "$rc" -eq 0 ] || { fail "launch must succeed after cleanup releases the account, got $rc: $out"; return; }
+  case "$out" in *"Waiting for cache cleanup on 'gpro1'"*) ;; *) fail "launch must report waiting for cleanup: $out"; return ;; esac
+  grep -qx cleanup-finished "$fx/agy-saw" 2>/dev/null || { fail "agy ran before the cleanup lock was released: $(cat "$fx/agy-saw" 2>/dev/null)"; return; }
+  grep -qx lock-held "$fx/agy-saw" 2>/dev/null || { fail "launcher must hold the account lock while agy runs: $(cat "$fx/agy-saw" 2>/dev/null)"; return; }
+  pass "launch waits for an account's cache cleanup and holds the account lock while agy runs"
+}
+
 test_configured_order_wins_over_active_account_until_cap() {
   local fx="$TMP_ROOT/order_first"
   mkdir -p "$fx/bin" "$fx/state"
@@ -3618,6 +3667,7 @@ fm_test_run \
   test_individual_quota_exhaustion_and_model_allowlist_failover \
   test_conversation_affinity_pins_owner_account \
   test_stdin_prompt_survives_quota_rotation \
+  test_launch_waits_for_cache_cleanup_lock \
   test_configured_order_wins_over_active_account_until_cap \
   test_no_pool_config_has_no_placeholder_accounts \
   test_cap_reuse_follows_model_order \

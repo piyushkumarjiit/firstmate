@@ -5,6 +5,9 @@
 #   Clears only the configured rebuildable caches (go/pkg/mod, .cache/go-build,
 #   .m2/repository, .cache/ms-playwright, .npm) for pool accounts that have no
 #   live processes and no in-flight pool task in state/*.meta.
+#   Each account is cleaned under an exclusive per-account lock in the pool
+#   state directory; fm-agy-pool.sh holds that lock shared for every run, so a
+#   launch waits for a running cleanup and a cleanup skips an account in use.
 #   Never touches worktrees, credentials, .gemini state, or anything else.
 #
 # Options:
@@ -16,6 +19,7 @@
 #   FM_HOME                      Firstmate home (default script parent)
 #   FM_CONFIG_OVERRIDE           Config directory override
 #   FM_STATE_OVERRIDE            State directory override
+#   FM_AGY_STATE_DIR             Pool state directory holding per-account cache-clean locks
 #   FM_AGY_POOL_CACHE_CONF       Cache config file override
 #   FM_AGY_POOL_CACHE_ENABLED    Override enabled (on|off)
 #   FM_AGY_POOL_CACHE_ROOT       Override cache root directory
@@ -26,6 +30,8 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=bin/fm-agy-pool-cache-lib.sh
 . "$SCRIPT_DIR/fm-agy-pool-cache-lib.sh"
+# shellcheck source=bin/fm-agy-pool-state-lib.sh
+. "$SCRIPT_DIR/fm-agy-pool-state-lib.sh"
 
 DRY_RUN=0
 while [[ $# -gt 0 ]]; do
@@ -112,22 +118,17 @@ clean_target() {
   fi
 }
 
-total_kb=0
-errors=0
-
-for u in "${POOL_USERS[@]}"; do
-  id "$u" >/dev/null 2>&1 || continue
-
+clean_user() {
+  local u=$1 user_cache user_home rel target sub task_id
   if user_has_live_procs "$u"; then
     log_line "skip    $u: live process(es) active"
-    continue
+    return 0
   fi
   if task_id=$(user_inflight_task "$u"); then
     log_line "skip    $u: in-flight pool task ($task_id)"
-    continue
+    return 0
   fi
 
-  user_kb=0
   user_cache="$FM_CACHE_ROOT/$u"
   if [[ -d "$user_cache" && ! -L "$user_cache" ]]; then
     while IFS= read -r sub; do
@@ -149,7 +150,34 @@ for u in "${POOL_USERS[@]}"; do
       clean_target "$u" "$target"
     done
   fi
+}
 
+POOL_STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
+if [[ ! -d "$POOL_STATE_DIR" ]]; then
+  mkdir -p "$POOL_STATE_DIR" && chmod 0755 "$POOL_STATE_DIR" 2>/dev/null || true
+fi
+
+total_kb=0
+errors=0
+
+for u in "${POOL_USERS[@]}"; do
+  id "$u" >/dev/null 2>&1 || continue
+
+  lock=$(fm_agy_pool_cache_lock_path "$POOL_STATE_DIR" "$u")
+  if ! exec 9>>"$lock"; then
+    log_line "error   $u: cannot open cache-clean lock $lock"
+    errors=$((errors + 1))
+    continue
+  fi
+  chmod 0644 "$lock" 2>/dev/null || true
+  if ! flock -x -n 9; then
+    log_line "skip    $u: pool launch holds the account"
+    exec 9>&-
+    continue
+  fi
+  user_kb=0
+  clean_user "$u"
+  exec 9>&-
   total_kb=$((total_kb + user_kb))
 done
 
