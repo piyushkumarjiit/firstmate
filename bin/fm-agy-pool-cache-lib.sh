@@ -4,7 +4,7 @@
 # Config file: <config_dir>/agy-pool-cache (optional, key=value):
 #   enabled=on|off      (default on)
 #   root=<abs-path>     (default /mnt/hdd-storage/fm-pool-cache)
-#   interval=<duration> (default 6h; supports <N>m, <N>h, <N>d)
+#   interval=<duration> (default 6h; supports <N>m 1-59, <N>h 1-24, or 1d)
 #
 # Environment overrides:
 #   FM_AGY_POOL_CACHE_CONF      explicit config file path
