@@ -3825,6 +3825,270 @@ EOF
   pass "fm-deliver breaks immediately on blocked_push_in_progress and reports next_action once"
 }
 
+test_pool_format_gate_pass_proceeds() {
+  local sha
+  sha=$(setup_fixture task_fmt_pass)
+  local tdir="$TMP_ROOT/task_fmt_pass"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_pass.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format
+check-format:
+	@echo "format ok" > ../fmt-ran.log
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_pass.status"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-pass"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_pass run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -eq 0 ] || fail "expected exit 0 when format gate passes, got $rc"
+  [ -f "$tdir/fmt-ran.log" ] || fail "expected make check-format to run"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "expected no-mistakes axi run after gate pass"
+  assert_contains "$(cat "$tdir/data/task_fmt_pass/drive.log")" "format/lint gate passed (make check-format)" "drive.log must record gate pass"
+  pass "pool format gate passes and proceeds to no-mistakes"
+}
+
+test_pool_format_gate_fail_steers_and_refuses_done() {
+  local sha sha2
+  sha=$(setup_fixture task_fmt_fail)
+  local tdir="$TMP_ROOT/task_fmt_fail"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_fail.meta"
+  printf '[lint]\nline-length = 100\n' > "$tdir/wt/ruff.toml"
+  git -C "$tdir/wt" add ruff.toml
+  git -C "$tdir/wt" commit -q -m "add ruff config"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_fail.status"
+
+  cat > "$tdir/bin/ruff" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/ruff-calls.log"
+if [[ -f "$tdir/ruff-should-pass" ]]; then
+  exit 0
+fi
+if [[ "\$1" == "format" && "\$2" == "--check" ]]; then
+  echo "Would reformat: file.py"
+  echo "1 file would be reformatted"
+  exit 1
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/ruff"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when format gate fails"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when format gate fails"
+  assert_contains "$(cat "$tdir/ruff-calls.log")" "format --check" "ruff must run in check-only mode"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_fail.status")" "working" "status must transition away from done"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_fail.status")" "ruff check . && ruff format --check ." "status must name failed command"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_fail.status")" "Would reformat: file.py" "status must include first lines of output"
+  assert_contains "$(cat "$tdir/send-calls.log")" "Format/lint gate failed" "builder must be steered with failure details"
+
+  # Refuses ready and rerun on the same failed head
+  if env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_fail ready >/dev/null 2>&1; then
+    fail "ready must refuse the failed head"
+  fi
+  echo "done [at=1001]: committed $sha" >> "$tdir/state/task_fmt_fail.status"
+  if env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_fail ready >/dev/null 2>&1; then
+    fail "ready must still refuse done for the same failed head"
+  fi
+  local rc2=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc2=$?
+  [ "$rc2" -ne 0 ] || fail "run must refuse done for the same failed head"
+
+  # Builder fixes and recommits a new head -> passes and proceeds
+  touch "$tdir/ruff-should-pass"
+  echo "formatted" > "$tdir/wt/file.txt"
+  git -C "$tdir/wt" add file.txt
+  git -C "$tdir/wt" commit -q -m "fix formatting"
+  sha2=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1002]: committed $sha2" >> "$tdir/state/task_fmt_fail.status"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_fail ready >/dev/null 2>&1 \
+    || fail "ready must accept new commit after format fix"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_fail run >/dev/null 2>&1 \
+    || fail "run must succeed on new commit once format gate passes"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must execute after fix"
+  pass "pool format gate failure steers builder, refuses done for failed head, and accepts fixed recommit"
+}
+
+test_pool_format_gate_no_declared_check_skips() {
+  local sha
+  sha=$(setup_fixture task_fmt_skip)
+  local tdir="$TMP_ROOT/task_fmt_skip"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_skip.meta"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-skip"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_skip run >/dev/null 2>&1 \
+    || fail "expected exit 0 when no format/lint check is declared"
+
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must run when no check is declared"
+  assert_contains "$(cat "$tdir/data/task_fmt_skip/drive.log")" "no declared format/lint check" "drive.log must log skip notice"
+  pass "pool format gate skips with logged notice when no check is declared"
+}
+
+test_pool_format_gate_timeout_relaunches_and_blocks_done() {
+  local sha
+  sha=$(setup_fixture task_fmt_timeout)
+  local tdir="$TMP_ROOT/task_fmt_timeout"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_timeout.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: lint
+lint:
+	@echo "starting slow lint"
+	@sleep 5
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add slow lint"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_timeout.status"
+
+  cat > "$tdir/bin/stub-send" <<'EOF2'
+#!/usr/bin/env bash
+exit 1
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/stub-control" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/control-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-control"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_FORMAT_TIMEOUT=1 FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    FM_DELIVER_CONTROL="$tdir/bin/stub-control" \
+    "$DELIVER" task_fmt_timeout run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit on format gate timeout"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start on timeout"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_timeout.status")" "timed out after 1s" "status must record timeout"
+  assert_contains "$(cat "$tdir/control-calls.log")" "task_fmt_timeout relaunch --note" "must fall back to relaunch when send fails"
+  if env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_timeout ready >/dev/null 2>&1; then
+    fail "ready must refuse timed-out head"
+  fi
+  pass "pool format gate enforces timeout, relaunches builder on send failure, and refuses done"
+}
+
+test_pool_format_gate_opt_out_skips() {
+  local sha
+  sha=$(setup_fixture task_fmt_optout)
+  local tdir="$TMP_ROOT/task_fmt_optout"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_optout.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format
+check-format:
+	@echo "should not run" > ../optout-ran.log
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add failing makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_optout.status"
+
+  # Project anchor is $tdir/wt, so project name is "wt"
+  printf '# opt out this project\nwt\n' > "$tdir/config/pool-format-gate-opt-out"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-optout"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_optout run >/dev/null 2>&1 \
+    || fail "expected exit 0 when project is opted out"
+
+  [ ! -e "$tdir/optout-ran.log" ] || fail "format check must not run when project is opted out"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must run when project is opted out"
+  assert_contains "$(cat "$tdir/data/task_fmt_optout/drive.log")" "opted out via config/pool-format-gate-opt-out" "drive.log must record opt-out"
+  pass "pool format gate respects per-project opt-out in config"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3922,4 +4186,9 @@ fm_test_run \
   test_respond_approve_reason_validates_strips_and_logs \
   test_reattach_breaks_on_non_transient_intent_error_and_polls_status \
   test_reattach_stop_keeps_polling_a_long_running_run_until_outcome \
-  test_reattach_breaks_on_push_in_progress_and_reports_next_action_once
+  test_reattach_breaks_on_push_in_progress_and_reports_next_action_once \
+  test_pool_format_gate_pass_proceeds \
+  test_pool_format_gate_fail_steers_and_refuses_done \
+  test_pool_format_gate_no_declared_check_skips \
+  test_pool_format_gate_timeout_relaunches_and_blocks_done \
+  test_pool_format_gate_opt_out_skips

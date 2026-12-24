@@ -51,6 +51,8 @@ POOL_CONF="${POOL_CONF:-/etc/firstmate/gpro-pool.conf}"
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-agy-pool-state-lib.sh"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-timeout-lib.sh"
 AGY_STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
 
 dlog_note() {  # <drive_log> <message>
@@ -407,6 +409,187 @@ else
 fi
 
 BLOCKER_FILE="$FM_STATE/${TASK}.nm-blocker"
+FORMAT_GATE_FILE="$FM_DATA/${TASK}/format-gate-failed"
+
+format_gate_failed_for_head() {
+  [[ -f "$FORMAT_GATE_FILE" && -n "${ACTUAL_SHA:-}" ]] || return 1
+  local rec_head
+  rec_head=$(sed -n 's/^head=//p' "$FORMAT_GATE_FILE" | head -n 1)
+  [[ -n "$rec_head" && "$rec_head" == "$ACTUAL_SHA" ]]
+}
+
+pool_format_gate_project_name() {
+  basename "${PROJECT_ANCHOR:-$WORKTREE}"
+}
+
+pool_format_gate_opted_out() {
+  local cfg="$FM_CONFIG/pool-format-gate-opt-out"
+  if [[ -L "$cfg" ]] || { [[ -e "$cfg" ]] && [[ ! -r "$cfg" ]]; }; then
+    echo "error: unreadable or symlinked config file '$cfg'" >&2
+    return 2
+  fi
+  [[ -f "$cfg" ]] || return 1
+  local proj line
+  proj=$(pool_format_gate_project_name)
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"$line")
+    [[ -n "$line" ]] || continue
+    [[ "$line" == "$proj" ]] && return 0
+  done < "$cfg"
+  return 1
+}
+
+FMT_CHECK_KIND=""
+FMT_CHECK_DESC=""
+discover_pool_format_check_cmd() {
+  FMT_CHECK_KIND=""
+  FMT_CHECK_DESC=""
+  if command -v make >/dev/null 2>&1 && { [[ -f "$WORKTREE/Makefile" || -f "$WORKTREE/GNUmakefile" || -f "$WORKTREE/makefile" ]]; }; then
+    if make -C "$WORKTREE" -n check-format >/dev/null 2>&1; then
+      FMT_CHECK_KIND="make-check-format"
+      FMT_CHECK_DESC="make check-format"
+      return 0
+    fi
+    if make -C "$WORKTREE" -n lint >/dev/null 2>&1; then
+      FMT_CHECK_KIND="make-lint"
+      FMT_CHECK_DESC="make lint"
+      return 0
+    fi
+  fi
+  if command -v just >/dev/null 2>&1 && { [[ -f "$WORKTREE/justfile" || -f "$WORKTREE/Justfile" || -f "$WORKTREE/.justfile" ]]; }; then
+    if ( cd "$WORKTREE" && just --summary 2>/dev/null | grep -qw 'lint' ); then
+      FMT_CHECK_KIND="just-lint"
+      FMT_CHECK_DESC="just lint"
+      return 0
+    fi
+  fi
+  if [[ -f "$WORKTREE/.pre-commit-config.yaml" || -f "$WORKTREE/.pre-commit-config.yml" ]] && command -v pre-commit >/dev/null 2>&1; then
+    FMT_CHECK_KIND="pre-commit"
+    FMT_CHECK_DESC="pre-commit run --all-files"
+    return 0
+  fi
+  if { [[ -f "$WORKTREE/ruff.toml" || -f "$WORKTREE/.ruff.toml" ]] || { [[ -f "$WORKTREE/pyproject.toml" ]] && grep -Eq '^\[tool\.ruff(\.|])' "$WORKTREE/pyproject.toml"; }; } && command -v ruff >/dev/null 2>&1; then
+    FMT_CHECK_KIND="ruff"
+    FMT_CHECK_DESC="ruff check . && ruff format --check ."
+    return 0
+  fi
+  if { [[ -f "$WORKTREE/.prettierrc" || -f "$WORKTREE/.prettierrc.json" || -f "$WORKTREE/.prettierrc.yml" || -f "$WORKTREE/.prettierrc.yaml" || -f "$WORKTREE/.prettierrc.json5" || -f "$WORKTREE/.prettierrc.js" || -f "$WORKTREE/.prettierrc.cjs" || -f "$WORKTREE/.prettierrc.mjs" || -f "$WORKTREE/prettier.config.js" || -f "$WORKTREE/prettier.config.cjs" || -f "$WORKTREE/prettier.config.mjs" ]] || { [[ -f "$WORKTREE/package.json" ]] && grep -q '"prettier"' "$WORKTREE/package.json"; }; } && command -v prettier >/dev/null 2>&1; then
+    FMT_CHECK_KIND="prettier"
+    FMT_CHECK_DESC="prettier --check ."
+    return 0
+  fi
+  return 0
+}
+
+run_pool_format_check_cmd() {
+  local timeout_s="$1"
+  case "$FMT_CHECK_KIND" in
+    make-check-format)
+      fm_run_timed "$timeout_s" make -C "$WORKTREE" check-format
+      ;;
+    make-lint)
+      fm_run_timed "$timeout_s" make -C "$WORKTREE" lint
+      ;;
+    just-lint)
+      # shellcheck disable=SC2016  # $1 expands inside the inner bash
+      fm_run_timed "$timeout_s" bash -c 'cd "$1" && exec just lint' _ "$WORKTREE"
+      ;;
+    pre-commit)
+      # shellcheck disable=SC2016  # $1 expands inside the inner bash
+      fm_run_timed "$timeout_s" bash -c 'cd "$1" && exec pre-commit run --all-files' _ "$WORKTREE"
+      ;;
+    ruff)
+      # shellcheck disable=SC2016  # $1 expands inside the inner bash
+      fm_run_timed "$timeout_s" bash -c 'cd "$1" && ruff check . && ruff format --check .' _ "$WORKTREE"
+      ;;
+    prettier)
+      # shellcheck disable=SC2016  # $1 expands inside the inner bash
+      fm_run_timed "$timeout_s" bash -c 'cd "$1" && exec prettier --check .' _ "$WORKTREE"
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+}
+
+run_pool_builder_format_gate() {
+  local builder opt_rc=0
+  builder=$(grep -E '^builder=' "$META_FILE" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+  [[ "$builder" == pool ]] || return 0
+
+  pool_format_gate_opted_out || opt_rc=$?
+  if [[ "$opt_rc" -eq 0 ]]; then
+    dlog_note "$DRIVE_LOG" "format/lint gate: skipped (project '$(pool_format_gate_project_name)' opted out via config/pool-format-gate-opt-out)"
+    return 0
+  elif [[ "$opt_rc" -eq 2 ]]; then
+    return 1
+  fi
+
+  discover_pool_format_check_cmd
+  if [[ -z "$FMT_CHECK_KIND" ]]; then
+    dlog_note "$DRIVE_LOG" "format/lint gate: no declared format/lint check in $WORKTREE; skipping"
+    return 0
+  fi
+
+  local timeout_s="${FM_DELIVER_FORMAT_TIMEOUT:-120}"
+  [[ "$timeout_s" =~ ^[1-9][0-9]*$ ]] || timeout_s=120
+
+  local out_file rc=0
+  out_file=$(mktemp)
+  run_pool_format_check_cmd "$timeout_s" >"$out_file" 2>&1 || rc=$?
+
+  if [[ "$rc" -eq 0 ]]; then
+    rm -f "$FORMAT_GATE_FILE" "$out_file"
+    dlog_note "$DRIVE_LOG" "format/lint gate passed ($FMT_CHECK_DESC) on $ACTUAL_SHA"
+    return 0
+  fi
+
+  local fail_reason snippet detail builder_msg send_cmd control_cmd steered=0 now
+  if [[ "$rc" -eq 124 ]]; then
+    fail_reason="timed out after ${timeout_s}s"
+  else
+    fail_reason="exited $rc"
+  fi
+  dlog_note "$DRIVE_LOG" "format/lint gate failed ($FMT_CHECK_DESC, $fail_reason) on $ACTUAL_SHA"
+  cat "$out_file" >> "$DRIVE_LOG"
+
+  snippet=$(grep -v '^[[:space:]]*$' "$out_file" | head -n 5 | tr '\r\n' '  ' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//' | cut -c1-240 || true)
+  if [[ "$rc" -eq 124 ]]; then
+    detail="timed out after ${timeout_s}s${snippet:+: $snippet}"
+  else
+    detail="${snippet:-$fail_reason}"
+  fi
+
+  mkdir -p "$(dirname "$FORMAT_GATE_FILE")"
+  printf 'head=%s\ncmd=%s\nrc=%s\n' "$ACTUAL_SHA" "$FMT_CHECK_DESC" "$rc" > "$FORMAT_GATE_FILE"
+
+  builder_msg="Format/lint gate failed before validation on commit $ACTUAL_SHA. Command: $FMT_CHECK_DESC ($fail_reason). Output: $detail. Please fix the formatting/lint issues in your worktree, run '$FMT_CHECK_DESC' locally to verify, commit the fix, and report done with the new commit SHA."
+  send_cmd="${FM_DELIVER_SEND:-$SCRIPT_DIR/fm-send.sh}"
+  control_cmd="${FM_DELIVER_CONTROL:-$SCRIPT_DIR/fm-control.sh}"
+
+  if [[ -x "$send_cmd" ]] && FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_STATE" "$send_cmd" "$TASK" "$builder_msg" >>"$DRIVE_LOG" 2>&1; then
+    steered=1
+    dlog_note "$DRIVE_LOG" "steered pool builder via $send_cmd to fix format/lint failure"
+  elif [[ -x "$control_cmd" ]] && FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$FM_STATE" FM_DATA_OVERRIDE="$FM_DATA" FM_CONFIG_OVERRIDE="$FM_CONFIG" "$control_cmd" "$TASK" relaunch --note "$builder_msg" >>"$DRIVE_LOG" 2>&1; then
+    steered=2
+    dlog_note "$DRIVE_LOG" "relaunched pool builder via $control_cmd to fix format/lint failure"
+  fi
+
+  now=$(date +%s)
+  if (( steered > 0 )); then
+    echo "working [at=$now]: format/lint gate failed ($FMT_CHECK_DESC): $detail" >> "$STATUS_FILE"
+  else
+    echo "blocked [at=$now]: format/lint gate failed ($FMT_CHECK_DESC) and builder steer/relaunch failed: $detail" >> "$STATUS_FILE"
+  fi
+
+  if [[ "$steered" -eq 1 && "${FM_DELIVER_AUTOSTART:-on}" != off ]]; then
+    "$0" "$TASK" autostart >/dev/null 2>&1 || true
+  fi
+
+  rm -f "$out_file"
+  return 1
+}
 # Prints the blocker kind recorded for a head on the path from the worker
 # committed SHA to the worktree HEAD, if any.
 recorded_blocker_for_head() {
@@ -428,6 +611,7 @@ if [[ "$SUBCMD" == ready ]]; then
   run_head=$(cd "$WORKTREE" && no-mistakes axi status 2>/dev/null | sed -n 's/^[[:space:]]*head_sha:[[:space:]]*"\{0,1\}\([0-9a-f]*\).*/\1/p' | head -n 1)
   [[ "$run_head" != "$ACTUAL_SHA" ]] || exit 1
   ! recorded_blocker_for_head >/dev/null || exit 1
+  ! format_gate_failed_for_head || exit 1
   exit 0
 fi
 
@@ -2278,6 +2462,14 @@ case "$SUBCMD" in
         exit 1
       fi
     fi
+    if [[ "${1:-}" != "--background-worker" ]] && format_gate_failed_for_head; then
+      if [[ "${FM_DELIVER_RETRY:-0}" == 1 ]]; then
+        rm -f "$FORMAT_GATE_FILE"
+      else
+        echo "error: format/lint gate failed on head $ACTUAL_SHA; refusing 'done' until the builder fixes and recommits (or rerun with FM_DELIVER_RETRY=1)" >&2
+        exit 1
+      fi
+    fi
     if [[ "${1:-}" == "--background-worker" ]]; then
       shift
       INTENT="$1"
@@ -2298,6 +2490,7 @@ case "$SUBCMD" in
     # workspace and reports working, and only then may the exited builder
     # pane close.
     build_run_intent_and_args
+    run_pool_builder_format_gate || exit 1
     release_pool_builder_slot
     open_progress_tab || true
     report_herdr_deliver_state working "running no-mistakes" || true
