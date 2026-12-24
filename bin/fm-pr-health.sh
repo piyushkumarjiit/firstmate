@@ -24,6 +24,8 @@
 # GitHub documents as starting the mergeability computation, and one GraphQL
 # read for the head's complete, paginated check rollup with each context's
 # isRequired, the review decision, and the head commit's check suites.
+# If the token lacks Checks access (a 403 on the rollup), read_pr_actions_fallback
+# rebuilds the checks from Actions runs, jobs, and commit statuses instead.
 # Which PRs a pass reads is event-driven: each pass first makes one conditional
 # read of the GitHub notifications feed (If-Modified-Since its saved
 # Last-Modified; GitHub answers an unchanged feed with a 304 that costs no rate

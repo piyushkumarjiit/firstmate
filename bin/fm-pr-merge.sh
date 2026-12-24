@@ -58,6 +58,16 @@
 # also checks whether the default branch declares no_ci: true while the head
 # commit contains a CI config path, refusing a zero-check merge unless the PR
 # only removes no_ci without adding a new CI workflow.
+# A token without Checks access gets a 403 on statusCheckRollup or the
+# check-runs producer read (github_checks_forbidden_by_token). The head's
+# GitHub Actions workflow runs and jobs plus its commit statuses are then read
+# instead (github_read_actions_runs_checks). Each Actions job counts as a
+# check run produced by GitHub Actions, which replaces the producer read, so
+# that read is not refused. When the rollup itself was forbidden, the checks
+# list is also rebuilt from this read and judged by the same green, pending,
+# and required-check rules. If nothing has reported, the merge is refused as
+# unreported unless the default branch declares no_ci. An unreadable
+# required-check source, or a failed runs, jobs, or status read, still refuses.
 # The verified head is then passed to gh as
 # --match-head-commit, so a push that lands between that read and the merge
 # fails the merge instead of landing commits nothing verified.

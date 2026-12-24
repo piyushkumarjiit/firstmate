@@ -23,6 +23,8 @@
 # --snapshot uses the same validated GitHub/GitLab reads for explicit follows
 # (bin/fm-pr-follow.sh), returning forge JSON instead of a task wake line.
 # It requires config/pr-follow and returns 3 when the read is unavailable.
+# If the token lacks Checks access (a 403 on the rollup), the snapshot builds its
+# statusCheckRollup from Actions runs, jobs, and commit statuses instead.
 set -u
 LC_ALL=C
 export LC_ALL
