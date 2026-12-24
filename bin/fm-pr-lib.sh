@@ -1371,16 +1371,19 @@ github_checks_forbidden_by_token() {
 }
 
 # Normalize paginated GitHub Actions workflow runs and jobs JSON files for <head>
-# into {"run_count": N, "statusCheckRollup": [...], "action_required": [names]}.
+# and the commit's combined status pages into
+# {"run_count": N, "statusCheckRollup": [...], "action_required": [names]}.
 # A completed run without jobs is dropped once a later run of the same workflow
-# completed green, as GitHub's rollup never shows such a run.
-github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
-  local head=$1 runs_file=$2 jobs_file=$3
-  [ -s "$runs_file" ] || return 1
+# completed green, as GitHub's rollup never shows such a run. The commit's
+# combined status pages add one StatusContext per context.
+github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file> <statuses_file>
+  local head=$1 runs_file=$2 jobs_file=$3 statuses_file=$4
+  [ -s "$runs_file" ] && [ -s "$statuses_file" ] || return 1
   if [ ! -s "$jobs_file" ]; then
     printf '{"jobs":[]}\n' > "$jobs_file" || return 1
   fi
-  jq -n -c --arg head "$head" --slurpfile runs_raw "$runs_file" --slurpfile jobs_raw "$jobs_file" '
+  jq -n -c --arg head "$head" --slurpfile runs_raw "$runs_file" --slurpfile jobs_raw "$jobs_file" \
+    --slurpfile statuses_raw "$statuses_file" '
     ([ $runs_raw[]
        | if type == "object" and (.workflow_runs | type) == "array" then .workflow_runs[]
          else error("invalid workflow_runs page") end
@@ -1429,6 +1432,18 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
                  detailsUrl: (.html_url // ""),
                  isRequired: false
                }
+           ] + [ $statuses_raw[]
+             | if type == "object" and (.statuses | type) == "array" then .statuses[]
+               else error("invalid combined status page") end
+             | if type == "object" and (.context | type) == "string" and (.state | type) == "string"
+               then {
+                 __typename: "StatusContext",
+                 context,
+                 state: (.state | ascii_upcase),
+                 createdAt: (.created_at // null),
+                 isRequired: false
+               }
+               else error("invalid commit status") end
            ]) as $checks
     | {run_count: ($run_ids | length), statusCheckRollup: $checks,
        action_required: ([ $runs[] | . as $r | select(.conclusion == "action_required"
@@ -1440,7 +1455,7 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file>
 # GitHub's app id for GitHub Actions, the producer of every Actions job check run.
 FM_PR_GITHUB_ACTIONS_APP_ID=15368
 
-# Reads the Actions workflow runs and jobs at <head> into FM_PR_ACTIONS_CHECKS_JSON
+# Reads the Actions workflow runs and jobs, and the commit statuses, at <head> into FM_PR_ACTIONS_CHECKS_JSON
 # (see github_actions_runs_normalize_json_files). Each gh read runs through the
 # given runner command, by default fm_gh_exec with the PR's gh config.
 FM_PR_ACTIONS_CHECKS_JSON=
@@ -1487,8 +1502,13 @@ github_read_actions_runs_checks() {  # <owner> <repo> <head> [<runner> [args...]
   done <<EOF_RUNS
 $run_ids
 EOF_RUNS
+  if ! "${runner[@]}" api --paginate "repos/$owner/$repo/commits/$head/status?per_page=100" > "$tmp_dir/statuses.json" 2>/dev/null \
+    || [ ! -s "$tmp_dir/statuses.json" ]; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
   # shellcheck disable=SC2034 # read by callers
-  FM_PR_ACTIONS_CHECKS_JSON=$(github_actions_runs_normalize_json_files "$head" "$runs_file" "$jobs_file") || {
+  FM_PR_ACTIONS_CHECKS_JSON=$(github_actions_runs_normalize_json_files "$head" "$runs_file" "$jobs_file" "$tmp_dir/statuses.json") || {
     rm -rf "$tmp_dir"
     return 1
   }

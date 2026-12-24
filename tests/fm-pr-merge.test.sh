@@ -318,6 +318,19 @@ case "${1:-} ${2:-}" in
         printf '{"message":"Updating pull request branch."}\n'
         exit 0
         ;;
+      *" repos/"*"/commits/"*"/status?"*)
+        view_dir=$(dirname "$FM_TEST_GH_VIEW_JSON")
+        if [ -f "$view_dir/github-commit-status-fail" ]; then
+          cat "$view_dir/github-commit-status-fail" >&2
+          exit 1
+        fi
+        if [ -f "$view_dir/github-commit-status.json" ]; then
+          cat "$view_dir/github-commit-status.json"
+        else
+          printf '{"state":"pending","statuses":[],"total_count":0}\n'
+        fi
+        exit 0
+        ;;
       *" repos/"*"/commits/"*"/check-runs"*)
         view_dir=$(dirname "$FM_TEST_GH_VIEW_JSON")
         if [ -f "$view_dir/github-runs-err" ]; then
@@ -6341,6 +6354,84 @@ test_actions_fallback_no_runs_follows_no_ci() {
   pass "fm-pr-merge follows a no_ci declaration when the Actions fallback sees zero workflow runs"
 }
 
+test_actions_fallback_reads_commit_statuses() {
+  local head=7373737373737373737373737373737373737373 case_dir
+  # An external commit status is red while every Actions job is green.
+  case_dir=$(make_case actions-fallback-status-red)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":1,"workflow_runs":[{"id":115,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":115,"name":"build","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-115.json"
+  printf '{"state":"failure","total_count":1,"statuses":[{"context":"ci/circleci","state":"failure","created_at":"2026-12-01T10:00:00Z"}]}\n' \
+    > "$case_dir/github-commit-status.json"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/85 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-status-red: expected merge to be refused"
+  set -e
+  grep -qF "check 'ci/circleci' is not green" "$case_dir/stderr" \
+    || fail "actions-fallback-status-red: expected ci/circleci to be reported red: $(cat "$case_dir/stderr")"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "actions-fallback-status-red: must not call gh pr merge"
+
+  # A green commit status satisfies a required context of that name.
+  case_dir=$(make_case actions-fallback-status-required)
+  add_gh_mocks "$case_dir" "$head"
+  write_github_required "$case_dir" classic:ci/external
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":1,"workflow_runs":[{"id":115,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":115,"name":"build","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-115.json"
+  printf '{"state":"success","total_count":1,"statuses":[{"context":"ci/external","state":"success","created_at":"2026-12-01T10:00:00Z"}]}\n' \
+    > "$case_dir/github-commit-status.json"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/85 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "actions-fallback-status-required: expected merge to succeed: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 85 example/repo --squash
+
+  # Unreadable commit statuses cannot rule out a red one, so the merge refuses.
+  case_dir=$(make_case actions-fallback-status-unreadable)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":1,"workflow_runs":[{"id":115,"name":"CI","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-runs.json"
+  printf '{"total_count":1,"jobs":[{"id":1,"run_id":115,"name":"build","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' \
+    "$head" > "$case_dir/github-actions-jobs-115.json"
+  printf 'gh: Resource not accessible by personal access token (HTTP 403)\n' > "$case_dir/github-commit-status-fail"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/85 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-status-unreadable: expected merge to be refused"
+  set -e
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "actions-fallback-status-unreadable: must not call gh pr merge"
+  pass "fm-pr-merge judges commit statuses alongside Actions jobs in the fallback and refuses when they are unreadable"
+}
+
+test_actions_fallback_no_runs_unreadable_no_ci_refuses_once() {
+  local head=7474747474747474747474747474747474747474 case_dir count
+  case_dir=$(make_case actions-fallback-no-runs-no-ci-unreadable)
+  add_gh_mocks "$case_dir" "$head"
+  printf 'GraphQL: Resource not accessible by personal access token\n' \
+    > "$case_dir/github-view-rollup-err"
+  printf '{"total_count":0,"workflow_runs":[]}\n' > "$case_dir/github-actions-runs.json"
+  printf 'gh: Server Error (HTTP 500)\n' > "$case_dir/github-no-ci-default-fail"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/86 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  expect_code 1 "$?" "actions-fallback-no-runs-no-ci-unreadable: expected merge to be refused"
+  set -e
+  count=$(grep -cF 'whether this repository has CI could not be read' "$case_dir/stderr" || true)
+  [ "$count" -eq 1 ] \
+    || fail "actions-fallback-no-runs-no-ci-unreadable: expected the unreadable-CI refusal once, got $count: $(cat "$case_dir/stderr")"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "actions-fallback-no-runs-no-ci-unreadable: must not call gh pr merge"
+  pass "fm-pr-merge refuses once when zero Actions runs meet an unreadable no_ci declaration"
+}
+
 test_squash_summary_uses_title_and_what_changed
 test_squash_summary_reads_crlf_bodies
 test_squash_summary_falls_back_to_repository_default
@@ -6576,3 +6667,5 @@ test_actions_fallback_newer_green_run_supersedes_failed_run
 test_actions_fallback_required_pinned_to_other_app_refuses
 test_actions_fallback_zero_job_cancelled_run_superseded
 test_actions_fallback_no_runs_follows_no_ci
+test_actions_fallback_reads_commit_statuses
+test_actions_fallback_no_runs_unreadable_no_ci_refuses_once

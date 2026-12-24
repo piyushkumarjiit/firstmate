@@ -22,6 +22,8 @@ case "$*" in
     cat "$FM_FOLLOW_FIXTURE" ;;
   *'api --paginate repos/'*'/actions/runs/'*'/jobs'*)
     cat "$FM_FOLLOW_ACTIONS_JOBS" ;;
+  *'api --paginate repos/'*'/commits/'*'/status?'*)
+    printf '{"state":"pending","total_count":0,"statuses":[]}\n' ;;
   *'api --paginate repos/'*'/actions/runs?head_sha='*)
     cat "$FM_FOLLOW_ACTIONS_RUNS" ;;
   *) cat "$FM_FOLLOW_FIXTURE" ;;

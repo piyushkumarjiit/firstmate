@@ -1212,7 +1212,7 @@ FIELDS
   if [ "$use_actions_fallback" = true ]; then
     if ! github_read_actions_runs_checks "$PR_OWNER" "$PR_REPO" "$live_head" \
       || ! producers=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -c --argjson app "$FM_PR_GITHUB_ACTIONS_APP_ID" '
-        [ .statusCheckRollup[] | select(.name != "") | {name, app: {id: $app}} ]' 2>/dev/null) \
+        [ .statusCheckRollup[] | select(.__typename == "CheckRun" and .name != "") | {name, app: {id: $app}} ]' 2>/dev/null) \
       || ! run_count=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -r '.run_count // 0' 2>/dev/null); then
       echo "error: could not read GitHub Actions workflow runs before merging" >&2
       return 1
@@ -1225,10 +1225,6 @@ FIELDS
         if [ "$no_ci_declared" -eq 1 ]; then
           FM_PR_GITHUB_UNREPORTED=true
           refusals="$refusals  - no GitHub Actions workflow runs have reported at head $live_head
-"
-        elif [ "$no_ci_declared" -ne 0 ]; then
-          FM_PR_GITHUB_OTHER_REFUSAL=true
-          refusals="$refusals  - whether this repository has CI could not be read
 "
         fi
       fi

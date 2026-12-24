@@ -126,6 +126,9 @@ case "$1 $2" in
       repos/o/r/actions/runs/*/jobs*)
         rid=${3#repos/o/r/actions/runs/}; rid=${rid%%/jobs*}
         jq -sc --argjson rid "$rid" '[.[] | select(.actions_runs != null) | .actions_jobs[]? | select(.run_id == $rid)] | {total_count:length,jobs:.}' "$FORGE"/pr-*.json 2>/dev/null || printf '{"total_count":0,"jobs":[]}\n' ;;
+      repos/o/r/commits/*/status*)
+        head_arg=${3#repos/o/r/commits/}; head_arg=${head_arg%%/status*}
+        jq -sc --arg h "$head_arg" '[.[] | select(.head == $h) | .commit_statuses[]?] | {state:"pending",total_count:length,statuses:.}' "$FORGE"/pr-*.json 2>/dev/null || printf '{"state":"pending","total_count":0,"statuses":[]}\n' ;;
       repos/o/r/actions/runs*)
         head_arg=${3#*head_sha=}; head_arg=${head_arg%%&*}
         jq -sc --arg h "$head_arg" '[.[] | select(.head == $h) | .actions_runs[]?] | {total_count:length,workflow_runs:.}' "$FORGE"/pr-*.json 2>/dev/null || printf '{"total_count":0,"workflow_runs":[]}\n' ;;

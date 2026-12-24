@@ -197,7 +197,12 @@ case "$provider" in
 $snap_run_ids
 EOF_SNAP_RUNS
       [ -s "$snap_dir/jobs.json" ] || printf '{"jobs":[]}\n' > "$snap_dir/jobs.json"
-      if ! snap_rollup=$(jq -n -c --arg head "$snap_head" --slurpfile runs_raw "$snap_dir/runs.json" --slurpfile jobs_raw "$snap_dir/jobs.json" '
+      if ! poll_gh api --paginate "repos/$owner/$repo/commits/$snap_head/status?per_page=100" > "$snap_dir/statuses.json" 2>/dev/null \
+        || [ ! -s "$snap_dir/statuses.json" ]; then
+        rm -rf "$snap_dir"
+        exit 3
+      fi
+      if ! snap_rollup=$(jq -n -c --arg head "$snap_head" --slurpfile runs_raw "$snap_dir/runs.json" --slurpfile jobs_raw "$snap_dir/jobs.json" --slurpfile statuses_raw "$snap_dir/statuses.json" '
           ([ $runs_raw[] | .workflow_runs[] | select(type == "object" and .head_sha == $head) ]) as $runs
           | ([ $jobs_raw[] | .jobs[] | select(type == "object" and (if .head_sha != null then .head_sha == $head else true end)) ]) as $jobs
           | ([ $runs[] | select(.status == "completed" and ((.conclusion // "") | IN("success","skipped","neutral"))) ]) as $green_runs
@@ -206,7 +211,8 @@ EOF_SNAP_RUNS
                | if .status != "completed" then {name:(.name // "workflow run"),status:((.status // "IN_PROGRESS")|ascii_upcase),conclusion:(if .conclusion == null then null else (.conclusion|ascii_upcase) end),startedAt:(.run_started_at // .created_at // null)}
                  elif ($rj | length) == 0 and ((.conclusion // "") | IN("success","skipped","neutral") | not) then {name:(.name // "workflow run"),status:"COMPLETED",conclusion:(if .conclusion == null then "FAILURE" else (.conclusion|ascii_upcase) end),startedAt:(.run_started_at // .created_at // null)}
                  else empty end ]
-             + [ $jobs[] | {name:(.name // ""),status:((.status // "IN_PROGRESS")|ascii_upcase),conclusion:(if .conclusion == null then null else (.conclusion|ascii_upcase) end),startedAt:(.started_at // null)} ])' 2>/dev/null); then
+             + [ $jobs[] | {name:(.name // ""),status:((.status // "IN_PROGRESS")|ascii_upcase),conclusion:(if .conclusion == null then null else (.conclusion|ascii_upcase) end),startedAt:(.started_at // null)} ]
+             + [ $statuses_raw[] | .statuses[] | {context,state:(.state|ascii_upcase),createdAt:(.created_at // null)} ])' 2>/dev/null); then
         rm -rf "$snap_dir"
         exit 3
       fi
