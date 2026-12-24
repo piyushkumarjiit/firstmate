@@ -907,7 +907,7 @@ parse_live_usage_output() {
 
 query_live_usage_detail() {
   local user="$1" group="${2:-Gemini Models}" verbose="${3:-false}" raw_output parsed
-  raw_output=$(run_live_agy_query "$user" -p /usage) || return 1
+  raw_output=$(run_live_agy_query "$user" -p /usage || true)
   [[ -n "$raw_output" ]] || return 1
   parsed=$(parse_live_usage_output "$group" <<<"$raw_output") || return 1
   if [[ "$verbose" == "true" ]]; then

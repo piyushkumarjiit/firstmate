@@ -1837,6 +1837,7 @@ if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
     printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
     printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
   fi
+  if [[ -f "$fx/usage_rc" ]]; then exit "\$(cat "$fx/usage_rc")"; fi
   exit 0
 fi
 printf '%s\n' "\$u" >> "$fx/run_calls.log"
@@ -3527,6 +3528,19 @@ test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock() {
   pass "FQD lock dir without last-live-query falls back to the pool lock so pacing is kept"
 }
 
+test_usage_nonzero_exit_still_parses_printed_quota() {
+  local fx="$TMP_ROOT/usage_nonzero_rc"
+  make_discovery_fixture "$fx" --clock 1000 gpro1
+  printf "Gemini Models\tWeekly Limit Remaining\t42%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t37%%\t$FUTURE_5H\n" > "$fx/usage.default"
+  echo 124 > "$fx/usage_rc"
+
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/nonexistent.conf" FM_AGY_PACING_SEC=0 FM_AGY_LIVE_TIMEOUT=0 -- --usage gpro1
+  [ "$RC" -eq 0 ] || fail "--usage must parse quota agy printed before a non-zero exit, got $RC: $OUT"
+  assert_contains "$OUT" "37" "five-hour quota printed before the non-zero exit is reported"
+
+  pass "--usage keeps quota output when agy exits non-zero after printing it"
+}
+
 test_live_query_lock_timeout_returns_error() {
   local fx="$TMP_ROOT/live_lock_timeout"
   make_discovery_fixture "$fx" --clock 1000 gpro1
@@ -3636,4 +3650,5 @@ fm_test_run \
   test_fqd_lock_conf_uses_fqd_lock_without_changing_mode \
   test_fqd_lock_conf_absent_and_malformed_fallback \
   test_live_query_lock_timeout_returns_error \
-  test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock
+  test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock \
+  test_usage_nonzero_exit_still_parses_printed_quota
