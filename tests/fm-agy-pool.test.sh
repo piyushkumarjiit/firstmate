@@ -3460,6 +3460,86 @@ EOF
   pass "fm-agy-fqd-max-age treats stale FQD readings as missing so the 15% floor holds"
 }
 
+test_fqd_lock_conf_uses_fqd_lock_without_changing_mode() {
+  local fx="$TMP_ROOT/fqd_lock_conf"
+  make_discovery_fixture "$fx" --clock 1000 gpro1
+  printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n' > "$fx/models.default"
+  printf "Gemini Models\tWeekly Limit Remaining\t80%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx/usage.default"
+
+  mkdir -p "$fx/fqd-lock-dir"
+  : > "$fx/fqd-lock-dir/live-query.lock"
+  : > "$fx/fqd-lock-dir/last-live-query"
+  chmod 0660 "$fx/fqd-lock-dir/live-query.lock" "$fx/fqd-lock-dir/last-live-query"
+  printf 'FQD_AGY_STATE_DIR=%s\n' "$fx/fqd-lock-dir" > "$fx/agy-lock.conf"
+
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/agy-lock.conf" FM_AGY_PACING_SEC=0 FM_AGY_LIVE_TIMEOUT=0 -- --model gemini-3.8-flash-high -p hi
+  [ "$RC" -eq 0 ] || fail "live query with FQD lock config must succeed, got $RC: $OUT"
+  [ "$(stat -c %a "$fx/fqd-lock-dir/live-query.lock")" = "660" ] || fail "FQD live-query.lock mode must stay 0660, got $(stat -c %a "$fx/fqd-lock-dir/live-query.lock")"
+  [ "$(stat -c %a "$fx/fqd-lock-dir/last-live-query")" = "660" ] || fail "FQD last-live-query mode must stay 0660, got $(stat -c %a "$fx/fqd-lock-dir/last-live-query")"
+  assert_contains "$(cat "$fx/fqd-lock-dir/last-live-query")" "gpro1" "FQD last-live-query updated"
+  [ ! -e "$fx/state/live-query.lock" ] || fail "pool live-query.lock must not be created when FQD lock config is active"
+  [ ! -e "$fx/state/last-live-query" ] || fail "pool last-live-query must not be created when FQD lock config is active"
+
+  pass "uses FQD lock when agy-lock.conf exists without changing its mode"
+}
+
+test_fqd_lock_conf_absent_and_malformed_fallback() {
+  local fx="$TMP_ROOT/fqd_lock_fallback"
+  make_discovery_fixture "$fx" --clock 1000 gpro1
+  printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n' > "$fx/models.default"
+  printf "Gemini Models\tWeekly Limit Remaining\t80%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx/usage.default"
+
+  # 1. Absent config falls back to pool's own lock with 0644
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/nonexistent.conf" FM_AGY_PACING_SEC=0 FM_AGY_LIVE_TIMEOUT=0 -- --usage gpro1
+  [ "$RC" -eq 0 ] || fail "absent FQD lock config must succeed, got $RC: $OUT"
+  [ "$(stat -c %a "$fx/state/live-query.lock")" = "644" ] || fail "pool live-query.lock must be 0644 on fallback, got $(stat -c %a "$fx/state/live-query.lock")"
+  [ "$(stat -c %a "$fx/state/last-live-query")" = "644" ] || fail "pool last-live-query must be 0644 on fallback, got $(stat -c %a "$fx/state/last-live-query")"
+
+  # 2. Malformed config is reported, never sourced, and falls back safely
+  rm -f "$fx/state/live-query.lock" "$fx/state/last-live-query"
+  printf '%s(touch "%s/pwned")\nOTHER_KEY=/tmp\n' '$' "$fx" > "$fx/malformed.conf"
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/malformed.conf" FM_AGY_PACING_SEC=0 FM_AGY_LIVE_TIMEOUT=0 -- --usage gpro1
+  [ "$RC" -eq 0 ] || fail "malformed FQD lock config must fall back safely, got $RC: $OUT"
+  [ ! -e "$fx/pwned" ] || fail "FQD lock config must never be sourced"
+  assert_contains "$OUT" "malformed" "malformed FQD lock config notice"
+  [ -e "$fx/state/live-query.lock" ] || fail "malformed config must fall back to pool live-query.lock"
+
+  pass "absent and malformed agy-lock.conf fall back safely without sourcing"
+}
+
+test_live_query_lock_timeout_returns_error() {
+  local fx="$TMP_ROOT/live_lock_timeout"
+  make_discovery_fixture "$fx" --clock 1000 gpro1
+  printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n' > "$fx/models.default"
+  printf "Gemini Models\tWeekly Limit Remaining\t80%%\t$FUTURE_WEEKLY\nGemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n" > "$fx/usage.default"
+
+  mkdir -p "$fx/fqd-lock-dir"
+  : > "$fx/fqd-lock-dir/live-query.lock"
+  : > "$fx/fqd-lock-dir/last-live-query"
+  chmod 0660 "$fx/fqd-lock-dir/live-query.lock" "$fx/fqd-lock-dir/last-live-query"
+  printf 'FQD_AGY_STATE_DIR=%s\n' "$fx/fqd-lock-dir" > "$fx/agy-lock.conf"
+
+  ( exec 9>"$fx/fqd-lock-dir/live-query.lock"; flock -x 9; sleep 5 ) &
+  local holder=$!
+  sleep 0.2
+
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/agy-lock.conf" FM_AGY_LIVE_LOCK_WAIT=1 FM_AGY_LIVE_TIMEOUT=0 -- --usage gpro1
+  local usage_rc="$RC" usage_out="$OUT"
+
+  discovery_run "$fx" FM_AGY_FQD_LOCK_CONF="$fx/agy-lock.conf" FM_AGY_LIVE_LOCK_WAIT=1 FM_AGY_LIVE_TIMEOUT=0 -- --model gemini-3.8-flash-high -p hi
+  local sel_out="$OUT"
+
+  kill "$holder" 2>/dev/null || true
+  wait "$holder" 2>/dev/null || true
+
+  [ "$usage_rc" -ne 0 ] || fail "lock timeout must return an error on --usage, got rc=0: $usage_out"
+  assert_contains "$usage_out" "timed out" "lock timeout notice on --usage"
+  assert_contains "$sel_out" "timed out" "lock timeout notice on selection"
+  [ ! -s "$fx/live.log" ] || fail "agy must not be queried when live-query.lock times out: $(cat "$fx/live.log")"
+
+  pass "lock timeout returns an error without querying agy"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -3532,4 +3612,7 @@ fm_test_run \
   test_is_authenticated_uses_home_base_override \
   test_fqd_max_age_treats_stale_reading_as_missing_and_holds_floor \
   test_fqd_max_age_treats_unknown_age_as_missing_and_holds_floor \
-  test_noninteractive_prompt_without_input_format_does_not_block_on_open_stdin
+  test_noninteractive_prompt_without_input_format_does_not_block_on_open_stdin \
+  test_fqd_lock_conf_uses_fqd_lock_without_changing_mode \
+  test_fqd_lock_conf_absent_and_malformed_fallback \
+  test_live_query_lock_timeout_returns_error

@@ -34,9 +34,12 @@ set -euo pipefail
 #   FM_AGY_MODELS_TTL     Model catalog cache TTL seconds (default 86400)
 #   FM_AGY_DRIFT_COOLDOWN_SEC
 #                         Catalog-drift per-(account, model) cooldown seconds (default 7200)
+#   FM_AGY_FQD_LOCK_CONF  FQD shared agy lock config (default /etc/fqd/agy-lock.conf)
 #   FM_AGY_PACING_SEC     Minimum seconds between live queries on different
 #                         accounts under live-query.lock (default 60)
 #   FM_AGY_LIVE_TIMEOUT   Seconds bound per live agy query (default 30)
+#   FM_AGY_LIVE_LOCK_WAIT Seconds to wait on live-query.lock before timing out
+#                         with an error (default 30)
 #   FM_AGY_MAX_ACTIVE     Override both family account limits (hydrogen_accounts
 #                         and neon_accounts)
 #   FM_AGY_NM_REPOS       no-mistakes pipeline store root that scoped per-run
@@ -75,6 +78,8 @@ MODELS_TTL="${FM_AGY_MODELS_TTL:-86400}"           # 24h catalog cache TTL
 DRIFT_COOLDOWN_SEC="${FM_AGY_DRIFT_COOLDOWN_SEC:-7200}" # 2h catalog-drift cooldown
 PACING_SECONDS="${FM_AGY_PACING_SEC:-60}"          # Min gap across different accounts
 LIVE_TIMEOUT="${FM_AGY_LIVE_TIMEOUT:-30}"          # Per-query timeout seconds
+LIVE_LOCK_WAIT="${FM_AGY_LIVE_LOCK_WAIT:-30}"      # Bounded wait on live-query.lock
+FQD_LOCK_CONF="${FM_AGY_FQD_LOCK_CONF:-/etc/fqd/agy-lock.conf}"
 FQD_QUOTA_SOURCE="${FM_AGY_QUOTA_SOURCE:-auto}"
 FQD_CONF="${FM_AGY_FQD_CONF:-/etc/fqd/reporter.env}"
 FQD_URL="${FM_AGY_FQD_URL:-}"
@@ -114,6 +119,7 @@ fi
 [[ "$DRIFT_COOLDOWN_SEC" =~ ^[0-9]+$ ]] || DRIFT_COOLDOWN_SEC=7200
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
+[[ "$LIVE_LOCK_WAIT" =~ ^[1-9][0-9]*$ ]] || LIVE_LOCK_WAIT=30
 [[ "$FQD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || FQD_TIMEOUT=3
 [[ "$FQD_MAX_AGE" =~ ^[0-9]+$ ]] || FQD_MAX_AGE=0
 [[ "$SELECT_LOCK_MARKER_WAIT" =~ ^[1-9][0-9]*$ ]] || SELECT_LOCK_MARKER_WAIT=10
@@ -649,17 +655,69 @@ get_effective_quota_reading() {
 # different accounts (same-account back-to-back queries are not gapped).
 # The gap exists because one host and IP issuing the same command on several
 # accounts at once risks Google banning those accounts.
+# Resolve the directory holding live-query.lock and last-live-query.
+# When FQD_LOCK_CONF exists, parse FQD_AGY_STATE_DIR without sourcing; on
+# missing/malformed config, report and fall back to STATE_DIR.
+resolve_live_lock_dir() {
+  _LIVE_LOCK_IS_FQD=0
+  _LIVE_LOCK_DIR="$STATE_DIR"
+  [[ -e "$FQD_LOCK_CONF" ]] || return 0
+  if [[ ! -f "$FQD_LOCK_CONF" || ! -r "$FQD_LOCK_CONF" ]]; then
+    echo "[fm-agy-pool] Notice: FQD lock config '$FQD_LOCK_CONF' is unreadable; falling back to '$STATE_DIR'." >&2
+    return 0
+  fi
+  local line key val found=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -n "$line" ]] || continue
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    if [[ "$key" == "FQD_AGY_STATE_DIR" ]]; then
+      if [[ "$val" =~ ^\"(.*)\"$ ]]; then
+        val="${BASH_REMATCH[1]}"
+      elif [[ "$val" =~ ^\'(.*)\'$ ]]; then
+        val="${BASH_REMATCH[1]}"
+      fi
+      found="$val"
+    fi
+  done < "$FQD_LOCK_CONF"
+  if [[ -z "$found" || "$found" != /* || ! -d "$found" ]]; then
+    echo "[fm-agy-pool] Notice: malformed or missing FQD_AGY_STATE_DIR in '$FQD_LOCK_CONF'; falling back to '$STATE_DIR'." >&2
+    return 0
+  fi
+  _LIVE_LOCK_IS_FQD=1
+  _LIVE_LOCK_DIR="$found"
+}
+
 run_live_agy_query() {
   local user="$1"
   shift
-  local lockfile="$STATE_DIR/live-query.lock" last_file="$STATE_DIR/last-live-query"
-  if [[ ! -e "$lockfile" ]]; then
+  local _LIVE_LOCK_IS_FQD=0 _LIVE_LOCK_DIR="$STATE_DIR"
+  resolve_live_lock_dir
+  local lockfile="$_LIVE_LOCK_DIR/live-query.lock" last_file="$_LIVE_LOCK_DIR/last-live-query"
+  if (( _LIVE_LOCK_IS_FQD == 1 )) && [[ ! -e "$lockfile" ]]; then
+    echo "[fm-agy-pool] Notice: FQD lock file '$lockfile' does not exist; falling back to '$STATE_DIR'." >&2
+    _LIVE_LOCK_IS_FQD=0
+    lockfile="$STATE_DIR/live-query.lock"
+    last_file="$STATE_DIR/last-live-query"
+  fi
+  if (( _LIVE_LOCK_IS_FQD == 0 )) && [[ ! -e "$lockfile" ]]; then
     : > "$lockfile" 2>/dev/null || true
     chmod 0644 "$lockfile" 2>/dev/null || true
   fi
   local rc=0
   (
-    flock -x 9
+    if ! flock -x -w "$LIVE_LOCK_WAIT" 9; then
+      echo "[fm-agy-pool] Notice: live-query.lock wait timed out after ${LIVE_LOCK_WAIT}s; skipping live query for '$user'." >&2
+      exit 1
+    fi
     local last_ts="" last_user="" now elapsed
     if [[ -f "$last_file" ]]; then
       IFS=$'\t' read -r last_ts last_user < "$last_file" || true
@@ -677,8 +735,12 @@ run_live_agy_query() {
       cmd=(timeout "$LIVE_TIMEOUT" "${cmd[@]}")
     fi
     "${cmd[@]}" </dev/null 2>/dev/null || qrc=$?
-    printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
-    chmod 0644 "$last_file" 2>/dev/null || true
+    if (( _LIVE_LOCK_IS_FQD == 0 )); then
+      printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
+      chmod 0644 "$last_file" 2>/dev/null || true
+    elif [[ -e "$last_file" ]]; then
+      printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
+    fi
     exit "$qrc"
   ) 9>>"$lockfile" || rc=$?
   return "$rc"
@@ -847,7 +909,7 @@ parse_live_usage_output() {
 
 query_live_usage_detail() {
   local user="$1" group="${2:-Gemini Models}" verbose="${3:-false}" raw_output parsed
-  raw_output=$(run_live_agy_query "$user" -p /usage || true)
+  raw_output=$(run_live_agy_query "$user" -p /usage) || return 1
   [[ -n "$raw_output" ]] || return 1
   parsed=$(parse_live_usage_output "$group" <<<"$raw_output") || return 1
   if [[ "$verbose" == "true" ]]; then
