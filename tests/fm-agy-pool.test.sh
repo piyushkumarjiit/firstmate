@@ -3553,7 +3553,7 @@ test_live_query_lock_timeout_returns_error() {
   chmod 0660 "$fx/fqd-lock-dir/live-query.lock" "$fx/fqd-lock-dir/last-live-query"
   printf 'FQD_AGY_STATE_DIR=%s\n' "$fx/fqd-lock-dir" > "$fx/agy-lock.conf"
 
-  ( exec 9>"$fx/fqd-lock-dir/live-query.lock"; flock -x 9; sleep 5 ) &
+  ( exec 9>"$fx/fqd-lock-dir/live-query.lock"; flock -x 9; exec sleep 60 ) &
   local holder=$!
   sleep 0.2
 
