@@ -4183,6 +4183,56 @@ EOF2
   pass "pool format gate selects 'just lint' only for an exact lint recipe"
 }
 
+test_pool_format_gate_runs_lint_alongside_check_format() {
+  local sha
+  sha=$(setup_fixture task_fmt_both)
+  local tdir="$TMP_ROOT/task_fmt_both"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_both.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format lint
+check-format:
+	@echo "format ok" >> ../targets-ran.log
+lint:
+	@echo "lint ran" >> ../targets-ran.log
+	@echo "code.py:1:101: E501 Line too long (120 > 100)"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile with check-format and lint"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_both.status"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_both run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "a lint failure must fail the gate even when check-format passes"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when lint fails"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "format ok" "check-format must run"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "lint ran" "lint must also run when check-format exists"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_both.status")" "E501 Line too long" "status must carry the lint output"
+  assert_contains "$(cat "$tdir/send-calls.log")" "E501 Line too long" "builder must be steered with the lint failure"
+  pass "pool format gate runs make lint alongside make check-format"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -4287,4 +4337,5 @@ fm_test_run \
   test_pool_format_gate_timeout_relaunches_and_blocks_done \
   test_pool_format_gate_opt_out_skips \
   test_pool_format_gate_fails_when_passing_check_dirties_tree \
-  test_pool_format_gate_just_lint_requires_exact_recipe
+  test_pool_format_gate_just_lint_requires_exact_recipe \
+  test_pool_format_gate_runs_lint_alongside_check_format

@@ -442,18 +442,21 @@ pool_format_gate_opted_out() {
 
 FMT_CHECK_KIND=""
 FMT_CHECK_DESC=""
+FMT_MAKE_TARGETS=()
 discover_pool_format_check_cmd() {
   FMT_CHECK_KIND=""
   FMT_CHECK_DESC=""
+  FMT_MAKE_TARGETS=()
   if command -v make >/dev/null 2>&1 && { [[ -f "$WORKTREE/Makefile" || -f "$WORKTREE/GNUmakefile" || -f "$WORKTREE/makefile" ]]; }; then
-    if make -C "$WORKTREE" -n check-format >/dev/null 2>&1; then
-      FMT_CHECK_KIND="make-check-format"
-      FMT_CHECK_DESC="make check-format"
-      return 0
-    fi
-    if make -C "$WORKTREE" -n lint >/dev/null 2>&1; then
-      FMT_CHECK_KIND="make-lint"
-      FMT_CHECK_DESC="make lint"
+    local target
+    for target in check-format lint; do
+      if make -C "$WORKTREE" -n "$target" >/dev/null 2>&1; then
+        FMT_MAKE_TARGETS+=("$target")
+      fi
+    done
+    if (( ${#FMT_MAKE_TARGETS[@]} > 0 )); then
+      FMT_CHECK_KIND="make"
+      FMT_CHECK_DESC="make ${FMT_MAKE_TARGETS[*]}"
       return 0
     fi
   fi
@@ -485,11 +488,8 @@ discover_pool_format_check_cmd() {
 run_pool_format_check_cmd() {
   local timeout_s="$1"
   case "$FMT_CHECK_KIND" in
-    make-check-format)
-      fm_run_timed "$timeout_s" make -C "$WORKTREE" check-format
-      ;;
-    make-lint)
-      fm_run_timed "$timeout_s" make -C "$WORKTREE" lint
+    make)
+      fm_run_timed "$timeout_s" make -C "$WORKTREE" "${FMT_MAKE_TARGETS[@]}"
       ;;
     just-lint)
       # shellcheck disable=SC2016  # $1 expands inside the inner bash
