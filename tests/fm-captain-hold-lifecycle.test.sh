@@ -2885,6 +2885,22 @@ test_rehold_requires_new_question() {
   pass "re-holding a released task requires a new question"
 }
 
+test_rehold_refuses_the_same_non_ascii_question() {
+  local home err rc
+  home=$(make_home rehold-non-ascii)
+  tasks_in "$home" add agy-umlaut "Investigate agy 1.6.2 café" --kind ship --repo agy >/dev/null
+  run_captain "$home" hold agy-umlaut --reason "Ship agy 1.6.2 to the café fleet — ok?" >/dev/null 2>&1 \
+    || fail "initial non-ASCII hold failed"
+  printf 'Not yet.\n' > "$home/release.txt"
+  run_captain "$home" answer agy-umlaut --decision-file "$home/release.txt" --release >/dev/null \
+    || fail "release failed"
+  rc=0
+  err=$(run_captain "$home" hold agy-umlaut --reason "Ship agy 1.6.2 to the café fleet — ok?" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "identical non-ASCII re-hold after release succeeded: $err"
+  assert_contains "$err" "same question" "non-ASCII re-hold refusal did not name the reason: $err"
+  pass "re-holding with the same non-ASCII question is refused"
+}
+
 test_hold_lists_repo_overlaps_and_requires_allow_overlap() {
   local home err out show
   home=$(make_home repo-overlap)
@@ -3021,6 +3037,7 @@ test_captain_hold_mutations_address_the_beads_backend
 test_hold_creates_a_captain_row_when_beads_requires_due_without_custom_type
 test_released_hold_must_end_ready_dispatched_or_non_captain_wait
 test_rehold_requires_new_question
+test_rehold_refuses_the_same_non_ascii_question
 test_hold_lists_repo_overlaps_and_requires_allow_overlap
 test_rehold_after_release_drops_previous_overlap_reason
 test_hold_rejects_future_past_tense_stamps_only

@@ -17,26 +17,6 @@ fm_hold_reason_encode() {
     'print "fm-hold-v1:", encode_base64($_, "")'
 }
 
-# fm_hold_reason_decode <stored-reason>: print the decoded form, no trailing newline.
-fm_hold_reason_decode() {
-  printf '%s' "$1" | perl -MMIME::Base64=encode_base64,decode_base64 -MEncode=decode,FB_CROAK -0777 -ne '
-    binmode STDIN, ":encoding(UTF-8)";
-    binmode STDOUT, ":encoding(UTF-8)";
-    if (/^fm-hold-v1:(.*)\z/s) {
-      my $payload = $1;
-      my $bytes = decode_base64($payload);
-      if (encode_base64($bytes, "") eq $payload) {
-        my $decoded = eval { decode("UTF-8", $bytes, FB_CROAK) };
-        if (!$@) {
-          print $decoded;
-          exit 0;
-        }
-      }
-    }
-    print $_;
-  '
-}
-
 # fm_hold_reason_decode_stream [toon|markdown|json]: decode marked reason fields.
 fm_hold_reason_decode_stream() {
   perl -MJSON::PP -MMIME::Base64=encode_base64,decode_base64 -MEncode=decode,FB_CROAK -e '

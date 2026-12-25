@@ -598,12 +598,10 @@ recorded_hold_reason_digest() {  # <task-body>
 }
 
 hold_reason_digest_from_show() {  # <show-output>
-  local raw decoded
-  raw=$(show_field "$1" hold_reason)
-  decoded=$(decode_shown_value "$raw") || return 0
-  [ -n "$decoded" ] && [ "$decoded" != '-' ] || return 0
-  decoded=$(fm_hold_reason_decode "$decoded") || return 0
-  sha256_text "$decoded"
+  local stored
+  stored=$(decode_shown_value "$(show_field "$1" hold_reason)") || return 0
+  [ -n "$stored" ] && [ "$stored" != '-' ] || return 0
+  sha256_text "$stored"
 }
 
 # How many resolution records the shown body carries, in either record format.
@@ -1479,7 +1477,7 @@ command_hold() {
       preserve_hold_set=1
     else
       prev_digest=$(recorded_hold_reason_digest "$(show_field "$show" body)" || true)
-      reason_digest=$(sha256_text "$reason")
+      reason_digest=$(sha256_text "$stored_reason")
       if [ -n "$prev_digest" ] && [ "$prev_digest" = "$reason_digest" ]; then
         fail "cannot re-hold $id with the same question; supply a new --reason"
       fi
