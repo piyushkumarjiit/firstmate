@@ -643,6 +643,80 @@ The tags, the agents view, and the placement are covered by offline tests agains
 They were also exercised against a real Herdr 0.9.5 server (protocol 22) in a guarded lab session: after one watcher poll `herdr pane list` showed the `fm_*` tokens on each task pane, the agents list header read `projects` with tasks ordered by group and then status, a newly spawned projected task landed after the other tasks of its group with only that workspace moving and no focus change, and `fm-herdr-groups.sh clear` removed the tokens and the view.
 To repeat the check on a live session, turn the feature on, wait one watcher poll, and confirm the same four results.
 
+## Pane labels
+
+Pane labels are an opt-in display layer that renames each task's projected Herdr space, sets `fm_line` metadata, and labels task panes with the current state, project, task, and agent.
+They are off by default: `config/herdr-labels` must contain `on` for `bin/fm-herdr-labels.sh sync` to contact Herdr.
+Spaces in a shared container are never renamed, and tab names are never changed.
+
+### State rules
+
+First match wins, top to bottom:
+
+| State | Colour | Condition |
+| --- | --- | --- |
+| `YOU` | red, bold | Backlog row has `held=yes` and `hold_kind=captain` with `hold_until` `-` or not after today (UTC), or status verb is `captain-held` |
+| `VERIFY` | blue | A live `fm-deliver.sh <id> run` or `respond` process is running |
+| `STUCK` | mauve, bold | Status verb is `blocked` or `failed`, or (when pane list is read) the pane is missing or `agent_status` is `blocked` |
+| `READY` | teal | `kind=scout` with `verb=done` and not held, or `verb=done` after excluding `WAIT` conditions |
+| `WAIT` | grey | `needs-decision`, `paused` when not `working`, any `held=yes`, `done: committed*`, or `done` with `https://` without `checks green` |
+| `WORK` | yellow | Pane `agent_status` is `working` |
+| `IDLE` | peach | Everything else |
+
+### Name formats
+
+- Own space name: `└ <STATE> <project> · <short title> · <agent> · p:<token>`
+- Own space row 2 (`fm_line`): `<agent> · <short title>`
+- Builder pane: `<STATE> <project> · build · <agent>` (`scout` instead of `build` for a scout)
+- Deliver pane: `<STATE> <project> · deliver`
+- Review or fix pane: `<STATE> <project> · review · <agent>` (or `fix`, omitting agent when absent)
+
+Project comes from the `origin` remote URL without `.git`, falling back to the directory name.
+Control characters, `·`, `"`, and `\` are turned into spaces, `p:` becomes `p `, spaces are collapsed, and the finished space name is skipped if it does not contain `p:` exactly once.
+
+### Sidebar colour block
+
+Run `bin/fm-herdr-labels.sh config-block` to print the `[ui]` and `[ui.sidebar.*]` TOML block for `~/.config/herdr/config.toml`, then run `herdr server reload-config`:
+
+```toml
+[ui]
+sidebar_width = 36
+
+[ui.sidebar.spaces]
+rows = [
+  ["state_icon", { token = "workspace", rules = [
+    { starts_with = "└ YOU ", fg = "#f38ba8", bold = true },
+    { starts_with = "└ STUCK ", fg = "#cba6f7", bold = true },
+    { starts_with = "└ VERIFY ", fg = "#89b4fa" },
+    { starts_with = "└ WORK ", fg = "#f9e2af" },
+    { starts_with = "└ WAIT ", fg = "#9399b2" },
+    { starts_with = "└ READY ", fg = "#94e2d5" },
+    { starts_with = "└ IDLE ", fg = "#fab387" }
+  ] }],
+  ["$fm_line"],
+]
+
+[ui.sidebar.agents]
+rows = [
+  ["state_icon", { token = "pane", rules = [
+    { starts_with = "YOU ", fg = "#f38ba8", bold = true },
+    { starts_with = "STUCK ", fg = "#cba6f7", bold = true },
+    { starts_with = "VERIFY ", fg = "#89b4fa" },
+    { starts_with = "WORK ", fg = "#f9e2af" },
+    { starts_with = "WAIT ", fg = "#9399b2" },
+    { starts_with = "READY ", fg = "#94e2d5" },
+    { starts_with = "IDLE ", fg = "#fab387" }
+  ] }],
+  ["agent", "workspace"],
+]
+```
+
+### Limits and rollback
+
+Labels update once per watcher cycle, about 15 seconds, and `READY` or `WAIT` can lag until firstmate records a new status or hold.
+To roll back, write `off` to `config/herdr-labels`, remove the sidebar block, and run `herdr server reload-config`.
+Do not revert the relaxed space-name recovery and cleanup token checks while renamed spaces remain open.
+
 ## Default-tab prune safety
 
 `herdr workspace create` seeds one default tab.
