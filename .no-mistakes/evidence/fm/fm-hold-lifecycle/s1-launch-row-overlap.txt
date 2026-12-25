@@ -1,0 +1,36 @@
+=== Launch-row replay: three BayMap launch rows ===
+$ fm-captain-hold.sh hold baymap-launch-copy --title BayMap launch copy --repo baymap --reason Which launch copy should BayMap ship?
+baymap-launch-copy
+[exit 0]
+$ fm-captain-hold.sh hold baymap-launch-date --title BayMap launch date --repo baymap --reason Which date should BayMap launch?
+Open captain holds for repo baymap:
+  baymap-launch-copy: BayMap launch copy (reason: Which launch copy should BayMap ship?)
+fm-captain-hold: warning: overlapping captain hold on baymap-launch-date for repo baymap (pass --allow-overlap "<reason>" to record why)
+baymap-launch-date
+[exit 0]
+$ fm-captain-hold.sh hold baymap-launch-pricing --title BayMap launch pricing --repo baymap --reason Which pricing tier at BayMap launch? --allow-overlap pricing is a separate call from copy/date
+baymap-launch-pricing
+[exit 0]
+$ fm-captain-hold.sh hold mool-launch --title Mool launch --repo mool --reason Should Mool launch this week?
+mool-launch
+[exit 0]
+$ tasks-axi show baymap-launch-pricing
+task:
+  id: baymap-launch-pricing
+  title: BayMap launch pricing
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: yes
+  hold_reason: "fm-hold-v1:V2hpY2ggcHJpY2luZyB0aWVyIGF0IEJheU1hcCBsYXVuY2g/"
+  hold_kind: captain
+  hold_until: "-"
+  kind: captain
+  repo: baymap
+  priority: "-"
+  created: 2026-12-24
+  closed: "-"
+  deps: none
+  links: none
+  body: "Captain hold set: 2026-12-25T02:07:06Z\nCaptain hold overlap: pricing is a separate call from copy/date"
+[exit 0]

@@ -1,0 +1,36 @@
+=== dispatched: in-flight work released stays in_flight, unheld ===
+start exit 0
+$ fm-captain-hold.sh hold fm-disp --reason Can the in-flight agy rollout continue?
+fm-disp
+[exit 0]
+$ fm-captain-hold.sh answer fm-disp --decision-file /tmp/fm-drv-01MAN/dec2.txt --release
+released: fm-disp
+[exit 0]
+  state: in_flight
+  held: no
+  hold_kind: "-"
+=== non-captain wait: blocked work released stays blocked: yes ===
+block exit 0
+$ fm-captain-hold.sh hold fm-blk --reason Should blocked work proceed once unblocked?
+fm-blk
+[exit 0]
+$ fm-captain-hold.sh answer fm-blk --decision-file /tmp/fm-drv-01MAN/dec2.txt --release
+released: fm-blk
+[exit 0]
+  state: queued
+  blocked: yes
+  held: no
+=== adversarial: backend unhold silently leaves the captain hold in place ===
+$ fm-captain-hold.sh hold fm-stuck --reason Will this release really free the work?
+fm-stuck
+[exit 0]
+$ fm-captain-hold.sh answer fm-stuck --decision-file /tmp/fm-drv-01MAN/dec2.txt --release
+fm-captain-hold: released hold for fm-stuck is still held for the captain
+[exit 1]
+  state: queued
+  held: yes
+  hold_kind: captain
+=== closed task is refused rather than reopened ===
+$ fm-captain-hold.sh hold fm-closed --reason Reopen?
+fm-captain-hold: task fm-closed is already closed; a new captain call needs its own task
+[exit 1]

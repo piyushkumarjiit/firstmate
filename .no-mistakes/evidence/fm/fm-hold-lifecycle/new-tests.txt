@@ -1,0 +1,7 @@
+ok - released hold must end as ready, dispatched, or a non-captain wait
+ok - re-holding a released task requires a new question
+ok - re-holding with the same non-ASCII question is refused
+ok - hold warns on open repo holds and --allow-overlap suppresses warning and records reason
+ok - re-holding released work drops the previous lifecycle's overlap reason
+ok - future-date rejection applies only to past-tense stamps, not --until or due DATE
+ok - past-tense stamps compare against the captain's local date as well as UTC

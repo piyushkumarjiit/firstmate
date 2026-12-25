@@ -1,0 +1,41 @@
+today UTC=2026-12-25 local=2026-12-24
+=== future --until is accepted ===
+$ fm-captain-hold.sh hold fm-until --title Revisit later --repo d1 --reason Revisit the agy pool after the holidays? --until 2027-01-24
+fm-until
+[exit 0]
+  held: yes
+  hold_until: 2027-01-24
+=== future 'due DATE' in reason is accepted ===
+$ fm-captain-hold.sh hold fm-due --title Due call --repo d2 --reason Pick the vendor; due 2027-01-24
+fm-due
+[exit 0]
+=== future 'checked DATE' in reason is rejected ===
+$ fm-captain-hold.sh hold fm-chk --title Checked call --repo d3 --reason Status checked 2027-01-24: is it fine?
+fm-captain-hold: hold text contains future past-tense date stamp (2027-01-24 > 2026-12-25)
+[exit 1]
+$ tasks-axi show fm-chk
+error: "Task \"fm-chk\" not found in this backlog"
+code: NOT_FOUND
+=== future 'Captain DATE:' in title is rejected ===
+$ fm-captain-hold.sh hold fm-capd --title Captain 2027-01-24: said wait --repo d4 --reason Wait more?
+fm-captain-hold: hold text contains future past-tense date stamp (2027-01-24 > 2026-12-25)
+[exit 1]
+=== future past-tense stamp in --allow-overlap is rejected ===
+$ fm-captain-hold.sh hold fm-ov --title Overlap --repo d1 --reason Another d1 call? --allow-overlap checked 2027-01-24 with captain
+fm-captain-hold: hold text contains future past-tense date stamp (2027-01-24 > 2026-12-25)
+[exit 1]
+=== past 'checked DATE' is accepted ===
+$ fm-captain-hold.sh hold fm-chkp --title Past checked --repo d5 --reason Status checked 2026-12-22: still broken, retry?
+fm-chkp
+[exit 0]
+=== past --until (already expired) still goes through tasks-axi date gate ===
+$ fm-captain-hold.sh hold fm-untilpast --title Expired until --repo d6 --reason Past until? --until 2026-12-22
+fm-untilpast
+[exit 0]
+=== boundary: stamp dated today (UTC 2026-12-25) accepted; tomorrow (2026-12-26) rejected ===
+$ fm-captain-hold.sh hold fm-b1 --title Today --repo b1 --reason Captain 2026-12-25: wait. Still waiting?
+fm-b1
+[exit 0]
+$ fm-captain-hold.sh hold fm-b2 --title Tomorrow --repo b2 --reason Captain 2026-12-26: wait. Still waiting?
+fm-captain-hold: hold text contains future past-tense date stamp (2026-12-26 > 2026-12-25)
+[exit 1]

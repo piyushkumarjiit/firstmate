@@ -1,0 +1,90 @@
+=== agy 1.6.2 replay: work item held for captain, released, then re-held ===
+$ tasks-axi add fm-agy-162 Upgrade agy to 1.6.2 --repo firstmate
+ok: added fm-agy-162 (repo firstmate) -> Queued
+task:
+  id: fm-agy-162
+  title: Upgrade agy to 1.6.2
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: firstmate
+  priority: "-"
+  created: 2026-12-24
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start fm-agy-162` to move it to in flight
+  - Run `tasks-axi block fm-agy-162 --by <other>` to record a dependency
+[exit 0]
+$ fm-captain-hold.sh hold fm-agy-162 --reason Should we upgrade agy to 1.6.2?
+fm-agy-162
+[exit 0]
+$ fm-captain-hold.sh answer fm-agy-162 --decision-file /tmp/fm-drv-01MAN/dec1.txt --release
+released: fm-agy-162
+[exit 0]
+  state: queued
+  blocked: no
+  held: no
+  hold_kind: "-"
+--- re-hold with the SAME question (must be refused) ---
+$ fm-captain-hold.sh hold fm-agy-162 --reason Should we upgrade agy to 1.6.2?
+fm-captain-hold: cannot re-hold fm-agy-162 with the same question; supply a new --reason
+[exit 1]
+  state: queued
+  held: no
+--- re-hold with a NEW question (accepted) ---
+$ fm-captain-hold.sh hold fm-agy-162 --reason agy 1.6.2 broke login; roll back to 1.6.1?
+fm-agy-162
+[exit 0]
+  state: queued
+  held: yes
+  hold_kind: captain
+=== dispatched variant: in-flight work released stays in_flight unheld ===
+$ tasks-axi add fm-agy-dispatch Dispatched agy work --repo firstmate
+ok: added fm-agy-dispatch (repo firstmate) -> Queued
+task:
+  id: fm-agy-dispatch
+  title: Dispatched agy work
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: firstmate
+  priority: "-"
+  created: 2026-12-24
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start fm-agy-dispatch` to move it to in flight
+  - Run `tasks-axi block fm-agy-dispatch --by <other>` to record a dependency
+[exit 0]
+$ tasks-axi mv fm-agy-dispatch in_flight
+error: "--to <path-or-dir> is required"
+code: VALIDATION_ERROR
+help[1]: "Name the destination backlog, e.g. `--to ../other/data/backlog.md`"
+[exit 2]
+$ fm-captain-hold.sh hold fm-agy-dispatch --reason Can the agy rollout continue?
+Open captain holds for repo firstmate:
+  fm-agy-162: Upgrade agy to 1.6.2 (reason: agy 1.6.2 broke login; roll back to 1.6.1?)
+fm-captain-hold: warning: overlapping captain hold on fm-agy-dispatch for repo firstmate (pass --allow-overlap "<reason>" to record why)
+fm-agy-dispatch
+[exit 0]
+$ fm-captain-hold.sh answer fm-agy-dispatch --decision-file /tmp/fm-drv-01MAN/dec1.txt --release
+released: fm-agy-dispatch
+[exit 0]
+  state: queued
+  held: no
+  hold_kind: "-"
