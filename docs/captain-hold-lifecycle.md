@@ -64,7 +64,7 @@ Repeat and edge cases:
 - Retries of an active hold preserve its hold-set timestamp.
 - Re-holding released work starts a new timestamped lifecycle and requires a new question (a changed `--reason`); an identical re-hold is refused.
 - `hold` prints any other open captain holds for the same repository as a warning on stderr; passing `--allow-overlap "<reason>"` suppresses the warning and records the reason on a `Captain hold overlap:` body line.
-- Hold text (`--reason`, `--title`, `--allow-overlap`) rejects future dates in past-tense stamps (`checked DATE`, `Captain DATE:`), while `--until` and future `due DATE` remain allowed.
+- Hold text (`--reason`, `--title`, `--allow-overlap`) rejects past-tense stamps (`checked DATE`, `Captain DATE:`) dated after today, where today is the later of the UTC and local dates, while `--until` and future `due DATE` remain allowed.
 - A closed task is refused rather than reopened.
 - `--until` stores the captain's own deferral date through tasks-axi's date gate.
 - `--security-destructive`, or a `[security-destructive]` marker in the reason, records a `Captain hold security-destructive: 1` line under the hold-set stamp; a hold without the flag starts a lifecycle that does not carry it.

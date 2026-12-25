@@ -1118,24 +1118,29 @@ warn_repo_overlap() {  # <repo> <task-id>
   printf 'fm-captain-hold: warning: overlapping captain hold on %s for repo %s (pass --allow-overlap "<reason>" to record why)\n' "$id" "$repo" >&2
 }
 
-validate_hold_text_dates() {  # <today-YYYY-MM-DD> <text>...
-  local today=$1 bad_stamp
+validate_hold_text_dates() {  # <now-YYYY-MM-DDTHH:MM:SSZ> <text>...
+  local now=$1 bad_stamp
   shift
-  bad_stamp=$(perl -e '
+  bad_stamp=$(perl -MTime::Local=timegm -MPOSIX=strftime -e '
     use strict;
     use warnings;
-    my $today = shift @ARGV;
+    my ($y, $mo, $d, $h, $mi, $s) = shift(@ARGV) =~ /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/
+      or die "bad timestamp\n";
+    my $epoch = timegm($s, $mi, $h, $d, $mo - 1, $y);
+    my $utc = strftime("%Y-%m-%d", gmtime $epoch);
+    my $local = strftime("%Y-%m-%d", localtime $epoch);
+    my $today = $local gt $utc ? $local : $utc;
     for my $text (@ARGV) {
       while ($text =~ /\b(?:checked\s+(\d{4}-\d{2}-\d{2})\b|Captain\s+(\d{4}-\d{2}-\d{2}):)/gi) {
-        my $d = defined($1) ? $1 : $2;
-        if ($d gt $today) {
-          print "$d\n";
+        my $stamp = defined($1) ? $1 : $2;
+        if ($stamp gt $today) {
+          print "$stamp > $today\n";
           exit 0;
         }
       }
     }
-  ' "$today" "$@") || fail "could not validate hold text dates"
-  [ -z "$bad_stamp" ] || fail "hold text contains future past-tense date stamp ($bad_stamp > $today)"
+  ' "$now" "$@") || fail "could not validate hold text dates"
+  [ -z "$bad_stamp" ] || fail "hold text contains future past-tense date stamp ($bad_stamp)"
 }
 
 list_repo_open_captain_holds() {  # <repo> <exclude-task-id>
@@ -1460,7 +1465,7 @@ command_hold() {
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) : ;;
     *) fail "FM_CAPTAIN_HOLD_NOW must be a UTC YYYY-MM-DDTHH:MM:SSZ timestamp" ;;
   esac
-  validate_hold_text_dates "${hold_set%%T*}" "$reason" "$title" "$allow_overlap"
+  validate_hold_text_dates "$hold_set" "$reason" "$title" "$allow_overlap"
   acquire_task_control_lock "$id"
   require_tasks_axi
   if task_show "$id"; then

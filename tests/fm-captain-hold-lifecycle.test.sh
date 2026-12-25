@@ -605,6 +605,22 @@ test_answer_records_and_closes() {
   pass "answer records the captain's words, closes idempotently, and releases routed work"
 }
 
+test_past_tense_stamp_uses_the_captains_local_date() {
+  local home err rc
+  home=$(make_home local-date-stamps)
+  TZ=Asia/Kolkata FM_CAPTAIN_HOLD_NOW=2026-12-24T19:30:00Z run_captain "$home" hold local-today \
+    --title "Local today" --repo sample \
+    --reason "Captain 2026-12-25: approved" >/dev/null 2>&1 \
+    || fail "hold refused a stamp dated the captain's local today"
+  rc=0
+  err=$(TZ=Asia/Kolkata FM_CAPTAIN_HOLD_NOW=2026-12-24T19:30:00Z run_captain "$home" hold local-tomorrow \
+    --title "Local tomorrow" --repo sample1 \
+    --reason "Captain 2026-12-26: approved" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "hold accepted a stamp after the captain's local today: $err"
+  assert_contains "$err" "2026-12-26" "local-date refusal did not name the bad date: $err"
+  pass "past-tense stamps compare against the captain's local date as well as UTC"
+}
+
 test_answer_words_are_opt_in() {
   local home settings path out show answer label
   for settings in unconfigured existing-settings; do
@@ -3008,3 +3024,4 @@ test_rehold_requires_new_question
 test_hold_lists_repo_overlaps_and_requires_allow_overlap
 test_rehold_after_release_drops_previous_overlap_reason
 test_hold_rejects_future_past_tense_stamps_only
+test_past_tense_stamp_uses_the_captains_local_date
