@@ -58,6 +58,16 @@
 # also checks whether the default branch declares no_ci: true while the head
 # commit contains a CI config path, refusing a zero-check merge unless the PR
 # only removes no_ci without adding a new CI workflow.
+# A token without Checks access gets a 403 on statusCheckRollup or the
+# check-runs producer read (github_checks_forbidden_by_token). The head's
+# GitHub Actions workflow runs and jobs plus its commit statuses are then read
+# instead (github_read_actions_runs_checks). Each Actions job counts as a
+# check run produced by GitHub Actions, which replaces the producer read, so
+# that read is not refused. When the rollup itself was forbidden, the checks
+# list is also rebuilt from this read and judged by the same green, pending,
+# and required-check rules. If nothing has reported, the merge is refused as
+# unreported unless the default branch declares no_ci. An unreadable
+# required-check source, or a failed runs, jobs, or status read, still refuses.
 # The verified head is then passed to gh as
 # --match-head-commit, so a push that lands between that read and the merge
 # fails the merge instead of landing commits nothing verified.
@@ -1131,6 +1141,7 @@ github_verify_mergeable() {
   local json fields line red failed name covered missing unreported producers pending
   local total=0 named=0 refusals='' mergeable_refusal=''
   local state='' draft='' mergeable='' merge_state='' live_head='' base=''
+  local view_err view_err_text use_actions_fallback=false rollup_forbidden=false req_ctx_ok=true req_prod_ok=true checks_json
   FM_PR_GITHUB_BEHIND=false
   FM_PR_GITHUB_CHECKS_PENDING=false
   FM_PR_GITHUB_CHECKS_FAILED=false
@@ -1138,10 +1149,25 @@ github_verify_mergeable() {
   FM_PR_GITHUB_UNREPORTED=false
   FM_PR_GITHUB_LIVE_HEAD=
 
-  if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,statusCheckRollup 2>/dev/null) \
+  view_err=$(mktemp "${TMPDIR:-/tmp}/fm-pr-merge-view.XXXXXX") || return 1
+  if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,statusCheckRollup 2>"$view_err") \
     || [ -z "$json" ]; then
-    echo "error: could not read the GitHub pull request state before merging" >&2
-    return 1
+    view_err_text=$(cat "$view_err" 2>/dev/null || true)
+    rm -f "$view_err"
+    if github_checks_forbidden_by_token "$view_err_text"; then
+      if ! json=$(fm_gh_exec "$CONFIG" "$MERGE_PROJECT" gh pr view "$URL" --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName 2>/dev/null) \
+        || [ -z "$json" ]; then
+        echo "error: could not read the GitHub pull request state before merging" >&2
+        return 1
+      fi
+      use_actions_fallback=true
+      rollup_forbidden=true
+    else
+      echo "error: could not read the GitHub pull request state before merging" >&2
+      return 1
+    fi
+  else
+    rm -f "$view_err"
   fi
   if ! fields=$(printf '%s' "$json" | jq -r '
       if type == "object" then
@@ -1182,15 +1208,50 @@ FIELDS
   fi
   FM_PR_GITHUB_LIVE_HEAD=$live_head
   [ "$merge_state" != BEHIND ] || FM_PR_GITHUB_BEHIND=true
-  if ! red=$(github_checks_not_green "$json"); then
+
+  github_read_required_contexts "$base" || req_ctx_ok=false
+  if [ "$use_actions_fallback" = false ]; then
+    github_read_required_producers "$live_head" || req_prod_ok=false
+    if [ "$req_prod_ok" = false ] && [ "$FM_PR_GITHUB_CHECKS_FORBIDDEN" = true ]; then
+      use_actions_fallback=true
+    fi
+  fi
+
+  checks_json=$json
+  producers=$FM_PR_GITHUB_PRODUCERS
+  if [ "$use_actions_fallback" = true ]; then
+    if ! github_read_actions_runs_checks "$PR_OWNER" "$PR_REPO" "$live_head" \
+      || ! producers=$(printf '%s' "$FM_PR_ACTIONS_CHECKS_JSON" | jq -c --argjson app "$FM_PR_GITHUB_ACTIONS_APP_ID" '
+        [ .statusCheckRollup[] | select(.__typename == "CheckRun" and .name != "") | {name, app: {id: $app}} ]' 2>/dev/null); then
+      echo "error: could not read GitHub Actions workflow runs before merging" >&2
+      return 1
+    fi
+    if [ "$rollup_forbidden" = true ]; then
+      checks_json=$FM_PR_ACTIONS_CHECKS_JSON
+      if printf '%s' "$checks_json" | jq -e '(.statusCheckRollup | length) == 0' >/dev/null 2>&1; then
+        local no_ci_declared=0
+        _github_read_no_ci_file || no_ci_declared=$?
+        if [ "$no_ci_declared" -eq 1 ]; then
+          FM_PR_GITHUB_UNREPORTED=true
+          refusals="$refusals  - no GitHub Actions workflow run or commit status has reported at head $live_head
+"
+        fi
+      fi
+    fi
+  fi
+  if ! red=$(github_checks_not_green "$checks_json"); then
     echo "error: could not read the GitHub pull request state before merging" >&2
     return 1
   fi
   # Reuse current-run supersession when separating settled failures from waits.
-  if ! failed=$(github_checks_not_green "$json" true); then
+  if ! failed=$(github_checks_not_green "$checks_json" true); then
     echo "error: could not read the GitHub pull request checks before merging" >&2
     return 1
   fi
+  pending=$(printf '%s' "$checks_json" | jq -r '.statusCheckRollup[] |
+    if .__typename == "CheckRun" and .status != "COMPLETED" then .name // "(unnamed check)"
+    elif .__typename == "StatusContext" and (.state == "PENDING" or .state == "EXPECTED") then .context // "(unnamed check)"
+    else empty end' 2>/dev/null) || pending=''
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     [ "${#ALLOW_RED[@]}" -eq 0 ] || [ "${ALLOW_RED[0]}" != "$name" ] || continue
@@ -1198,10 +1259,6 @@ FIELDS
   done <<EOF
 $failed
 EOF
-  pending=$(printf '%s' "$json" | jq -r '.statusCheckRollup[] |
-    if .__typename == "CheckRun" and .status != "COMPLETED" then .name // "(unnamed check)"
-    elif .__typename == "StatusContext" and (.state == "PENDING" or .state == "EXPECTED") then .context // "(unnamed check)"
-    else empty end' 2>/dev/null) || pending=''
   [ -z "$pending" ] || FM_PR_GITHUB_CHECKS_PENDING=true
 
   case "$state" in
@@ -1247,7 +1304,7 @@ $red
 EOF
 
   unreported=''
-  if ! github_read_required_contexts "$base"; then
+  if [ "$req_ctx_ok" = false ]; then
     FM_PR_GITHUB_OTHER_REFUSAL=true
     while IFS= read -r line; do
       refusals="$refusals  - $line, so a required check that has not reported cannot be ruled out
@@ -1256,15 +1313,14 @@ EOF
 $FM_PR_GITHUB_REQUIRED_ERROR
 EOF
   fi
-  if ! github_read_required_producers "$live_head"; then
+  if [ "$req_prod_ok" = false ] && [ "$use_actions_fallback" = false ]; then
     FM_PR_GITHUB_OTHER_REFUSAL=true
     refusals="$refusals  - required check producers at head $live_head could not be read
 "
   fi
-  producers=$FM_PR_GITHUB_PRODUCERS
-  if ! missing=$(github_required_checks_missing "$json" "$FM_PR_GITHUB_REQUIRED" "$producers"); then
+  if ! missing=$(github_required_checks_missing "$checks_json" "$FM_PR_GITHUB_REQUIRED" "$producers"); then
     FM_PR_GITHUB_OTHER_REFUSAL=true
-    refusals="$refusals  - the GitHub pull request check rollup could not be read
+    refusals="$refusals  - the GitHub pull request checks could not be matched against required checks
 "
   else
     while IFS= read -r name; do
@@ -1279,7 +1335,7 @@ $missing
 EOF
   fi
 
-  if printf '%s' "$json" | jq -e '(.statusCheckRollup | type) == "array" and (.statusCheckRollup | length) == 0' >/dev/null 2>&1; then
+  if printf '%s' "$checks_json" | jq -e '(.statusCheckRollup | type) == "array" and (.statusCheckRollup | length) == 0' >/dev/null 2>&1; then
     local no_ci_rc=0
     github_no_ci_contradiction "$live_head" "$base" || no_ci_rc=$?
     if [ "$no_ci_rc" -eq 1 ]; then
