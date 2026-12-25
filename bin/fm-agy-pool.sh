@@ -218,6 +218,14 @@ record_sticky_user() {
   chmod 0644 "$sfile" 2>/dev/null || true
 }
 
+record_task_user() {
+  local user="${1:-}" task="${FM_TASK_ID:-}"
+  [[ -n "$user" && -n "$task" && "$task" =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+  local ufile="$STATE_DIR/task-${task}.user"
+  printf '%s\n' "$user" > "$ufile" 2>/dev/null || true
+  chmod 0644 "$ufile" 2>/dev/null || true
+}
+
 # --- Per-account local state & quota persistence ---
 
 write_state_file() {
@@ -2459,6 +2467,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
 
   if [[ "${AGY_ARGS[0]:-}" != models ]]; then
     record_sticky_user "$SELECTED_USER"
+    record_task_user "$SELECTED_USER"
     mirror_trust
     grant_task_data "$SELECTED_USER"
     store_grant "$SELECTED_USER" || true

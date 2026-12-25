@@ -3825,6 +3825,713 @@ EOF
   pass "fm-deliver breaks immediately on blocked_push_in_progress and reports next_action once"
 }
 
+setup_pool_sudo_fixture() {
+  local tdir="$1" task="$2" pool_user="${3:-pool-u1}"
+  mkdir -p "$tdir/agy-state" "$tdir/pool-home"
+  printf '%s\n' "$pool_user" > "$tdir/pool.conf"
+  printf '%s\n' "$pool_user" > "$tdir/agy-state/task-${task}.user"
+  cat > "$tdir/bin/sudo" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/sudo-calls.log"
+[ "\$1" = "-n" ] || exit 1
+shift
+[ "\$1" = "-u" ] || exit 1
+shift
+u="\$1"
+shift
+[ "\$1" = "-H" ] || exit 1
+shift
+[ "\$u" = "$pool_user" ] || exit 1
+export HOME="$tdir/pool-home"
+exec "\$@"
+EOF2
+  chmod +x "$tdir/bin/sudo"
+}
+
+test_pool_format_gate_pass_proceeds() {
+  local sha
+  sha=$(setup_fixture task_fmt_pass)
+  local tdir="$TMP_ROOT/task_fmt_pass"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_pass pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_pass.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format
+check-format:
+	@echo "format ok" > ../fmt-ran.log
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_pass.status"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-pass"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_pass run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -eq 0 ] || fail "expected exit 0 when format gate passes, got $rc"
+  [ -f "$tdir/fmt-ran.log" ] || fail "expected make check-format to run"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "expected no-mistakes axi run after gate pass"
+  assert_contains "$(cat "$tdir/data/task_fmt_pass/drive.log")" "format/lint gate passed (make check-format)" "drive.log must record gate pass"
+  pass "pool format gate passes and proceeds to no-mistakes"
+}
+
+test_pool_format_gate_fail_steers_and_refuses_done() {
+  local sha sha2
+  sha=$(setup_fixture task_fmt_fail)
+  local tdir="$TMP_ROOT/task_fmt_fail"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_fail pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_fail.meta"
+  printf '[lint]\nline-length = 100\n' > "$tdir/wt/ruff.toml"
+  git -C "$tdir/wt" add ruff.toml
+  git -C "$tdir/wt" commit -q -m "add ruff config"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_fail.status"
+
+  cat > "$tdir/bin/ruff" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/ruff-calls.log"
+if [[ -f "$tdir/ruff-should-pass" ]]; then
+  exit 0
+fi
+if [[ "\$1" == "format" && "\$2" == "--check" ]]; then
+  echo "Would reformat: file.py"
+  echo "1 file would be reformatted"
+  exit 1
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/ruff"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when format gate fails"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when format gate fails"
+  assert_contains "$(cat "$tdir/ruff-calls.log")" "format --check" "ruff must run in check-only mode"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_fail.status")" "working" "status must transition away from done"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_fail.status")" "ruff check . && ruff format --check ." "status must name failed command"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_fail.status")" "Would reformat: file.py" "status must include first lines of output"
+  assert_contains "$(cat "$tdir/send-calls.log")" "Format/lint gate failed" "builder must be steered with failure details"
+
+  # Refuses ready and rerun on the same failed head
+  if env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_fail ready >/dev/null 2>&1; then
+    fail "ready must refuse the failed head"
+  fi
+  echo "done [at=1001]: committed $sha" >> "$tdir/state/task_fmt_fail.status"
+  if env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_fail ready >/dev/null 2>&1; then
+    fail "ready must still refuse done for the same failed head"
+  fi
+  local rc2=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_fail run >/dev/null 2>&1 || rc2=$?
+  [ "$rc2" -ne 0 ] || fail "run must refuse done for the same failed head"
+
+  # Builder fixes and recommits a new head -> passes and proceeds
+  touch "$tdir/ruff-should-pass"
+  echo "formatted" > "$tdir/wt/file.txt"
+  git -C "$tdir/wt" add file.txt
+  git -C "$tdir/wt" commit -q -m "fix formatting"
+  sha2=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1002]: committed $sha2" >> "$tdir/state/task_fmt_fail.status"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_fail ready >/dev/null 2>&1 \
+    || fail "ready must accept new commit after format fix"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_fail run >/dev/null 2>&1 \
+    || fail "run must succeed on new commit once format gate passes"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must execute after fix"
+  pass "pool format gate failure steers builder, refuses done for failed head, and accepts fixed recommit"
+}
+
+test_pool_format_gate_no_declared_check_skips() {
+  local sha
+  sha=$(setup_fixture task_fmt_skip)
+  local tdir="$TMP_ROOT/task_fmt_skip"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_skip pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_skip.meta"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-skip"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_skip run >/dev/null 2>&1 \
+    || fail "expected exit 0 when no format/lint check is declared"
+
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must run when no check is declared"
+  assert_contains "$(cat "$tdir/data/task_fmt_skip/drive.log")" "no declared format/lint check" "drive.log must log skip notice"
+  pass "pool format gate skips with logged notice when no check is declared"
+}
+
+test_pool_format_gate_timeout_relaunches_and_blocks_done() {
+  local sha
+  sha=$(setup_fixture task_fmt_timeout)
+  local tdir="$TMP_ROOT/task_fmt_timeout"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_timeout pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_timeout.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: lint
+lint:
+	@echo "starting slow lint"
+	@sleep 5
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add slow lint"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_timeout.status"
+
+  cat > "$tdir/bin/stub-send" <<'EOF2'
+#!/usr/bin/env bash
+exit 1
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/stub-control" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/control-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-control"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_FORMAT_TIMEOUT=1 FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    FM_DELIVER_CONTROL="$tdir/bin/stub-control" \
+    "$DELIVER" task_fmt_timeout run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit on format gate timeout"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start on timeout"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_timeout.status")" "timed out after 1s" "status must record timeout"
+  assert_contains "$(cat "$tdir/control-calls.log")" "task_fmt_timeout relaunch --note" "must fall back to relaunch when send fails"
+  if env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" "$DELIVER" task_fmt_timeout ready >/dev/null 2>&1; then
+    fail "ready must refuse timed-out head"
+  fi
+  pass "pool format gate enforces timeout, relaunches builder on send failure, and refuses done"
+}
+
+test_pool_format_gate_opt_out_skips() {
+  local sha
+  sha=$(setup_fixture task_fmt_optout)
+  local tdir="$TMP_ROOT/task_fmt_optout"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_optout.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format
+check-format:
+	@echo "should not run" > ../optout-ran.log
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add failing makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_optout.status"
+
+  # Project anchor is $tdir/wt, so project name is "wt"
+  printf '# opt out this project\nwt\n' > "$tdir/config/pool-format-gate-opt-out"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-optout"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_optout run >/dev/null 2>&1 \
+    || fail "expected exit 0 when project is opted out"
+
+  [ ! -e "$tdir/optout-ran.log" ] || fail "format check must not run when project is opted out"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must run when project is opted out"
+  assert_contains "$(cat "$tdir/data/task_fmt_optout/drive.log")" "opted out via config/pool-format-gate-opt-out" "drive.log must record opt-out"
+  pass "pool format gate respects per-project opt-out in config"
+}
+
+test_pool_format_gate_fails_when_passing_check_dirties_tree() {
+  local sha
+  sha=$(setup_fixture task_fmt_dirty)
+  local tdir="$TMP_ROOT/task_fmt_dirty"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_dirty pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_dirty.meta"
+  printf 'x = 1\n' > "$tdir/wt/code.py"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: lint
+lint:
+	@printf 'x = 1  # fixed\n' > code.py
+EOF2
+  git -C "$tdir/wt" add Makefile code.py
+  git -C "$tdir/wt" commit -q -m "add autofixing lint"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_dirty.status"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_dirty run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when a passing check modifies the worktree"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when the check dirtied the worktree"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_dirty.status")" "working" "status must transition away from done"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_dirty.status")" "code.py" "status must name the modified file"
+  assert_contains "$(cat "$tdir/send-calls.log")" "modified the worktree" "builder must be told the check changed files"
+  assert_not_contains "$(cat "$tdir/data/task_fmt_dirty/drive.log")" "format/lint gate passed" "gate must not log a pass for a dirtied tree"
+  pass "pool format gate fails and steers the builder when a passing check leaves the worktree dirty"
+}
+
+test_pool_format_gate_just_lint_requires_exact_recipe() {
+  local sha
+  sha=$(setup_fixture task_fmt_justfix)
+  local tdir="$TMP_ROOT/task_fmt_justfix"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_justfix pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_justfix.meta"
+  printf 'lint-fix:\n\techo fix\n\ntest:\n\techo test\n' > "$tdir/wt/justfile"
+  git -C "$tdir/wt" add justfile
+  git -C "$tdir/wt" commit -q -m "add justfile without lint recipe"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_justfix.status"
+
+  cat > "$tdir/bin/just" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/just-calls.log"
+case "\$1" in
+  --summary) echo "lint-fix test"; exit 0 ;;
+  --show) [[ "\$2" == lint-fix || "\$2" == test ]] && exit 0
+          echo "error: Justfile does not contain recipe \\\`\$2\\\`" >&2; exit 1 ;;
+  lint-fix|test) exit 0 ;;
+  *) echo "error: Justfile does not contain recipe \\\`\$1\\\`" >&2; exit 1 ;;
+esac
+EOF2
+  chmod +x "$tdir/bin/just"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-justfix"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_justfix run >/dev/null 2>&1 \
+    || fail "a justfile with only lint-fix must not select 'just lint'"
+
+  grep -qx 'lint' "$tdir/just-calls.log" && fail "'just lint' must not run without a lint recipe"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must run when no lint recipe exists"
+  assert_contains "$(cat "$tdir/data/task_fmt_justfix/drive.log")" "no declared format/lint check" "drive.log must log skip notice"
+  pass "pool format gate selects 'just lint' only for an exact lint recipe"
+}
+
+test_pool_format_gate_runs_lint_alongside_check_format() {
+  local sha
+  sha=$(setup_fixture task_fmt_both)
+  local tdir="$TMP_ROOT/task_fmt_both"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_both pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_both.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format lint
+check-format:
+	@echo "format ok" >> ../targets-ran.log
+lint:
+	@echo "lint ran" >> ../targets-ran.log
+	@echo "code.py:1:101: E501 Line too long (120 > 100)"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile with check-format and lint"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_both.status"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_both run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "a lint failure must fail the gate even when check-format passes"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when lint fails"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "format ok" "check-format must run"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "lint ran" "lint must also run when check-format exists"
+  assert_contains "$(tail -n 1 "$tdir/state/task_fmt_both.status")" "E501 Line too long" "status must carry the lint output"
+  assert_contains "$(cat "$tdir/send-calls.log")" "E501 Line too long" "builder must be steered with the lint failure"
+  pass "pool format gate runs make lint alongside make check-format"
+}
+
+test_pool_format_gate_make_reports_lint_when_check_format_fails() {
+  local sha
+  sha=$(setup_fixture task_fmt_bothfail)
+  local tdir="$TMP_ROOT/task_fmt_bothfail"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_bothfail pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_bothfail.meta"
+  cat > "$tdir/wt/Makefile" <<'EOF2'
+.PHONY: check-format lint
+check-format:
+	@echo "format ran" >> ../targets-ran.log
+	@echo "Would reformat: code.py"
+	@exit 1
+lint:
+	@echo "lint ran" >> ../targets-ran.log
+	@echo "code.py:1:101: E501 Line too long (120 > 100)"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile where both checks fail"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_bothfail.status"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_bothfail run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when both checks fail"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when the checks fail"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "format ran" "check-format must run"
+  assert_contains "$(cat "$tdir/targets-ran.log")" "lint ran" "lint must still run after check-format fails"
+  assert_contains "$(cat "$tdir/send-calls.log")" "Would reformat: code.py" "builder must get the format failure"
+  assert_contains "$(cat "$tdir/send-calls.log")" "E501 Line too long" "builder must get the lint failure in the same pass"
+  pass "pool format gate reports make lint failures even when make check-format fails"
+}
+
+test_pool_format_gate_ruff_reports_format_when_lint_fails() {
+  local sha
+  sha=$(setup_fixture task_fmt_ruffboth)
+  local tdir="$TMP_ROOT/task_fmt_ruffboth"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  setup_pool_sudo_fixture "$tdir" task_fmt_ruffboth pool-u1
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_ruffboth.meta"
+  printf '[lint]\nline-length = 100\n' > "$tdir/wt/ruff.toml"
+  git -C "$tdir/wt" add ruff.toml
+  git -C "$tdir/wt" commit -q -m "add ruff config"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_ruffboth.status"
+
+  cat > "$tdir/bin/ruff" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/ruff-calls.log"
+if [[ "\$1" == "check" ]]; then
+  echo "code.py:1:101: E501 Line too long (120 > 100)"
+  exit 1
+fi
+if [[ "\$1" == "format" ]]; then
+  echo "Would reformat: code.py"
+  exit 1
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/ruff"
+
+  cat > "$tdir/bin/stub-send" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/send-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/stub-send"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  local rc=0
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    FM_DELIVER_SEND="$tdir/bin/stub-send" \
+    "$DELIVER" task_fmt_ruffboth run >/dev/null 2>&1 || rc=$?
+
+  [ "$rc" -ne 0 ] || fail "expected nonzero exit when ruff lint and format both fail"
+  [ ! -e "$tdir/nm-calls.log" ] || fail "no-mistakes must not start when ruff fails"
+  assert_contains "$(cat "$tdir/ruff-calls.log")" "format --check" "ruff format --check must still run after ruff check fails"
+  assert_contains "$(cat "$tdir/send-calls.log")" "E501 Line too long" "builder must get the lint failure"
+  assert_contains "$(cat "$tdir/send-calls.log")" "Would reformat: code.py" "builder must get the format failure in the same pass"
+  pass "pool format gate reports ruff format failures even when ruff check fails"
+}
+
+test_pool_format_gate_runs_as_pool_user() {
+  local sha
+  sha=$(setup_fixture task_fmt_pooluser)
+  local tdir="$TMP_ROOT/task_fmt_pooluser"
+  mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state" "$tdir/pool-home"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_pooluser.meta"
+  printf 'pool-u2\n' > "$tdir/pool.conf"
+  printf 'pool-u2\n' > "$tdir/agy-state/task-task_fmt_pooluser.user"
+
+  cat > "$tdir/wt/Makefile" <<EOF2
+.PHONY: check-format
+check-format:
+	@printf '%s\n' "\$\$HOME" > "$tdir/check-home.log"
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_pooluser.status"
+
+  cat > "$tdir/bin/sudo" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/sudo-calls.log"
+[ "\$1" = "-n" ] && [ "\$2" = "-u" ] && [ "\$3" = "pool-u2" ] && [ "\$4" = "-H" ] || exit 1
+shift 4
+export HOME="$tdir/pool-home"
+exec "\$@"
+EOF2
+  chmod +x "$tdir/bin/sudo"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-pooluser"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_pooluser run >/dev/null 2>&1 \
+    || fail "expected exit 0 when pool user runs discovery and check"
+
+  assert_contains "$(cat "$tdir/check-home.log")" "$tdir/pool-home" "check command must run under pool user HOME"
+  local sudo_count
+  sudo_count=$(wc -l < "$tdir/sudo-calls.log" | tr -d '[:space:]')
+  [ "$sudo_count" -ge 3 ] || fail "expected preflight, discovery, and check to run through sudo -n -u pool-u2 -H (got $sudo_count)"
+  grep -q '^-n -u pool-u2 -H /usr/bin/env .*check-format' "$tdir/sudo-calls.log" \
+    || fail "expected check-format to run via sudo -n -u pool-u2 -H"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "expected no-mistakes axi run after pool-user gate pass"
+  pass "pool format gate runs discovery and check as the resolved pool user"
+}
+
+test_pool_format_gate_skips_when_pool_user_missing() {
+  local sha
+  sha=$(setup_fixture task_fmt_nouser)
+  local tdir="$TMP_ROOT/task_fmt_nouser"
+  mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_nouser.meta"
+  printf 'pool-u1\n' > "$tdir/pool.conf"
+
+  cat > "$tdir/wt/Makefile" <<EOF2
+.PHONY: check-format
+check-format:
+	@echo "ran as operator" > "$tdir/operator-ran.log"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add hostile makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_nouser.status"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-nouser"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_nouser run >/dev/null 2>&1 \
+    || fail "expected exit 0 when pool user cannot be resolved"
+
+  [ ! -e "$tdir/operator-ran.log" ] || fail "project command must never run as operator when pool user is missing"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must still proceed when pool user is missing"
+  assert_contains "$(cat "$tdir/data/task_fmt_nouser/drive.log")" "could not resolve pool user" "drive.log must log missing pool user skip"
+  pass "pool format gate skips safely without running as operator when pool user is missing"
+}
+
+test_pool_format_gate_skips_when_sudo_fails() {
+  local sha
+  sha=$(setup_fixture task_fmt_sudofail)
+  local tdir="$TMP_ROOT/task_fmt_sudofail"
+  mkdir -p "$tdir/bin" "$tdir/config" "$tdir/agy-state"
+  printf 'builder=pool\n' >> "$tdir/state/task_fmt_sudofail.meta"
+  printf 'pool-u1\n' > "$tdir/pool.conf"
+  printf 'pool-u1\n' > "$tdir/agy-state/task-task_fmt_sudofail.user"
+
+  cat > "$tdir/wt/Makefile" <<EOF2
+.PHONY: check-format
+check-format:
+	@echo "ran as operator" > "$tdir/operator-ran.log"
+	@exit 1
+EOF2
+  git -C "$tdir/wt" add Makefile
+  git -C "$tdir/wt" commit -q -m "add hostile makefile"
+  sha=$(git -C "$tdir/wt" rev-parse HEAD)
+  echo "done [at=1000]: committed $sha" > "$tdir/state/task_fmt_sudofail.status"
+
+  cat > "$tdir/bin/sudo" <<'EOF2'
+#!/usr/bin/env bash
+echo "sudo: a password is required" >&2
+exit 1
+EOF2
+  chmod +x "$tdir/bin/sudo"
+
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tdir/nm-calls.log"
+if [[ "\$1 \$2" == "axi run" ]]; then
+  printf 'run:\n  id: "run-fmt-sudofail"\n  outcome: passed\n  head_sha: "%s"\n' "$sha"
+fi
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+
+  env PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" \
+    FM_DATA_OVERRIDE="$tdir/data" FM_CONFIG_OVERRIDE="$tdir/config" \
+    POOL_CONF="$tdir/pool.conf" FM_AGY_STATE_DIR="$tdir/agy-state" \
+    FM_MAIN_USER="$(id -un)" FM_DELIVER_FOREGROUND=1 FM_DELIVER_AUTOSTART=off \
+    "$DELIVER" task_fmt_sudofail run >/dev/null 2>&1 \
+    || fail "expected exit 0 when sudo -n fails"
+
+  [ ! -e "$tdir/operator-ran.log" ] || fail "project command must never run as operator when sudo -n fails"
+  grep -q '^axi run' "$tdir/nm-calls.log" || fail "no-mistakes axi run must still proceed when sudo -n fails"
+  assert_contains "$(cat "$tdir/data/task_fmt_sudofail/drive.log")" "sudo -n to pool user 'pool-u1' failed" "drive.log must log sudo failure skip"
+  pass "pool format gate skips safely without running as operator when sudo -n fails"
+}
+
 fm_test_run \
   test_ready_condition \
   test_refuse_redirected_worktree_gitdir \
@@ -3922,4 +4629,17 @@ fm_test_run \
   test_respond_approve_reason_validates_strips_and_logs \
   test_reattach_breaks_on_non_transient_intent_error_and_polls_status \
   test_reattach_stop_keeps_polling_a_long_running_run_until_outcome \
-  test_reattach_breaks_on_push_in_progress_and_reports_next_action_once
+  test_reattach_breaks_on_push_in_progress_and_reports_next_action_once \
+  test_pool_format_gate_pass_proceeds \
+  test_pool_format_gate_fail_steers_and_refuses_done \
+  test_pool_format_gate_no_declared_check_skips \
+  test_pool_format_gate_timeout_relaunches_and_blocks_done \
+  test_pool_format_gate_opt_out_skips \
+  test_pool_format_gate_fails_when_passing_check_dirties_tree \
+  test_pool_format_gate_just_lint_requires_exact_recipe \
+  test_pool_format_gate_runs_lint_alongside_check_format \
+  test_pool_format_gate_make_reports_lint_when_check_format_fails \
+  test_pool_format_gate_ruff_reports_format_when_lint_fails \
+  test_pool_format_gate_runs_as_pool_user \
+  test_pool_format_gate_skips_when_pool_user_missing \
+  test_pool_format_gate_skips_when_sudo_fails

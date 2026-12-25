@@ -19,6 +19,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
 | Disk reclaimed from a finished task's pool slot | [Pool slot reclaim](#pool-slot-reclaim-configreclaim-pool-slots) |
+| Per-project opt-out for pool-builder format/lint gate | [Pool-builder format gate opt-out](#pool-builder-format-gate-opt-out-configpool-format-gate-opt-out) |
 | Per-run overrides and tuning | [Environment variables](#environment-variables) |
 
 ## FM_HOME
@@ -1112,6 +1113,17 @@ With the flag absent (the default), teardown never destroys a returned slot, exa
 The trade-off once opted in: the next task dispatched into that project starts from a freshly created worktree and reinstalls its dependencies instead of reusing a pre-warmed slot.
 The flag is home-local and not inherited by secondmate homes.
 This never touches a secondmate home's own pool, a slot leased by another task, an Orca or plain-clone worktree, or any pool other than the one the finishing task's own slot came from.
+
+## Pool-builder format gate opt-out (config/pool-format-gate-opt-out)
+
+For a `builder=pool` ship, `bin/fm-deliver.sh run` runs the project's first declared check before `no-mistakes` starts: the `make` `check-format` and `lint` targets that exist (run together with `make -k`), else `just lint`, else `pre-commit run --all-files`, else ruff or prettier when the project configures them; a project with none of these is not gated.
+A check that fails, exceeds `FM_DELIVER_FORMAT_TIMEOUT` seconds (default 120), or leaves the worktree dirty records the head in `data/<task>/format-gate-failed`, steers the builder with the output, and makes `run` refuse that head until the builder recommits; `FM_DELIVER_RETRY=1` only re-runs the check on the same head and does not bypass it.
+The optional local, gitignored `config/pool-format-gate-opt-out` file opts specific projects out of this pre-validation format and lint gate in [`bin/fm-deliver.sh`](../bin/fm-deliver.sh).
+Each non-empty, non-comment line names one `<project-id>` (with `#` starting comments and surrounding whitespace ignored), where `<project-id>` is the basename of the task's `project=` directory (or worktree directory for a standalone repository).
+When a project matches, `bin/fm-deliver.sh` logs the opt-out in `drive.log` and proceeds directly to `no-mistakes` without running the project's declared format or lint check.
+Unlisted projects still run the gate whenever `builder=pool` is set in `state/<task>.meta`.
+An unreadable or symlinked `config/pool-format-gate-opt-out` fails closed rather than opting out.
+The file is home-local and is not inherited by secondmate homes.
 
 ## Park on review
 
