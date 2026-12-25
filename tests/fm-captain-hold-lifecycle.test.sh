@@ -605,6 +605,22 @@ test_answer_records_and_closes() {
   pass "answer records the captain's words, closes idempotently, and releases routed work"
 }
 
+test_past_tense_stamp_uses_the_captains_local_date() {
+  local home err rc
+  home=$(make_home local-date-stamps)
+  TZ=Asia/Kolkata FM_CAPTAIN_HOLD_NOW=2026-12-24T19:30:00Z run_captain "$home" hold local-today \
+    --title "Local today" --repo sample \
+    --reason "Captain 2026-12-25: approved" >/dev/null 2>&1 \
+    || fail "hold refused a stamp dated the captain's local today"
+  rc=0
+  err=$(TZ=Asia/Kolkata FM_CAPTAIN_HOLD_NOW=2026-12-24T19:30:00Z run_captain "$home" hold local-tomorrow \
+    --title "Local tomorrow" --repo sample1 \
+    --reason "Captain 2026-12-26: approved" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "hold accepted a stamp after the captain's local today: $err"
+  assert_contains "$err" "2026-12-26" "local-date refusal did not name the bad date: $err"
+  pass "past-tense stamps compare against the captain's local date as well as UTC"
+}
+
 test_answer_words_are_opt_in() {
   local home settings path out show answer label
   for settings in unconfigured existing-settings; do
@@ -2792,6 +2808,192 @@ SH
   pass "marked hold reasons round-trip through public reads, fleet, startup, and return without changing other fields"
 }
 
+test_released_hold_must_end_ready_dispatched_or_non_captain_wait() {
+  local home show out rc
+  home=$(make_home release-end-state)
+
+  # 1. Ready (queued, unheld, unblocked)
+  tasks_in "$home" add agy-ready "Ship agy 1.6.2" --kind ship --repo agy >/dev/null
+  run_captain "$home" hold agy-ready --reason "Approve agy 1.6.2 rollout?" >/dev/null
+  printf 'Approved for rollout.\n' > "$home/ready.txt"
+  run_captain "$home" answer agy-ready --decision-file "$home/ready.txt" --release >/dev/null \
+    || fail "release ending in ready failed"
+  show=$(tasks_in "$home" show agy-ready --full)
+  assert_contains "$show" "state: queued" "released ready task did not stay queued"
+  assert_contains "$show" "held: no" "released ready task remained held"
+
+  # 2. Dispatched (in_flight, unheld)
+  tasks_in "$home" add agy-dispatched "Deploy agy 1.6.2" --kind ship --repo agy >/dev/null
+  tasks_in "$home" start agy-dispatched >/dev/null
+  run_captain "$home" hold agy-dispatched --reason "Continue agy 1.6.2 deploy?" >/dev/null
+  printf 'Continue deploy.\n' > "$home/dispatched.txt"
+  run_captain "$home" answer agy-dispatched --decision-file "$home/dispatched.txt" --release >/dev/null \
+    || fail "release ending in dispatched failed"
+  show=$(tasks_in "$home" show agy-dispatched --full)
+  assert_contains "$show" "state: in_flight" "released dispatched task did not stay in_flight"
+  assert_contains "$show" "held: no" "released dispatched task remained held"
+
+  # 3. Recorded non-captain wait (blocked by another task)
+  tasks_in "$home" add agy-blocker "Upstream agy fix" --kind ship --repo agy >/dev/null
+  tasks_in "$home" add agy-blocked "Verify agy 1.6.2" --kind ship --repo agy >/dev/null
+  tasks_in "$home" block agy-blocked --by agy-blocker >/dev/null
+  run_captain "$home" hold agy-blocked --reason "Wait on upstream agy fix?" >/dev/null
+  printf 'Yes, wait on upstream.\n' > "$home/blocked.txt"
+  run_captain "$home" answer agy-blocked --decision-file "$home/blocked.txt" --release >/dev/null \
+    || fail "release ending in non-captain wait failed"
+  show=$(tasks_in "$home" show agy-blocked --full)
+  assert_contains "$show" "blocked: yes" "released blocked task lost its non-captain wait"
+  assert_contains "$show" "held: no" "released blocked task remained captain-held"
+
+  # 4. Invalid end state: unhold leaves task still captain-held -> must fail
+  tasks_in "$home" add agy-stuck "Stuck agy 1.6.2 hold" --kind ship --repo agy >/dev/null
+  run_captain "$home" hold agy-stuck --reason "Approve agy 1.6.2?" >/dev/null
+  cat > "$home/fakebin/tasks-axi" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = unhold ]; then
+  exit 0
+fi
+exec "$TASKS_AXI_BIN" "\$@"
+EOF
+  chmod +x "$home/fakebin/tasks-axi"
+  printf 'Release it.\n' > "$home/stuck.txt"
+  rc=0
+  out=$(PATH="$home/fakebin:$PATH" run_captain "$home" answer agy-stuck \
+    --decision-file "$home/stuck.txt" --release 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "release succeeded even though task remained captain-held: $out"
+  assert_contains "$out" "still held for the captain" "invalid release end state did not report reason: $out"
+  pass "released hold must end as ready, dispatched, or a non-captain wait"
+}
+
+test_rehold_requires_new_question() {
+  local home err rc
+  home=$(make_home rehold-new-question)
+  tasks_in "$home" add agy-1-6-2 "Investigate agy 1.6.2" --kind ship --repo agy >/dev/null
+  run_captain "$home" hold agy-1-6-2 --reason "Should we upgrade agy to 1.6.2?" >/dev/null \
+    || fail "initial hold failed"
+  printf 'Hold off until next week.\n' > "$home/release.txt"
+  run_captain "$home" answer agy-1-6-2 --decision-file "$home/release.txt" --release >/dev/null \
+    || fail "release failed"
+
+  rc=0
+  err=$(run_captain "$home" hold agy-1-6-2 --reason "Should we upgrade agy to 1.6.2?" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "identical re-hold after release succeeded: $err"
+  assert_contains "$err" "same question" "identical re-hold refusal did not name the reason: $err"
+
+  run_captain "$home" hold agy-1-6-2 --reason "Roll back agy 1.6.2 after crash?" >/dev/null \
+    || fail "re-hold with a new question failed"
+  pass "re-holding a released task requires a new question"
+}
+
+test_rehold_refuses_the_same_non_ascii_question() {
+  local home err rc
+  home=$(make_home rehold-non-ascii)
+  tasks_in "$home" add agy-umlaut "Investigate agy 1.6.2 café" --kind ship --repo agy >/dev/null
+  run_captain "$home" hold agy-umlaut --reason "Ship agy 1.6.2 to the café fleet — ok?" >/dev/null 2>&1 \
+    || fail "initial non-ASCII hold failed"
+  printf 'Not yet.\n' > "$home/release.txt"
+  run_captain "$home" answer agy-umlaut --decision-file "$home/release.txt" --release >/dev/null \
+    || fail "release failed"
+  rc=0
+  err=$(run_captain "$home" hold agy-umlaut --reason "Ship agy 1.6.2 to the café fleet — ok?" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "identical non-ASCII re-hold after release succeeded: $err"
+  assert_contains "$err" "same question" "non-ASCII re-hold refusal did not name the reason: $err"
+  pass "re-holding with the same non-ASCII question is refused"
+}
+
+test_hold_lists_repo_overlaps_and_requires_allow_overlap() {
+  local home err out show
+  home=$(make_home repo-overlap)
+  tasks_in "$home" add baymap-launch-1 "BayMap launch row 1" --kind ship --repo baymap >/dev/null
+  tasks_in "$home" add baymap-launch-2 "BayMap launch row 2" --kind ship --repo baymap >/dev/null
+  tasks_in "$home" add baymap-launch-3 "BayMap launch row 3" --kind ship --repo baymap >/dev/null
+  tasks_in "$home" add mool-launch-1 "Mool launch row 1" --kind ship --repo mool >/dev/null
+
+  run_captain "$home" hold baymap-launch-1 --reason "Approve BayMap launch 1?" \
+    2>"$home/first.err" >/dev/null || fail "first baymap hold failed"
+  assert_equals "" "$(cat "$home/first.err")" "first hold in repo emitted unexpected warning"
+
+  # Repeating hold on the same task is not an overlap with another task.
+  run_captain "$home" hold baymap-launch-1 --reason "Approve BayMap launch 1?" \
+    2>"$home/repeat.err" >/dev/null || fail "repeating hold on same task failed"
+  assert_equals "" "$(cat "$home/repeat.err")" "repeating hold on same task emitted overlap warning"
+
+  # Different repo does not overlap.
+  run_captain "$home" hold mool-launch-1 --reason "Approve Mool launch 1?" \
+    2>"$home/mool.err" >/dev/null || fail "hold on a different repo failed"
+  assert_equals "" "$(cat "$home/mool.err")" "hold on different repo emitted overlap warning"
+
+  # Same repo without --allow-overlap prints open holds as a warning on stderr and succeeds.
+  out=$(run_captain "$home" hold baymap-launch-2 --reason "Approve BayMap launch 2?" \
+    2>"$home/warn.err") || fail "second same-repo hold without --allow-overlap failed: $(cat "$home/warn.err")"
+  assert_equals "baymap-launch-2" "$out" "hold stdout should remain the task id"
+  err=$(cat "$home/warn.err")
+  assert_contains "$err" "baymap-launch-1" "overlap warning did not list existing open hold: $err"
+  assert_contains "$err" "warning:" "overlap stderr did not include warning: $err"
+
+  # Same repo with --allow-overlap suppresses the warning, succeeds, and records the reason.
+  out=$(run_captain "$home" hold baymap-launch-3 --reason "Approve BayMap launch 3?" \
+    --allow-overlap "separate launch phase" 2>"$home/overlap.err") \
+    || fail "overlapping hold with --allow-overlap failed: $(cat "$home/overlap.err")"
+  assert_equals "baymap-launch-3" "$out" "hold stdout should remain the task id"
+  assert_equals "" "$(cat "$home/overlap.err")" \
+    "hold with --allow-overlap did not suppress the overlap warning"
+  show=$(tasks_in "$home" show baymap-launch-3 --full)
+  assert_contains "$show" "Captain hold overlap: separate launch phase" \
+    "overlap reason was not recorded in the task body"
+  pass "hold warns on open repo holds and --allow-overlap suppresses warning and records reason"
+}
+
+test_rehold_after_release_drops_previous_overlap_reason() {
+  local home show
+  home=$(make_home rehold-overlap-reset)
+  tasks_in "$home" add baymap-row-a "BayMap row A" --kind ship --repo baymap >/dev/null
+  run_captain "$home" hold baymap-row-a --reason "Approve BayMap row A?" \
+    --allow-overlap "phase 2" >/dev/null 2>&1 || fail "initial overlap hold failed"
+  show=$(tasks_in "$home" show baymap-row-a --full)
+  assert_contains "$show" "Captain hold overlap: phase 2" "initial overlap reason was not recorded"
+  printf 'Go ahead.\n' > "$home/release.txt"
+  run_captain "$home" answer baymap-row-a --decision-file "$home/release.txt" --release >/dev/null \
+    || fail "release failed"
+  run_captain "$home" hold baymap-row-a --reason "Retry BayMap row A after the fix?" >/dev/null 2>&1 \
+    || fail "re-hold with a new question failed"
+  show=$(tasks_in "$home" show baymap-row-a --full)
+  case "$show" in
+    *"Captain hold overlap: phase 2"*) fail "re-hold kept the previous lifecycle's overlap reason: $show" ;;
+  esac
+  pass "re-holding released work drops the previous lifecycle's overlap reason"
+}
+
+test_hold_rejects_future_past_tense_stamps_only() {
+  local home err rc
+  home=$(make_home future-stamps)
+
+  rc=0
+  err=$(FM_CAPTAIN_HOLD_NOW=2026-12-23T12:00:00Z run_captain "$home" hold future-checked \
+    --title "Checked future" --repo sample \
+    --reason "checked 2026-12-24 whether build passed" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "hold accepted future 'checked DATE' stamp: $err"
+  assert_contains "$err" "2026-12-24" "future checked refusal did not name the bad date: $err"
+
+  rc=0
+  err=$(FM_CAPTAIN_HOLD_NOW=2026-12-23T12:00:00Z run_captain "$home" hold future-captain \
+    --title "Captain future" --repo sample \
+    --reason "Captain 2026-12-24: approved" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "hold accepted future 'Captain DATE:' stamp: $err"
+  assert_contains "$err" "2026-12-24" "future Captain DATE: refusal did not name the bad date: $err"
+
+  FM_CAPTAIN_HOLD_NOW=2026-12-23T12:00:00Z run_captain "$home" hold future-until-ok \
+    --title "Future until" --repo sample1 \
+    --reason "revisit later" --until 2026-12-30 >/dev/null \
+    || fail "hold rejected future --until date"
+
+  FM_CAPTAIN_HOLD_NOW=2026-12-23T12:00:00Z run_captain "$home" hold future-due-ok \
+    --title "Future due" --repo sample2 \
+    --reason "checked 2026-12-23 and due 2026-12-30 before release" >/dev/null \
+    || fail "hold rejected future 'due DATE' or today's 'checked DATE'"
+  pass "future-date rejection applies only to past-tense stamps, not --until or due DATE"
+}
+
 test_answer_words_are_opt_in
 test_hold_reason_round_trips_awkward_characters
 test_uninventoried_report_decision_refuses_completion
@@ -2833,3 +3035,10 @@ test_verify_names_the_unresolvable_legacy_id_once
 test_verify_resolves_a_pre_collapse_key_through_its_derived_marker
 test_captain_hold_mutations_address_the_beads_backend
 test_hold_creates_a_captain_row_when_beads_requires_due_without_custom_type
+test_released_hold_must_end_ready_dispatched_or_non_captain_wait
+test_rehold_requires_new_question
+test_rehold_refuses_the_same_non_ascii_question
+test_hold_lists_repo_overlaps_and_requires_allow_overlap
+test_rehold_after_release_drops_previous_overlap_reason
+test_hold_rejects_future_past_tense_stamps_only
+test_past_tense_stamp_uses_the_captains_local_date
