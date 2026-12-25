@@ -1,0 +1,134 @@
+
+===== S1 rollup 403, every Actions job green -> merges =====
+exit=0
+--- stderr ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+verified: https://github.com/example/ci-platform/pull/11 is open and mergeable, with every unwaived required check reported and every unwaived check green at head abababababababababababababababababababab
+--- stdout ---
+armed: state/task-x1.check.sh
+verified: https://github.com/example/ci-platform/pull/11 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+--- gh calls (merge / actions / status) ---
+api --paginate repos/example/ci-platform/actions/runs?head_sha=abababababababababababababababababababab&per_page=100
+api --paginate repos/example/ci-platform/actions/runs/201/jobs?per_page=100
+api --paginate repos/example/ci-platform/commits/abababababababababababababababababababab/status?per_page=100
+pr merge 11 --repo example/ci-platform --match-head-commit abababababababababababababababababababab --squash
+
+===== S2 rollup 403, one Actions job failed -> refused =====
+exit=1
+--- stderr ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: refusing to merge https://github.com/example/ci-platform/pull/12
+  - check 'test' is not green
+error: these checks are not green: test
+--- stdout ---
+armed: state/task-x1.check.sh
+--- gh calls (merge / actions / status) ---
+api --paginate repos/example/ci-platform/actions/runs?head_sha=abababababababababababababababababababab&per_page=100
+api --paginate repos/example/ci-platform/actions/runs/201/jobs?per_page=100
+api --paginate repos/example/ci-platform/commits/abababababababababababababababababababab/status?per_page=100
+
+===== S3 rollup 403, workflow run still in progress -> refused =====
+exit=1
+--- stderr ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: refusing to merge https://github.com/example/ci-platform/pull/13
+  - check 'CI' is not green
+error: these checks are not green: CI
+--- stdout ---
+armed: state/task-x1.check.sh
+--- gh calls (merge / actions / status) ---
+api --paginate repos/example/ci-platform/actions/runs?head_sha=abababababababababababababababababababab&per_page=100
+api --paginate repos/example/ci-platform/actions/runs/201/jobs?per_page=100
+api --paginate repos/example/ci-platform/commits/abababababababababababababababababababab/status?per_page=100
+
+===== S4 rollup 403, no workflow runs at head, no no_ci -> refused as unreported =====
+exit=1
+--- stderr ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: refusing to merge https://github.com/example/ci-platform/pull/14
+  - no GitHub Actions workflow run or commit status has reported at head abababababababababababababababababababab
+--- stdout ---
+armed: state/task-x1.check.sh
+--- gh calls (merge / actions / status) ---
+api --paginate repos/example/ci-platform/actions/runs?head_sha=abababababababababababababababababababab&per_page=100
+api --paginate repos/example/ci-platform/commits/abababababababababababababababababababab/status?per_page=100
+
+===== S5 rollup 403, Actions green but external commit status red -> refused =====
+exit=1
+--- stderr ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: refusing to merge https://github.com/example/ci-platform/pull/15
+  - check 'ci/circleci' is not green
+error: these checks are not green: ci/circleci
+--- stdout ---
+armed: state/task-x1.check.sh
+--- gh calls (merge / actions / status) ---
+api --paginate repos/example/ci-platform/actions/runs?head_sha=abababababababababababababababababababab&per_page=100
+api --paginate repos/example/ci-platform/actions/runs/201/jobs?per_page=100
+api --paginate repos/example/ci-platform/commits/abababababababababababababababababababab/status?per_page=100
+
+===== S6 rollup 403, Actions green but required check 'deploy-gate' never reported -> refused =====
+exit=1
+--- stderr ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: refusing to merge https://github.com/example/ci-platform/pull/16
+  - required check 'deploy-gate' has not reported at head abababababababababababababababababababab
+error: these required checks have not reported: deploy-gate
+--- stdout ---
+armed: state/task-x1.check.sh
+--- gh calls (merge / actions / status) ---
+api --paginate repos/example/ci-platform/actions/runs?head_sha=abababababababababababababababababababab&per_page=100
+api --paginate repos/example/ci-platform/actions/runs/201/jobs?per_page=100
+api --paginate repos/example/ci-platform/commits/abababababababababababababababababababab/status?per_page=100
+
+===== S7 rollup fails with an unrelated error (502), Actions green -> no fallback, refused =====
+exit=1
+--- stderr ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: could not read the GitHub pull request state before merging
+--- stdout ---
+armed: state/task-x1.check.sh
+--- gh calls (merge / actions / status) ---
+(none)

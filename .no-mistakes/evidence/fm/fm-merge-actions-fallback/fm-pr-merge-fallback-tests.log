@@ -1,0 +1,16 @@
+ok - fm-pr-merge falls back to Actions runs on 403 without Checks access and merges when all jobs are green
+ok - fm-pr-merge refuses Actions fallback when any job has a non-green conclusion
+ok - fm-pr-merge refuses Actions fallback when any workflow run is in-progress or queued
+ok - fm-pr-merge refuses Actions fallback when zero workflow runs exist for head
+ok - fm-pr-merge does not trigger Actions fallback on 404 or unrelated 403
+ok - fm-pr-merge enforces readable required checks and refuses when required checks are unreadable in the Actions fallback
+ok - fm-pr-merge falls back on check-runs 403 and refuses when the Actions API is unreadable
+ok - fm-pr-merge keeps judging the readable rollup when only the check-runs producer read is forbidden
+ok - fm-pr-merge lets a newer green Actions job supersede an older failed run of the same name, but not the reverse
+ok - fm-pr-merge does not let an Actions job satisfy a required check pinned to a different app
+ok - fm-pr-merge drops a cancelled zero-job Actions run once a later run of its workflow is green
+ok - fm-pr-merge follows a no_ci declaration when the Actions fallback sees zero workflow runs
+ok - fm-pr-merge judges commit statuses alongside Actions jobs in the fallback and refuses when they are unreadable
+ok - fm-pr-merge refuses once when zero Actions runs meet an unreadable no_ci declaration
+ok - fm-pr-merge judges a commit-status-only head in the Actions fallback the way the rollup path would
+exit=0
