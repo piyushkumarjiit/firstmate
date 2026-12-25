@@ -951,7 +951,7 @@ write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existin
       $'\n'*) body=${body#$'\n'} ;;
     esac
   fi
-  body=$(printf '%s\n' "$body" | awk '$0 != "Captain hold security-destructive: 1"' \
+  body=$(printf '%s\n' "$body" | awk '$0 != "Captain hold security-destructive: 1" && !/^Captain hold overlap: /' \
     | awk 'NF || started { started = 1; print }')
   new_body=$(printf 'Captain hold set: %s' "$hold_set")
   if [ -n "$body" ]; then
@@ -1107,6 +1107,15 @@ write_hold_overlap() {  # <task-id> <shown-body> <overlap-reason>
     fail "could not record the hold overlap reason on $id"
   fi
   rm -f -- "$tmp"
+}
+
+warn_repo_overlap() {  # <repo> <task-id>
+  local repo=$1 id=$2 overlap_list
+  [ "$allow_overlap_set" = 0 ] || return 0
+  overlap_list=$(list_repo_open_captain_holds "$repo" "$id")
+  [ -n "$overlap_list" ] || return 0
+  printf 'Open captain holds for repo %s:\n%s\n' "$repo" "$overlap_list" >&2
+  printf 'fm-captain-hold: warning: overlapping captain hold on %s for repo %s (pass --allow-overlap "<reason>" to record why)\n' "$id" "$repo" >&2
 }
 
 validate_hold_text_dates() {  # <today-YYYY-MM-DD> <text>...
@@ -1476,11 +1485,7 @@ command_hold() {
     fi
     [ -n "$repo" ] || repo=$(show_field_value "$show" repo)
     [ -n "$repo" ] || repo=firstmate
-    overlap_list=$(list_repo_open_captain_holds "$repo" "$id")
-    if [ -n "$overlap_list" ] && [ "$allow_overlap_set" = 0 ]; then
-      printf 'Open captain holds for repo %s:\n%s\n' "$repo" "$overlap_list" >&2
-      printf 'fm-captain-hold: warning: overlapping captain hold on %s for repo %s (pass --allow-overlap "<reason>" to record why)\n' "$id" "$repo" >&2
-    fi
+    warn_repo_overlap "$repo" "$id"
   else
     [ -n "$title" ] || fail "--title is required to create task $id"
     validate_one_line title "$title"
@@ -1491,11 +1496,7 @@ command_hold() {
     fi
     [ -n "$repo" ] || repo=firstmate
     validate_one_line repo "$repo"
-    overlap_list=$(list_repo_open_captain_holds "$repo" "$id")
-    if [ -n "$overlap_list" ] && [ "$allow_overlap_set" = 0 ]; then
-      printf 'Open captain holds for repo %s:\n%s\n' "$repo" "$overlap_list" >&2
-      printf 'fm-captain-hold: warning: overlapping captain hold on %s for repo %s (pass --allow-overlap "<reason>" to record why)\n' "$id" "$repo" >&2
-    fi
+    warn_repo_overlap "$repo" "$id"
     [ -z "$origin" ] || body=$(printf 'Origin: %s' "$origin")
     # tasks-axi add never passes --due. Beads due.required would refuse this
     # create, and captain holds have no due semantics, so waive it for this

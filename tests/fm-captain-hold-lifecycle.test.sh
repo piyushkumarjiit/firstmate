@@ -2912,6 +2912,26 @@ test_hold_lists_repo_overlaps_and_requires_allow_overlap() {
   pass "hold warns on open repo holds and --allow-overlap suppresses warning and records reason"
 }
 
+test_rehold_after_release_drops_previous_overlap_reason() {
+  local home show
+  home=$(make_home rehold-overlap-reset)
+  tasks_in "$home" add baymap-row-a "BayMap row A" --kind ship --repo baymap >/dev/null
+  run_captain "$home" hold baymap-row-a --reason "Approve BayMap row A?" \
+    --allow-overlap "phase 2" >/dev/null 2>&1 || fail "initial overlap hold failed"
+  show=$(tasks_in "$home" show baymap-row-a --full)
+  assert_contains "$show" "Captain hold overlap: phase 2" "initial overlap reason was not recorded"
+  printf 'Go ahead.\n' > "$home/release.txt"
+  run_captain "$home" answer baymap-row-a --decision-file "$home/release.txt" --release >/dev/null \
+    || fail "release failed"
+  run_captain "$home" hold baymap-row-a --reason "Retry BayMap row A after the fix?" >/dev/null 2>&1 \
+    || fail "re-hold with a new question failed"
+  show=$(tasks_in "$home" show baymap-row-a --full)
+  case "$show" in
+    *"Captain hold overlap: phase 2"*) fail "re-hold kept the previous lifecycle's overlap reason: $show" ;;
+  esac
+  pass "re-holding released work drops the previous lifecycle's overlap reason"
+}
+
 test_hold_rejects_future_past_tense_stamps_only() {
   local home err rc
   home=$(make_home future-stamps)
@@ -2986,4 +3006,5 @@ test_hold_creates_a_captain_row_when_beads_requires_due_without_custom_type
 test_released_hold_must_end_ready_dispatched_or_non_captain_wait
 test_rehold_requires_new_question
 test_hold_lists_repo_overlaps_and_requires_allow_overlap
+test_rehold_after_release_drops_previous_overlap_reason
 test_hold_rejects_future_past_tense_stamps_only
