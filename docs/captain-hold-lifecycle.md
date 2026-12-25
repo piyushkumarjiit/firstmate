@@ -62,7 +62,9 @@ Publishing the stamp first ensures a snapshot cannot observe a newly captain-hel
 Repeat and edge cases:
 
 - Retries of an active hold preserve its hold-set timestamp.
-- Re-holding released work starts a new timestamped lifecycle.
+- Re-holding released work starts a new timestamped lifecycle and requires a new question (a changed `--reason`); an identical re-hold is refused.
+- `hold` prints any other open captain holds for the same repository as a warning on stderr; passing `--allow-overlap "<reason>"` suppresses the warning and records the reason on a `Captain hold overlap:` body line.
+- Hold text (`--reason`, `--title`, `--allow-overlap`) rejects future dates in past-tense stamps (`checked DATE`, `Captain DATE:`), while `--until` and future `due DATE` remain allowed.
 - A closed task is refused rather than reopened.
 - `--until` stores the captain's own deferral date through tasks-axi's date gate.
 - `--security-destructive`, or a `[security-destructive]` marker in the reason, records a `Captain hold security-destructive: 1` line under the hold-set stamp; a hold without the flag starts a lifecycle that does not carry it.
@@ -87,7 +89,7 @@ The `answer` subcommand records the captain's exact words and resolves the call 
 | Form | Effect |
 | --- | --- |
 | `answer` | Closes a question-shaped call. |
-| `answer --release` | Frees a captain-gated work item to proceed without completing it. |
+| `answer --release` | Frees a captain-gated work item to proceed without completing it; the released task must end as ready (`queued`, unheld, unblocked), dispatched (`in_flight`, unheld), or a recorded non-captain wait (`blocked: yes` or a non-captain `hold_kind`). |
 
 It requires a non-empty captain decision file of at most 8192 bytes.
 With [answer words enabled](configuration.md#answer-words-confighold-answer-words), it also refuses a file containing only an option selection, such as `A`.

@@ -21,7 +21,8 @@
 #
 # Usage:
 #   fm-captain-hold.sh hold <task-id> --reason <reason> \
-#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] [--security-destructive] \
+#     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] \
+#     [--allow-overlap <reason>] [--security-destructive] \
 #     [--choice <id>=<mode>:<label>]...
 #   fm-captain-hold.sh choices <task-id>
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release] [--captain-present]
@@ -52,7 +53,13 @@
 # date or registering a `types.custom` captain issue type. The command records
 # a UTC `Captain hold set:` timestamp in the task body: repeating an active
 # hold preserves the existing timestamp, while re-holding released work starts
-# a new lifecycle. A task already closed is refused rather than reopened.
+# a new lifecycle and requires a new question (a changed `--reason`). `hold`
+# prints any other open captain holds for the same repository as a warning on
+# stderr; passing `--allow-overlap <reason>` suppresses the warning and records
+# that reason on a `Captain hold overlap:` body line. Hold text (`--reason`, `--title`,
+# `--allow-overlap`) rejects future dates in past-tense stamps (`checked DATE`,
+# `Captain DATE:`), while `--until` and `due DATE` allow future dates. A task
+# already closed is refused rather than reopened.
 # `--origin` also records the origin on a `Captain hold origin:` body line, which
 # `complete` and `verify` check. The reason may hold parentheses and line breaks:
 # tasks-axi refuses them, so `hold` escapes them where it writes the reason and
@@ -71,7 +78,10 @@
 # body is preserved and archived through tasks-axi --archive-body). It closes
 # a question with `tasks-axi done` - or, with `--release`, lifts the hold with
 # `tasks-axi unhold` so a captain-gated WORK item resumes without closing - and
-# restores resolution-first body ordering. `--release` is attended-only: while
+# restores resolution-first body ordering. A released hold must end as ready
+# (`queued`, unheld, unblocked), dispatched (`in_flight`, unheld), or a
+# recorded non-captain wait (`blocked: yes` or a non-captain `hold_kind`).
+# `--release` is attended-only: while
 # the away-posture record exists (state/.afk-contract, or the daemon flag
 # state/.afk, read as away; a quiet record is a present captain) it is refused
 # before anything is written, so an unattended supervisor cannot free held work
@@ -576,6 +586,26 @@ recorded_decision_digest() {  # <task-body>
   printf '%s' "$rest"
 }
 
+recorded_hold_reason_digest() {  # <task-body>
+  local rest=$1
+  case "$rest" in
+    *"Hold reason digest: "*) rest=${rest#*"Hold reason digest: "} ;;
+    *) return 1 ;;
+  esac
+  rest=${rest%%\\n*}
+  rest=${rest%%$'\n'*}
+  printf '%s' "$rest"
+}
+
+hold_reason_digest_from_show() {  # <show-output>
+  local raw decoded
+  raw=$(show_field "$1" hold_reason)
+  decoded=$(decode_shown_value "$raw") || return 0
+  [ -n "$decoded" ] && [ "$decoded" != '-' ] || return 0
+  decoded=$(fm_hold_reason_decode "$decoded") || return 0
+  sha256_text "$decoded"
+}
+
 # How many resolution records the shown body carries, in either record format.
 resolution_record_count() {  # <task-body>
   local body
@@ -606,14 +636,20 @@ closed_answer_replay_mode_compatible() {  # <mode> <task-body>
 # The record's label is what keeps an evidence-backed reconciliation from
 # reading as the captain's own words. Reconciliation modes carry evidence;
 # answer modes carry what the captain said.
+PREV_HOLD_REASON_DIGEST=''
+
 resolution_block() {  # <mode>
   local label='Captain decision:'
   local selected='' lines
   case "$1" in
     reconciled|forge-closed|forge-released) label='Reconciliation evidence:' ;;
   esac
-  printf 'Resolution recorded by fm-captain-hold.\nDecision digest: %s\nResolution mode: %s\n\n%s\n%s\n' \
-    "$DECISION_DIGEST" "$1" "$label" "$DECISION_TEXT"
+  printf 'Resolution recorded by fm-captain-hold.\nDecision digest: %s\nResolution mode: %s\n' \
+    "$DECISION_DIGEST" "$1"
+  if [ -n "${PREV_HOLD_REASON_DIGEST:-}" ]; then
+    printf 'Hold reason digest: %s\n' "$PREV_HOLD_REASON_DIGEST"
+  fi
+  printf '\n%s\n%s\n' "$label" "$DECISION_TEXT"
   [ -f "$CONFIG/hold-answer-words" ] || return 0
   case "$1" in
     reconciled|forge-closed|forge-released) return 0 ;;
@@ -1047,6 +1083,115 @@ write_hold_origin() {  # <task-id> <shown-body> <origin>
   rm -f -- "$tmp"
 }
 
+write_hold_overlap() {  # <task-id> <shown-body> <overlap-reason>
+  local id=$1 body=$2 overlap=$3 stamp rest new_body tmp
+  body=$(decode_shown_value "$body") \
+    || fail "could not decode the existing body for $id"
+  stamp=$(printf '%s\n' "$body" | sed -n 1p)
+  [ -n "$(body_hold_set_timestamp "$body")" ] \
+    || fail "task $id lost its hold-set stamp before its overlap reason was recorded"
+  rest=$(printf '%s\n' "$body" | sed 1d | awk '!/^Captain hold overlap: /' \
+    | awk 'NF || started { started = 1; print }')
+  new_body=$(printf '%s\nCaptain hold overlap: %s' "$stamp" "$overlap")
+  if [ -n "$rest" ]; then
+    new_body=$(printf '%s\n\n%s' "$new_body" "$rest")
+  fi
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-captain-hold-overlap.XXXXXX") \
+    || fail "cannot stage the hold overlap reason"
+  if ! printf '%s\n' "$new_body" > "$tmp"; then
+    rm -f -- "$tmp"
+    fail "cannot stage the hold overlap reason for $id"
+  fi
+  if ! tasks_axi update "$id" --body-file "$tmp" >/dev/null; then
+    rm -f -- "$tmp"
+    fail "could not record the hold overlap reason on $id"
+  fi
+  rm -f -- "$tmp"
+}
+
+validate_hold_text_dates() {  # <today-YYYY-MM-DD> <text>...
+  local today=$1 bad_stamp
+  shift
+  bad_stamp=$(perl -e '
+    use strict;
+    use warnings;
+    my $today = shift @ARGV;
+    for my $text (@ARGV) {
+      while ($text =~ /\b(?:checked\s+(\d{4}-\d{2}-\d{2})\b|Captain\s+(\d{4}-\d{2}-\d{2}):)/gi) {
+        my $d = defined($1) ? $1 : $2;
+        if ($d gt $today) {
+          print "$d\n";
+          exit 0;
+        }
+      }
+    }
+  ' "$today" "$@") || fail "could not validate hold text dates"
+  [ -z "$bad_stamp" ] || fail "hold text contains future past-tense date stamp ($bad_stamp > $today)"
+}
+
+list_repo_open_captain_holds() {  # <repo> <exclude-task-id>
+  local repo=$1 exclude_id=$2 list_out
+  list_out=$(tasks_axi list --state held --repo "$repo" --fields hold_kind,hold_reason,hold_until 2>/dev/null) \
+    || return 0
+  printf '%s\n' "$list_out" | fm_hold_reason_decode_stream toon | perl -MJSON::PP -e '
+    use strict;
+    use warnings;
+    binmode STDIN, ":encoding(UTF-8)";
+    binmode STDOUT, ":encoding(UTF-8)";
+    my $exclude = shift @ARGV;
+    my $json = JSON::PP->new->allow_nonref;
+    my %idx;
+    my $in_tasks = 0;
+    while (my $line = <STDIN>) {
+      chomp $line;
+      if ($line =~ /^tasks\[\d+\]\{([^}]*)\}:$/) {
+        my @cols = split /,/, $1;
+        %idx = map { $cols[$_] => $_ } 0 .. $#cols;
+        $in_tasks = 1;
+        next;
+      }
+      if ($in_tasks && $line =~ /^  (.*)$/) {
+        my @fields = $1 =~ /("(?:[^"\\]|\\.)*"|[^,]+)/g;
+        for (@fields) {
+          $_ = $json->decode($_) if /^"/;
+        }
+        my $id = $fields[$idx{id}] // "";
+        my $state = $fields[$idx{state}] // "";
+        my $kind = $fields[$idx{hold_kind}] // "";
+        my $title = $fields[$idx{title}] // "";
+        my $reason = $fields[$idx{hold_reason}] // "";
+        my $until = $fields[$idx{hold_until}] // "";
+        next if $id eq "" || $id eq $exclude || $state eq "done" || $kind ne "captain";
+        my $u = ($until ne "" && $until ne "-") ? " [until $until]" : "";
+        print "  $id: $title$u (reason: $reason)\n";
+      } elsif ($line !~ /^  /) {
+        $in_tasks = 0;
+      }
+    }
+  ' "$exclude_id"
+}
+
+verify_released_end_state() {  # <task-id> <show-output>
+  local id=$1 show=$2 state held hold_kind blocked
+  state=$(show_field_value "$show" state)
+  held=$(show_field_value "$show" held)
+  hold_kind=$(show_field_value "$show" hold_kind)
+  blocked=$(show_field_value "$show" blocked)
+  if [ "$held" = yes ] && [ "$hold_kind" = captain ]; then
+    fail "released hold for $id is still held for the captain"
+  fi
+  if [ "$state" = "done" ]; then
+    fail "released hold for $id ended closed (done); expected ready, dispatched, or a non-captain wait"
+  fi
+  if [ "$blocked" = yes ] || { [ "$held" = yes ] && [ -n "$hold_kind" ] && [ "$hold_kind" != captain ]; }; then
+    return 0
+  fi
+  if { [ "$state" = queued ] || [ "$state" = in_flight ]; } && [ "$held" != yes ]; then
+    return 0
+  fi
+  fail "released hold for $id ended in invalid state (state=${state:-unknown}, held=${held:-unknown}, hold_kind=${hold_kind:-none}, blocked=${blocked:-unknown}); expected ready, dispatched, or a non-captain wait"
+}
+
 # Best-effort restoration removes a refused hold attempt's stamp while
 # preserving the prior body; the new origin has not been published yet.
 # tasks-axi cannot write an empty body, and a task that began empty carries no
@@ -1248,8 +1393,9 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 }
 
 command_hold() {
-  local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
+  local id=${1:-} title='' reason='' repo='' origin='' until='' allow_overlap='' allow_overlap_set=0 show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0 security_destructive=0
+  local prev_digest='' reason_digest='' overlap_list=''
   local -a choices=() choice_ids=()
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
@@ -1260,6 +1406,7 @@ command_hold() {
       --repo) shift; repo=${1:-} ;;
       --origin) shift; origin=${1:-} ;;
       --until) shift; until=${1:-} ;;
+      --allow-overlap) shift; allow_overlap=${1:-}; allow_overlap_set=1 ;;
       --security-destructive) security_destructive=1 ;;
       --choice)
         shift
@@ -1283,6 +1430,10 @@ command_hold() {
   fi
   validate_slug task-id "$id"
   [ -n "$reason" ] || fail "reason must not be empty"
+  if [ "$allow_overlap_set" = 1 ]; then
+    [ -n "$allow_overlap" ] || fail "--allow-overlap reason must not be empty"
+    validate_one_line allow-overlap "$allow_overlap"
+  fi
   case "$reason" in *"[security-destructive]"*) security_destructive=1 ;; esac
   # bin/fm-hold-reason-lib.sh owns the storage constraint and reversible encoding.
   stored_reason=$(fm_hold_reason_encode "$reason") || fail "could not encode the hold reason"
@@ -1300,6 +1451,7 @@ command_hold() {
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) : ;;
     *) fail "FM_CAPTAIN_HOLD_NOW must be a UTC YYYY-MM-DDTHH:MM:SSZ timestamp" ;;
   esac
+  validate_hold_text_dates "${hold_set%%T*}" "$reason" "$title" "$allow_overlap"
   acquire_task_control_lock "$id"
   require_tasks_axi
   if task_show "$id"; then
@@ -1311,10 +1463,23 @@ command_hold() {
     existing_held=$(show_field_value "$show" held)
     if [ "$existing_hold_kind" = captain ] && [ "$existing_held" = yes ]; then
       preserve_hold_set=1
+    else
+      prev_digest=$(recorded_hold_reason_digest "$(show_field "$show" body)" || true)
+      reason_digest=$(sha256_text "$reason")
+      if [ -n "$prev_digest" ] && [ "$prev_digest" = "$reason_digest" ]; then
+        fail "cannot re-hold $id with the same question; supply a new --reason"
+      fi
     fi
     if [ -n "$title" ]; then
       existing_title=$(show_field_value "$show" title)
       [ "$existing_title" = "$title" ] || fail "existing task $id has a different title"
+    fi
+    [ -n "$repo" ] || repo=$(show_field_value "$show" repo)
+    [ -n "$repo" ] || repo=firstmate
+    overlap_list=$(list_repo_open_captain_holds "$repo" "$id")
+    if [ -n "$overlap_list" ] && [ "$allow_overlap_set" = 0 ]; then
+      printf 'Open captain holds for repo %s:\n%s\n' "$repo" "$overlap_list" >&2
+      printf 'fm-captain-hold: warning: overlapping captain hold on %s for repo %s (pass --allow-overlap "<reason>" to record why)\n' "$id" "$repo" >&2
     fi
   else
     [ -n "$title" ] || fail "--title is required to create task $id"
@@ -1326,6 +1491,11 @@ command_hold() {
     fi
     [ -n "$repo" ] || repo=firstmate
     validate_one_line repo "$repo"
+    overlap_list=$(list_repo_open_captain_holds "$repo" "$id")
+    if [ -n "$overlap_list" ] && [ "$allow_overlap_set" = 0 ]; then
+      printf 'Open captain holds for repo %s:\n%s\n' "$repo" "$overlap_list" >&2
+      printf 'fm-captain-hold: warning: overlapping captain hold on %s for repo %s (pass --allow-overlap "<reason>" to record why)\n' "$id" "$repo" >&2
+    fi
     [ -z "$origin" ] || body=$(printf 'Origin: %s' "$origin")
     # tasks-axi add never passes --due. Beads due.required would refuse this
     # create, and captain holds have no due semantics, so waive it for this
@@ -1380,6 +1550,10 @@ command_hold() {
   publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
+  fi
+  if [ "$allow_overlap_set" = 1 ]; then
+    task_show_or_fail "$id" "task $id disappeared before recording overlap reason"
+    write_hold_overlap "$id" "$(show_field "$show" body)" "$allow_overlap"
   fi
   task_show_or_fail "$id" "task $id disappeared before recording choices"
   if [ "${#choices[@]}" -gt 0 ] || { [ "$preserve_hold_set" = 0 ] \
@@ -1705,17 +1879,26 @@ command_answer() {
         fail "could not close answered captain-held task $id"
       fi
       remove_interrupted_answer_stamp "$id"
+      if [ "$release" = 1 ]; then
+        task_show_or_fail "$id" "task $id disappeared after releasing"
+        verify_released_end_state "$id" "$show"
+      fi
       publish_parent_resolution_then_retire "$id" $((occurrence - 1)) "$outcome"
       printf '%s: %s\n' "$outcome" "$id"
       return 0
     fi
+    PREV_HOLD_REASON_DIGEST=$(hold_reason_digest_from_show "$show")
     write_resolution_record "$id" "$outcome" "$body"
+    PREV_HOLD_REASON_DIGEST=''
     if ! close_answered "$id" "$release"; then
       fail "could not close answered captain-held task $id"
     fi
     remove_interrupted_answer_stamp "$id"
     task_show "$id" || fail "task $id disappeared after closing"
     show=$TASK_SHOW_OUTPUT
+    if [ "$release" = 1 ]; then
+      verify_released_end_state "$id" "$show"
+    fi
     body_has_resolution_record "$(show_field "$show" body)" \
       || fail "captain-held task $id did not retain its durable resolution record"
     publish_parent_resolution_then_retire "$id" "$occurrence" "$outcome"
@@ -1731,6 +1914,8 @@ command_answer() {
     [ "$recorded_mode" = released ] && [ "$release" = 1 ] \
       || fail "task $id records this answer with mode ${recorded_mode:-unknown}; replay requires matching --release"
     remove_interrupted_answer_stamp "$id"
+    task_show_or_fail "$id" "task $id disappeared after releasing"
+    verify_released_end_state "$id" "$show"
     publish_parent_resolution_then_retire "$id" $((occurrence - 1)) released
     printf 'released: %s\n' "$id"
     return 0
@@ -2230,11 +2415,17 @@ Settlement policy: $(jq -r .on "$policy") -> $action"
       rm -f -- "$policy"
       fail "dropped the PR policy for $id: its question changed after the policy was declared; the hold stays open"
     fi
+    PREV_HOLD_REASON_DIGEST=$(hold_reason_digest_from_show "$show")
     write_resolution_record "$id" "$mode" "$body"
+    PREV_HOLD_REASON_DIGEST=''
   fi
   if [ "$action" = close ]; then close_answered "$id" 0
   else tasks_axi unhold "$id" >/dev/null; fi
   remove_interrupted_answer_stamp "$id"
+  if [ "$action" = release ]; then
+    task_show_or_fail "$id" "task $id disappeared after PR release"
+    verify_released_end_state "$id" "$show"
+  fi
   publish_parent_hold "$id" "$occurrence" resolved "PR $event: $url ($action)"
   [ "$PARENT_HOLD_PUBLISHED" = 1 ] || fail "could not publish PR settlement for $id"
   reconcile_request_retire "$id"
