@@ -1452,6 +1452,7 @@ github_actions_runs_normalize_json_files() {  # <head> <runs_file> <jobs_file> <
 }
 
 # GitHub's app id for GitHub Actions, the producer of every Actions job check run.
+# shellcheck disable=SC2034 # read by bin/fm-pr-merge.sh
 FM_PR_GITHUB_ACTIONS_APP_ID=15368
 
 # Reads the Actions workflow runs and jobs, and the commit statuses, at <head> into FM_PR_ACTIONS_CHECKS_JSON
