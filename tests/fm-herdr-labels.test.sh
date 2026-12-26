@@ -292,6 +292,51 @@ EOF
   pass "name normalization and fm_herdr_cleanup_title_token acceptance"
 }
 
+test_default_model_shows_the_harness() {
+  local plan_out
+  new_home default-model
+  add_task d1 ship /p/app w2 'working: go' default
+  printf 'harness=codex\n' >> "$HOME_DIR/state/d1.meta"
+  plan_out=$(labels plan)
+  assert_contains "$plan_out" "IDLE app · build · codex" "a task on its harness's default model is named by its harness"
+  pass "a default model shows the harness as the agent"
+}
+
+test_log_panes_and_pane_driven_states() {
+  local out
+  new_home log-panes
+  printf 'on\n' > "$HOME_DIR/config/herdr-labels"
+  add_task l-log ship /p/app w2 'paused: waiting'
+  add_task l-blk ship /p/app w3 'working: go'
+  mkdir -p "$HOME_DIR/data/l-log"
+  printf 'w2:p7\n' > "$HOME_DIR/data/l-log/deliver-tab"
+  printf 'w2:p8\tl-log\n' > "$HOME_DIR/data/l-log/nm-review-tab"
+  printf 'w2:p9\n' > "$HOME_DIR/data/l-log/nm-fix-tab"
+  cat > "$FAKE_DIR/tabs.json" <<'EOF'
+{"result":{"tabs":[
+  {"tab_id":"w2:t8","workspace_id":"w2","label":"review: l-log (gemini-4-neon-high)"},
+  {"tab_id":"w2:t9","workspace_id":"w2","label":"fix: l-log"}
+]}}
+EOF
+  cat > "$FAKE_DIR/panes.json" <<'EOF'
+{"result":{"panes":[
+  {"pane_id":"w2:p2","tab_id":"w2:t2","workspace_id":"w2","agent_status":"working"},
+  {"pane_id":"w2:p7","tab_id":"w2:t7","workspace_id":"w2","agent_status":"idle"},
+  {"pane_id":"w2:p8","tab_id":"w2:t8","workspace_id":"w2","agent_status":"idle"},
+  {"pane_id":"w2:p9","tab_id":"w2:t9","workspace_id":"w2","agent_status":"idle"},
+  {"pane_id":"w3:p2","tab_id":"w3:t2","workspace_id":"w3","agent_status":"blocked"}
+]}}
+EOF
+  labels sync
+  out=$(writes)
+  assert_contains "$out" "pane rename w2:p2 WORK app · build · hydrogen --session s1" "paused with a working pane is WORK"
+  assert_contains "$out" "pane rename w2:p7 WORK app · deliver --session s1" "deliver pane carries no agent"
+  assert_contains "$out" "pane rename w2:p8 WORK app · review · neon --session s1" "review pane names the model in its tab name"
+  assert_contains "$out" "pane rename w2:p9 WORK app · fix --session s1" "fix pane without a model leaves the agent off"
+  assert_contains "$out" "pane rename w3:p2 STUCK app · build · hydrogen --session s1" "a blocked pane is STUCK"
+  pass "log panes and pane-driven states are labelled"
+}
+
 test_second_pass_with_matching_values_makes_no_write() {
   new_home idempotent
   printf 'on\n' > "$HOME_DIR/config/herdr-labels"
@@ -403,13 +448,18 @@ test_watcher_poll_writes_label_and_beat_advances_while_herdr_hangs() {
     FM_CONFIG_OVERRIDE="$HOME_DIR/config" FM_DATA_OVERRIDE="$HOME_DIR/data" \
     PATH="$FAKEBIN:$PATH" FAKE_DIR="$FAKE_DIR" FAKE_HERDR_LOG="$FAKE_HERDR_LOG" \
     FM_HERDR_LABELS_TASKS_BIN="$FAKEBIN/fake-tasks" \
-    FAKE_HERDR_HANG=20 FM_HERDR_TASK_TIMEOUT=1 \
+    FAKE_HERDR_HANG=25 FM_HERDR_TASK_TIMEOUT=25 \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     "$ROOT/bin/fm-watch.sh" > "$FAKE_DIR/watcher.log" 2>&1 &
   watcher=$!
   beat1=$(stat -c %Y "$HOME_DIR/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$HOME_DIR/state/.last-watcher-beat")
-  sleep 2
-  beat2=$(stat -c %Y "$HOME_DIR/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$HOME_DIR/state/.last-watcher-beat")
+  deadline=$((SECONDS + 15))
+  beat2=$beat1
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    beat2=$(stat -c %Y "$HOME_DIR/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$HOME_DIR/state/.last-watcher-beat" || echo 0)
+    [ "$beat2" -gt "$beat1" ] && break
+    sleep 0.2
+  done
   FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" "$ROOT/bin/fm-watch-arm.sh" --stop >/dev/null 2>&1 || true
   wait "$watcher" || true
   [ "$beat2" -gt "$beat1" ] || fail "watcher beat stalled while herdr hung ($beat1 -> $beat2)"
@@ -421,6 +471,8 @@ test_nine_state_rules
 test_order_and_edge_cases
 test_back_with_builder_is_work_not_stuck
 test_names_and_cleanup_token_acceptance
+test_default_model_shows_the_harness
+test_log_panes_and_pane_driven_states
 test_second_pass_with_matching_values_makes_no_write
 test_failed_list_or_first_backlog_read_makes_no_write
 test_shared_space_foreign_token_foreign_pane_and_no_tab_rename

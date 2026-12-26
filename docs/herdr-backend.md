@@ -672,6 +672,7 @@ First match wins, top to bottom:
 - Review or fix pane: `<STATE> <project> · review · <agent>` (or `fix`, omitting agent when absent)
 
 Project comes from the `origin` remote URL without `.git`, falling back to the directory name.
+Agent is the recorded model, or the harness when the task runs its harness's default model.
 Control characters, `·`, `"`, and `\` are turned into spaces, `p:` becomes `p `, spaces are collapsed, and the finished space name is skipped if it does not contain `p:` exactly once.
 
 ### Sidebar colour block
