@@ -353,7 +353,14 @@ EOF
   out=$(writes)
   assert_contains "$out" "pane rename w2:p2 READY app · build · sonnet-5.5 --session s1" "done with a blocked pane is READY, sonnet-5-5 shown as sonnet-5.5"
   assert_contains "$out" "pane rename w3:p2 WAIT app · build · opus-5.6 --session s1" "paused with a blocked pane is WAIT"
-  pass "status verbs outrank a blocked pane"
+  new_home pane-precedence-missing
+  printf 'on\n' > "$HOME_DIR/config/herdr-labels"
+  add_task p-gone ship /p/app w4 'done: pushed def'
+  add_v2_journal p-gone w4
+  printf '{"result":{"workspaces":[{"workspace_id":"w4","label":"└ p-gone · p:%s"}]}}\n' "$TOKEN_A" > "$FAKE_DIR/workspaces.json"
+  labels sync
+  assert_contains "$(writes)" "workspace rename w4 └ READY app · p-gone · hydrogen · p:$TOKEN_A" "done with a missing pane is READY"
+  pass "status verbs outrank a blocked or missing pane"
 }
 
 test_second_pass_with_matching_values_makes_no_write() {
