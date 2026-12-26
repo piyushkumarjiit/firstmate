@@ -115,6 +115,7 @@ label_state() {  # <task-id> <kind> <pane agent_status | missing | unread>
   line=$(status_current_line "$STATE/$id.status" "$kind" 2>/dev/null) || line=
   verb=$(status_line_verb "$line" 2>/dev/null) || verb=
   note=$(status_line_note "$line" 2>/dev/null) || note=
+  # shellcheck disable=SC2071  # Lexical YYYY-MM-DD comparison, not numeric.
   if [ "$BL_HELD/$BL_HOLD_KIND" = yes/captain ] \
     && { [ "$BL_HOLD_UNTIL" = - ] || [ ! "$BL_HOLD_UNTIL" \> "$(date -u +%Y-%m-%d)" ]; }; then
     echo YOU; return
