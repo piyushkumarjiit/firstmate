@@ -292,6 +292,29 @@ EOF
   pass "name normalization and fm_herdr_cleanup_title_token acceptance"
 }
 
+test_title_keeps_words_that_only_start_with_the_project() {
+  local plan_out
+  new_home title-boundary
+  add_task b1 ship /p/app w2 'working: go'
+  add_task b2 ship /p/app w3 'working: go'
+  add_task b3 ship /p/app w4 'working: go'
+  add_task b4 ship /p/web w5 'working: go'
+  cat > "$FAKE_DIR/backlog.toon" <<'EOF'
+count: 4 of 4 total
+tasks[4]{id,state,kind,repo,title,hold_kind,hold_until,held}:
+  b1,in_flight,ship,app,"Apply retry to sync","-","-",no
+  b2,in_flight,ship,app,"Apple: fix","-","-",no
+  b3,in_flight,ship,app,"app fix login","-","-",no
+  b4,in_flight,ship,web,"Webhook retries","-","-",no
+EOF
+  plan_out=$(labels plan)
+  assert_contains "$plan_out" "└ IDLE app · Apply retry to sync · hydrogen · p:<token>" "app does not strip Apply"
+  assert_contains "$plan_out" "└ IDLE app · Apple: fix · hydrogen · p:<token>" "app does not strip Apple:"
+  assert_contains "$plan_out" "└ IDLE app · fix login · hydrogen · p:<token>" "app followed by a space is stripped"
+  assert_contains "$plan_out" "└ IDLE web · Webhook retries · hydrogen · p:<token>" "web does not strip Webhook"
+  pass "title keeps words that only start with the project name"
+}
+
 test_default_model_shows_the_harness() {
   local plan_out
   new_home default-model
@@ -497,6 +520,7 @@ test_nine_state_rules
 test_order_and_edge_cases
 test_back_with_builder_is_work_not_stuck
 test_names_and_cleanup_token_acceptance
+test_title_keeps_words_that_only_start_with_the_project
 test_default_model_shows_the_harness
 test_log_panes_and_pane_driven_states
 test_status_verbs_outrank_a_blocked_or_missing_pane

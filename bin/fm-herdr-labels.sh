@@ -89,8 +89,7 @@ label_title() {  # <task-id> <project> <backlog-title>
   low=$(lower "$t")
   proj=$(lower "$2")
   case "$low" in
-    "$proj"*)
-      case "${low%%: *}" in "$low") t=${t:${#proj}} ;; *) t=${t#*: } ;; esac ;;
+    "$proj"|"$proj "*|"$proj:"*) t=${t:${#proj}}; t=${t#:}; t=${t# } ;;
   esac
   t=$(clean_part "$t")
   t=${t:0:48}
