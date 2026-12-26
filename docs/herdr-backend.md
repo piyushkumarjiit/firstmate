@@ -408,7 +408,7 @@ The replacement is allowed only when all of these agree:
 - The session.
 - The metadata endpoint.
 - The unique token match.
-- The workspace shape and labels.
+- The workspace shape and labels; a projected space renamed within the `└ <name> · p:<token>` grammar, as [Pane labels](#pane-labels) does, still matches on its own token.
 - The parent identity and placement.
 - The non-target focus snapshot.
 
@@ -422,7 +422,7 @@ These cases fall back flat without mutating the old projection when duplicate-ag
 - Version 1 journals.
 - Dead or missing panes.
 - Duplicate or absent tokens.
-- Renamed or detached spaces.
+- Spaces renamed outside that grammar, or detached spaces.
 - Cross-home mismatches.
 - Inconsistent endpoint bindings.
 - Active target tabs.
@@ -440,7 +440,7 @@ Discovery starts from the exact current `└ <concise-task> · p:<22-character-t
 A candidate must meet all of these conditions:
 
 - The title must contain exactly one token occurrence across the named-session snapshot.
-- The title must equal the title derived from exactly one valid presentation journal in this home's own `state/`.
+- The title's token must equal the projection token of exactly one valid presentation journal in this home's own `state/`, with `p:` appearing only before that token; the text before the token is not compared, so a [Pane labels](#pane-labels) rename keeps the child eligible.
 - A version 2 journal additionally must bind this exact physical home, named session, workspace, tab, and pane.
 - The task's ordinary metadata must be absent.
 - The candidate must have exactly one tab and exactly one pane.
