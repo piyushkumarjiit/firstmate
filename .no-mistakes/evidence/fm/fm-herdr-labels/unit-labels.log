@@ -1,0 +1,24 @@
+ok - absent or off setting makes no Herdr call
+ok - all nine state rules classify accurately
+ok - state precedence and edge cases match spec
+ok - task back with builder after delivery is WORK, not STUCK
+ok - name normalization and fm_herdr_cleanup_title_token acceptance
+ok - title keeps words that only start with the project name
+ok - a default model shows the harness as the agent
+ok - log panes and pane-driven states are labelled
+ok - status verbs outrank a blocked or missing pane
+ok - matching live values make no write call
+ok - failed list or first backlog read makes no write call
+ok - shared spaces, foreign tokens, foreign panes, and tab names stay untouched
+ok - hanging herdr exits 0 inside limit and lock skips concurrent pass
+stat: cannot read file system information for '%m': No such file or directory
+stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
+stat: cannot read file system information for '%m': No such file or directory
+stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
+stat: cannot read file system information for '%m': No such file or directory
+stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
+stat: cannot read file system information for '%m': No such file or directory
+stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
+stat: cannot read file system information for '%m': No such file or directory
+stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
+ok - watcher poll writes label and beat advances while herdr hangs

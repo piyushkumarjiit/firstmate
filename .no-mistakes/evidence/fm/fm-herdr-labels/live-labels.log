@@ -1,0 +1,7 @@
+ok - step 1: '└ YOU project · own, quoted task · sh · p:8U4egeC_sR7FTPk3oyFqrA' | fm_line 'sh · own, quoted task' | panes 'YOU project · build · sh', 'WAIT project · build · sh'
+ok - step 2: second sync made 3 list calls, no write, and every value is unchanged
+ok - step 3: restart kept the space name and pane labels; fm_line was 'absent' and sync restored 'sh · own, quoted task'
+ok - step 6: attached viewer drew YOU in #f38ba8 and WAIT in #9399b2
+ok - step 4: renamed task stayed in its own space w2: recovery moved pane w2:p2 to w2:p3, relaunch used w2:p3
+ok - step 5: cleanup removed space w2 ("code":"workspace_not_found"), retired its journal, and kept the other 2 spaces
+Herdr 0.9.5 lab fm-lab-fm-lbls-1282835-23746: ALL-PASS

@@ -1,0 +1,8 @@
+$ fm-herdr-labels.sh plan  (disposable FM_HOME, stub task list)
+a1	IDLE	└ IDLE app · Apply retry to sync · opus-5.5 · p:<token>	IDLE app · build · opus-5.5
+a2	IDLE	└ IDLE web · Webhook retries · sonnet-5.6 · p:<token>	IDLE web · build · sonnet-5.6
+a3	READY	└ READY app · fix login · neon · p:<token>	READY app · build · neon
+a4	YOU	└ YOU app · Apple: fix · haiku-5.5 · p:<token>	YOU app · build · haiku-5.5
+exit=0
+$ fm-herdr-labels.sh sync with config/herdr-labels absent
+exit=0
