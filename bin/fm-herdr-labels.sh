@@ -99,7 +99,7 @@ label_title() {  # <task-id> <project> <backlog-title>
 
 normalize_agent() {  # <model-or-harness>
   clean_part "${1##*/}" | sed -E -e 's/^gemini-[0-9.]+-//' -e 's/-(minimal|low|medium|high|xhigh)$//' \
-    -e '/^claude-/{s///;s/-5-6$/-5.6/;}' -e 's/^(.{12}).*/\1/' -e 's/ $//'
+    -e '/^claude-/{s///;s/-([0-9]+)-([0-9]+)$/-\1.\2/;}' -e 's/^(.{12}).*/\1/' -e 's/ $//'
 }
 
 # fm-spawn records model=default when the harness chooses its own model.

@@ -337,6 +337,25 @@ EOF
   pass "log panes and pane-driven states are labelled"
 }
 
+test_status_verbs_outrank_a_blocked_or_missing_pane() {
+  local out
+  new_home pane-precedence
+  printf 'on\n' > "$HOME_DIR/config/herdr-labels"
+  add_task p-done ship /p/app w2 'done: pushed abc' 'claude-sonnet-5-5'
+  add_task p-wait ship /p/app w3 'paused: waiting' 'claude-opus-5-6'
+  cat > "$FAKE_DIR/panes.json" <<'EOF'
+{"result":{"panes":[
+  {"pane_id":"w2:p2","tab_id":"w2:t2","workspace_id":"w2","agent_status":"blocked"},
+  {"pane_id":"w3:p2","tab_id":"w3:t2","workspace_id":"w3","agent_status":"blocked"}
+]}}
+EOF
+  labels sync
+  out=$(writes)
+  assert_contains "$out" "pane rename w2:p2 READY app · build · sonnet-5.5 --session s1" "done with a blocked pane is READY, sonnet-5-5 shown as sonnet-5.5"
+  assert_contains "$out" "pane rename w3:p2 WAIT app · build · opus-5.6 --session s1" "paused with a blocked pane is WAIT"
+  pass "status verbs outrank a blocked pane"
+}
+
 test_second_pass_with_matching_values_makes_no_write() {
   new_home idempotent
   printf 'on\n' > "$HOME_DIR/config/herdr-labels"
@@ -473,6 +492,7 @@ test_back_with_builder_is_work_not_stuck
 test_names_and_cleanup_token_acceptance
 test_default_model_shows_the_harness
 test_log_panes_and_pane_driven_states
+test_status_verbs_outrank_a_blocked_or_missing_pane
 test_second_pass_with_matching_values_makes_no_write
 test_failed_list_or_first_backlog_read_makes_no_write
 test_shared_space_foreign_token_foreign_pane_and_no_tab_rename

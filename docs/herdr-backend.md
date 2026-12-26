@@ -657,10 +657,11 @@ First match wins, top to bottom:
 | --- | --- | --- |
 | `YOU` | red, bold | Backlog row has `held=yes` and `hold_kind=captain` with `hold_until` `-` or not after today (UTC), or status verb is `captain-held` |
 | `VERIFY` | blue | A live `fm-deliver.sh <id> run` or `respond` process is running |
-| `STUCK` | mauve, bold | Status verb is `blocked` or `failed`, or (when pane list is read) the pane is missing or `agent_status` is `blocked` |
+| `STUCK` | mauve, bold | Status verb is `blocked` or `failed` |
 | `READY` | teal | `kind=scout` with `verb=done` and not held, or `verb=done` after excluding `WAIT` conditions |
 | `WAIT` | grey | `needs-decision`, `paused` when not `working`, any `held=yes`, `done: committed*`, or `done` with `https://` without `checks green` |
 | `WORK` | yellow | Pane `agent_status` is `working` |
+| `STUCK` | mauve, bold | When pane list is read, the pane is missing or `agent_status` is `blocked` |
 | `IDLE` | peach | Everything else |
 
 ### Name formats
