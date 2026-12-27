@@ -269,6 +269,19 @@ fm_herdr_session_cleanup >/dev/null 2>&1
 [ ! -e "$FM_STATE_OVERRIDE/$ID.herdr-presentation" ] || fail "matching v2 cleanup kept the journal"
 [ "$(wc -l < "$CLOSE_LOG" | tr -d ' ')" = 1 ] || fail "matching v2 cleanup did not close exactly once"
 pass "v2 cleanup requires and accepts the exact journal endpoint binding"
+
+reset_fixture
+write_v2 "$FM_HOME" "$WS" "$TAB" "$PANE"
+printf '%s\n' "└ WAIT baymap · store · opus-5.6 · p:$TOKEN" > "$FIXTURE_DIR/title"
+fm_herdr_session_cleanup >/dev/null 2>&1 || fail "renamed cleanup failed"
+[ "$(wc -l < "$CLOSE_LOG" | tr -d ' ')" = 1 ] || fail "renamed title was not cleaned up"
+pass "renamed title with matching token is cleaned up"
+
+reset_fixture
+write_v2 "$FM_HOME" "$WS" "$TAB" "$PANE"
+OTHER_TOKEN='ZyXwVuTsRqPoNmLkJiHgFe'
+printf '%s\n' "└ WAIT baymap · store · opus-5.6 · p:$OTHER_TOKEN" > "$FIXTURE_DIR/title"
+assert_preserved "renamed title with another token"
 reset_fixture; : > "$FM_STATE_OVERRIDE/$ID.meta"; assert_preserved "current task metadata"
 reset_fixture; printf 'live\n' > "$FIXTURE_DIR/agent"; assert_preserved "registered agent"
 reset_fixture; printf 'unknown\n' > "$FIXTURE_DIR/agent"; assert_preserved "unknown agent"

@@ -6920,3 +6920,37 @@ test_wait_transition_clean_timeout_returns_1
 test_canonical_socket_path_folds_a_windows_drive_letter_spelling
 test_canonical_socket_path_refuses_a_failed_cygpath
 test_canonical_socket_path_refuses_empty_cygpath_output
+
+test_live_binding_matches_renamed_space_rules() {
+  local dir resp fb tok_a tok_b
+  dir="$TMP_ROOT/live-binding-renamed"
+  mkdir -p "$dir/responses"
+  tok_a='AbCdEfGhIjKlMnOpQrStUv'
+  tok_b='ZyXwVuTsRqPoNmLkJiHgFe'
+  fb=$(make_herdr_fakebin "$dir")
+
+  run_match() {
+    local ws_label=$1 tab_label=$2 token=$3
+    printf '{"result":{"workspaces":[{"workspace_id":"w1","label":"firstmate"},{"workspace_id":"w2","label":"%s"}]}}\n' "$ws_label" > "$dir/responses/1.out"
+    printf '{"result":{"tabs":[{"tab_id":"w2:t2","label":"%s"}]}}\n' "$tab_label" > "$dir/responses/2.out"
+    printf '{"result":{"panes":[{"pane_id":"w2:p2","tab_id":"w2:t2"}]}}\n' > "$dir/responses/3.out"
+    : > "$dir/log"
+    PATH="$fb:$PATH" FM_HERDR_LOG="$dir/log" FM_HERDR_RESPONSES="$dir/responses" \
+      bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_projection_live_binding_matches fmtest "$1" w2 w2:t2 w2:p2 w1 firstmate "└ t1 · p:$2" fm-t1' \
+      "$ROOT" "$token" "$tok_a"
+  }
+
+  run_match "└ WORK app · t1 · hydrogen · p:$tok_a" "fm-t1" "$tok_a" \
+    || fail "renamed space with right token and ids did not match"
+  if run_match "└ WORK app · t1 · hydrogen · p:$tok_b" "fm-t1" "$tok_a"; then
+    fail "renamed space with wrong token matched"
+  fi
+  if run_match "WORK app · t1 · hydrogen · p:$tok_a" "fm-t1" "$tok_a"; then
+    fail "renamed space without └  prefix matched"
+  fi
+  if run_match "└ WORK app · t1 · hydrogen · p:$tok_a" "renamed-tab" "$tok_a"; then
+    fail "renamed builder tab matched"
+  fi
+  pass "live binding matches renamed space with exact token and rejects wrong token, missing prefix, or renamed tab"
+}
+test_live_binding_matches_renamed_space_rules

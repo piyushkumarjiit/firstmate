@@ -4342,6 +4342,22 @@ lane_capacity_publish_detached() {
   LANE_CAPACITY_PID=$!
 }
 
+# Opt-in Herdr pane and space labels (docs/herdr-backend.md "Pane labels"):
+# display-only, detached so a slow Herdr call never stalls the watcher beat.
+HERDR_LABELS_PID=
+herdr_labels_sync_detached() {
+  if [ -n "$HERDR_LABELS_PID" ]; then
+    if kill -0 "$HERDR_LABELS_PID" 2>/dev/null; then
+      return 0
+    fi
+    wait "$HERDR_LABELS_PID" 2>/dev/null || true
+    HERDR_LABELS_PID=
+  fi
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG FM_DATA_OVERRIDE=$DATA \
+    "$SCRIPT_DIR/fm-herdr-labels.sh" sync </dev/null >/dev/null 2>&1 &
+  HERDR_LABELS_PID=$!
+}
+
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
 
 # A merged poll may have queued its terminal wake and then lost the process
@@ -4482,6 +4498,9 @@ while :; do
   # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups"):
   # display-only tags and agents view, never a wake. Off costs one file test.
   [ ! -e "$CONFIG/herdr-project-groups" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync || true
+  # Opt-in Herdr pane and space labels (docs/herdr-backend.md "Pane labels"):
+  # display-only, detached so a slow Herdr call never stalls the watcher beat.
+  [ ! -e "$CONFIG/herdr-labels" ] || herdr_labels_sync_detached
   # Opt-in Rex attention marks, validation progress, and tint (docs/rex-backend.md
   # "Attention marks"): display and desktop notification only, never a wake.
   # Off (no config file and no cached record) costs two file tests and a glob.
