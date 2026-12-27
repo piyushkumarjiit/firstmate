@@ -11,14 +11,4 @@ ok - matching live values make no write call
 ok - failed list or first backlog read makes no write call
 ok - shared spaces, foreign tokens, foreign panes, and tab names stay untouched
 ok - hanging herdr exits 0 inside limit and lock skips concurrent pass
-stat: cannot read file system information for '%m': No such file or directory
-stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
-stat: cannot read file system information for '%m': No such file or directory
-stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
-stat: cannot read file system information for '%m': No such file or directory
-stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
-stat: cannot read file system information for '%m': No such file or directory
-stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
-stat: cannot read file system information for '%m': No such file or directory
-stat: cannot read file system information for '/tmp/fm-herdr-labels.YUB3KJ/watcher-hang/home/state/.last-watcher-beat': No such file or directory
 ok - watcher poll writes label and beat advances while herdr hangs

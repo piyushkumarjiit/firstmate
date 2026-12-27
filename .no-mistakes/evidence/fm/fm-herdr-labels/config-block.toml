@@ -1,0 +1,30 @@
+[ui]
+sidebar_width = 36
+
+[ui.sidebar.spaces]
+rows = [
+  ["state_icon", { token = "workspace", rules = [
+    { starts_with = "└ YOU ", fg = "#f38ba8", bold = true },
+    { starts_with = "└ STUCK ", fg = "#cba6f7", bold = true },
+    { starts_with = "└ VERIFY ", fg = "#89b4fa" },
+    { starts_with = "└ WORK ", fg = "#f9e2af" },
+    { starts_with = "└ WAIT ", fg = "#9399b2" },
+    { starts_with = "└ READY ", fg = "#94e2d5" },
+    { starts_with = "└ IDLE ", fg = "#fab387" }
+  ] }],
+  ["$fm_line"],
+]
+
+[ui.sidebar.agents]
+rows = [
+  ["state_icon", { token = "pane", rules = [
+    { starts_with = "YOU ", fg = "#f38ba8", bold = true },
+    { starts_with = "STUCK ", fg = "#cba6f7", bold = true },
+    { starts_with = "VERIFY ", fg = "#89b4fa" },
+    { starts_with = "WORK ", fg = "#f9e2af" },
+    { starts_with = "WAIT ", fg = "#9399b2" },
+    { starts_with = "READY ", fg = "#94e2d5" },
+    { starts_with = "IDLE ", fg = "#fab387" }
+  ] }],
+  ["agent", "workspace"],
+]
