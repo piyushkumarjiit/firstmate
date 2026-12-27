@@ -32,6 +32,10 @@ if [ -n "${FAKE_HERDR_HANG:-}" ]; then
 fi
 case "$1 ${2:-}" in
   "workspace list")
+    if [ -n "${FAKE_HERDR_WS_LIST_HANG:-}" ]; then
+      sleep "$FAKE_HERDR_WS_LIST_HANG"
+      printf 'herdr-done\x1fworkspace\x1flist\n' >> "$FAKE_HERDR_LOG"
+    fi
     [ -z "${FAKE_WS_FAIL:-}" ] || exit 1
     cat "$FAKE_DIR/workspaces.json"
     ;;
@@ -42,6 +46,12 @@ case "$1 ${2:-}" in
   "pane list")
     [ -z "${FAKE_PANE_FAIL:-}" ] || exit 1
     cat "$FAKE_DIR/panes.json"
+    ;;
+  "pane get")
+    printf '{"result":{"pane":{"pane_id":"%s","tab_id":"w2:t2","workspace_id":"w2","agent_status":"working"}}}\n' "${3:-w2:p2}"
+    ;;
+  "status --json")
+    printf '{"client":{"version":"0.9.5","protocol":22},"server":{"running":true}}\n'
     ;;
   "workspace rename"|"workspace report-metadata"|"pane rename")
     ;;
@@ -459,7 +469,7 @@ test_hanging_herdr_exits_0_and_lock_skips_second_pass() {
 }
 
 test_watcher_poll_writes_label_and_beat_advances_while_herdr_hangs() {
-  local watcher status deadline beat1 beat2
+  local watcher status deadline beat1
   new_home watcher
   printf 'on\n' > "$HOME_DIR/config/herdr-labels"
   printf '%s\n' "$$" > "$HOME_DIR/state/.lock"
@@ -487,31 +497,51 @@ test_watcher_poll_writes_label_and_beat_advances_while_herdr_hangs() {
   assert_contains "$(writes)" "pane rename w2:p2 WORK app · build · hydrogen" "watcher poll wrote pane label"
 
   # Beat keeps advancing while herdr hangs
+  local advances=0 prev_beat cur_beat
   new_home watcher-hang
   printf 'on\n' > "$HOME_DIR/config/herdr-labels"
   printf '%s\n' "$$" > "$HOME_DIR/state/.lock"
   touch "$HOME_DIR/state/.last-watcher-beat"
-  add_task web-run ship /p/app w2 'working: go'
+  add_task web-run ship /p/app w2
   fm_test_track_watcher_state "$HOME_DIR/state"
   env FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" \
     FM_CONFIG_OVERRIDE="$HOME_DIR/config" FM_DATA_OVERRIDE="$HOME_DIR/data" \
     PATH="$FAKEBIN:$PATH" FAKE_DIR="$FAKE_DIR" FAKE_HERDR_LOG="$FAKE_HERDR_LOG" \
     FM_HERDR_LABELS_TASKS_BIN="$FAKEBIN/fake-tasks" \
-    FAKE_HERDR_HANG=25 FM_HERDR_TASK_TIMEOUT=25 \
+    FAKE_HERDR_WS_LIST_HANG=25 FM_HERDR_TASK_TIMEOUT=25 \
     FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     "$ROOT/bin/fm-watch.sh" > "$FAKE_DIR/watcher.log" 2>&1 &
   watcher=$!
-  beat1=$(stat -c %Y "$HOME_DIR/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$HOME_DIR/state/.last-watcher-beat")
   deadline=$((SECONDS + 15))
-  beat2=$beat1
+  while [ "$SECONDS" -lt "$deadline" ] && kill -0 "$watcher" 2>/dev/null; do
+    if grep -a -q "^herdr"$'\x1f'"workspace"$'\x1f'"list" "$FAKE_HERDR_LOG" 2>/dev/null; then
+      break
+    fi
+    sleep 0.1
+  done
+  grep -a -q "^herdr"$'\x1f'"workspace"$'\x1f'"list" "$FAKE_HERDR_LOG" 2>/dev/null \
+    || fail "label pass never started workspace list"
+  beat1=$(stat -c %Y "$HOME_DIR/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$HOME_DIR/state/.last-watcher-beat")
+  prev_beat=$beat1
+  deadline=$((SECONDS + 15))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    beat2=$(stat -c %Y "$HOME_DIR/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$HOME_DIR/state/.last-watcher-beat" || echo 0)
-    [ "$beat2" -gt "$beat1" ] && break
+    cur_beat=$(stat -c %Y "$HOME_DIR/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$HOME_DIR/state/.last-watcher-beat" || echo 0)
+    if [ "$cur_beat" -gt "$prev_beat" ]; then
+      if grep -a -q "^herdr-done"$'\x1f'"workspace"$'\x1f'"list" "$FAKE_HERDR_LOG" 2>/dev/null; then
+        fail "hanging workspace list already finished before beat advanced twice"
+      fi
+      advances=$((advances + 1))
+      prev_beat=$cur_beat
+      [ "$advances" -ge 2 ] && break
+    fi
     sleep 0.2
   done
+  if grep -a -q "^herdr-done"$'\x1f'"workspace"$'\x1f'"list" "$FAKE_HERDR_LOG" 2>/dev/null; then
+    fail "hanging workspace list finished while checking watcher beat"
+  fi
   FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" "$ROOT/bin/fm-watch-arm.sh" --stop >/dev/null 2>&1 || true
   wait "$watcher" || true
-  [ "$beat2" -gt "$beat1" ] || fail "watcher beat stalled while herdr hung ($beat1 -> $beat2)"
+  [ "$advances" -ge 2 ] || fail "watcher beat stalled while herdr hung ($beat1 -> $prev_beat, advances=$advances)"
   pass "watcher poll writes label and beat advances while herdr hangs"
 }
 
