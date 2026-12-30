@@ -145,6 +145,21 @@ test_agy_unproven_done_stays_unknown() {
   pass "an unproven agy done stays unknown and names the refusal"
 }
 
+test_agy_direct_pr_done_stays_unknown() {
+  local d out
+  d=$(setup_local_only_case agy-pr agypr agy 'done: ready in branch fm/agypr')
+  fm_write_meta "$d/state/agypr.meta" "window=fm:fm-agypr" "worktree=$d/wt" "project=$d/wt" \
+    "kind=ship" "mode=direct-PR" "harness=agy"
+  out=$(run_crew_state "$d" agypr)
+  assert_contains "$out" "state: unknown" "an agy direct-PR done must keep the unknown pane reading"
+  assert_contains "$out" "source: pane" "an agy direct-PR done keeps the pane source"
+  assert_not_contains "$out" "done claim refused" "an agy direct-PR done is not judged by the gate"
+  assert_not_contains "$out" "work resumed after done" "an agy direct-PR done is not judged at all"
+  ! grep -q '^local_done_head=' "$d/state/agypr.meta" \
+    || fail "an agy direct-PR done must not latch a head"
+  pass "an agy ship outside local-only mode keeps the unknown pane reading"
+}
+
 test_codex_behaviour_unchanged() {
   local d sha out
   d=$(setup_local_only_case codex-off codexoff codex 'done: ready in branch fm/codexoff')
@@ -171,6 +186,7 @@ test_agy_local_only_done_latches_head_without_switch
 test_agy_dirty_worktree_after_done_stays_unknown
 test_agy_later_status_line_after_done_stays_unknown
 test_agy_unproven_done_stays_unknown
+test_agy_direct_pr_done_stays_unknown
 test_codex_behaviour_unchanged
 
 echo "all fm-agy-done-latch tests passed"

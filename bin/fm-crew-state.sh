@@ -223,8 +223,8 @@
 #      proven historical head, or kind=scout): fall back to the recorded
 #      backend's pane busy state, then the resolved status declaration
 #      when its verb maps to a recognized run-state. Decision-only events such as
-#      `resolved` never become current state or detail. An agy pane
-#      (`unknown agy-regex`) unconditionally, and a Codex pane
+#      `resolved` never become current state or detail. A local-only agy ship
+#      pane (`unknown agy-regex`) unconditionally, and a Codex pane
 #      (`unknown codex-unverified`) when config/done-head-latch is set, stay
 #      unknown except that a ship `done:` the named-head gate accepts reads
 #      done from the status log and latches a local-only head.
@@ -239,7 +239,7 @@
 #      capture as gone. The fallback's own comment owns the per-verdict rules.
 #
 # Read-only apart from bin/fm-dod-lib.sh's local-only done-head latch, which
-# runs for an agy pane (`unknown agy-regex`) unconditionally and for a Codex
+# runs for a local-only agy ship pane (`unknown agy-regex`) unconditionally and for a Codex
 # pane (`unknown codex-unverified`) when config/done-head-latch is set. Always
 # exits 0 on a successful read regardless of state; exit 2 only on a usage
 # error (no id).
@@ -1722,8 +1722,9 @@ if [ "$KIND" != secondmate ]; then
     idle) ;;
     *)
       # An agy pane can never read idle (bin/fm-busy-lib.sh only ever returns
-      # busy or unknown agy-regex), so it enters the guarded done-head latch
-      # unconditionally; Codex (unknown codex-unverified) stays opt-in behind
+      # busy or unknown agy-regex), so a local-only agy ship enters the guarded
+      # done-head latch unconditionally; other agy modes keep the unknown pane
+      # reading. Codex (unknown codex-unverified) stays opt-in behind
       # config/done-head-latch (docs/configuration.md). A ship done: needs no
       # pane verdict: the named-head gate proves it on its own and latches a
       # local-only head. Only a claim that gate proves reads done, naming the
@@ -1731,7 +1732,8 @@ if [ "$KIND" != secondmate ]; then
       # The pane cannot show a worker that resumed after done:, so the claim
       # is judged only while the worktree is clean and the done: line is
       # still the log's last line; otherwise nothing is gated or latched.
-      if { [ "$BUSY_VERDICT" = "unknown agy-regex" ] \
+      if { { [ "$BUSY_VERDICT" = "unknown agy-regex" ] \
+          && [ "$(meta_value mode)" = local-only ]; } \
         || { [ "$BUSY_VERDICT" = "unknown codex-unverified" ] \
           && [ -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/done-head-latch" ]; }; } \
         && fm_dod_should_gate_ship_done "$KIND" "$(meta_value mode)" "$LOG_LINE"; then
