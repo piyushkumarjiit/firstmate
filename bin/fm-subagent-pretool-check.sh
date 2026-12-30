@@ -141,6 +141,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+PAYLOAD=""
 if [ "$TOOL_SET" -eq 0 ]; then
   PAYLOAD=$(cat 2>/dev/null || true)
   [ -n "$PAYLOAD" ] || exit 0
@@ -149,6 +150,15 @@ if [ "$TOOL_SET" -eq 0 ]; then
 fi
 
 [ -n "$TOOL" ] || exit 0
+
+if [ "$TOOL" = "AskUserQuestion" ]; then
+  SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || exit 0
+  if [ -x "$SCRIPT_DIR/fm-askuser-pretool-check.sh" ]; then
+    printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-askuser-pretool-check.sh"
+    exit $?
+  fi
+  exit 0
+fi
 
 LC_ALL=C NORMALIZED=$(printf '%s' "$TOOL" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
 

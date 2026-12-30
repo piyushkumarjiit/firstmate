@@ -518,6 +518,7 @@ Stand-in mode (`/standin`) keeps the main firstmate session awake and leading wi
 `config/standin.json` is a home-local, gitignored JSON file.
 When the file is absent, stand-in mode is unconfigured and `bin/fm-standin.sh enter` refuses to start.
 Stand-in mode is mutually exclusive with away and quiet mode: `bin/fm-standin.sh enter` exits `3` while `state/.afk` or away `state/.afk-contract` is active, and `bin/fm-afk-launch.sh enter` exits `3` while `state/.standin` is present.
+While stand-in or away mode is active, a Claude primary's `AskUserQuestion` picker is denied by `bin/fm-askuser-pretool-check.sh` (invoked through `bin/fm-subagent-pretool-check.sh`), so a question goes out as plain text and the turn keeps going.
 
 ```json
 {
