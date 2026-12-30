@@ -1,0 +1,5 @@
+== BASELINE (base commit 0715be0d, before this change): same naveen refusal
+--- launcher exit=1 elapsed=1.113747949s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 0

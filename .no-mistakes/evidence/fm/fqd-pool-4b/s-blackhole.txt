@@ -1,0 +1,5 @@
+== FQD ingest black-holes on fresh fixture (accepts TCP, never answers)
+--- launcher exit=1 elapsed=4.002057870s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 0

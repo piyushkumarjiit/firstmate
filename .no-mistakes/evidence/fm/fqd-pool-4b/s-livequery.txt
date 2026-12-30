@@ -1,0 +1,8 @@
+--- launcher exit=0 elapsed=2.052917389s
+--- launcher stderr (tail):
+    [fm-agy-pool] Notice: model catalog fetch for 'naveen' failed or returned no models (exit 1); catalog is uncertain (keeping any prior cache).
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'gpro2' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 1
+    {"path":"/api/local/quota","user":"naveen","host":"nm-lab-host","status":"needs_verification","actionUrl":"https://accounts.google.com/v3/signin/continue?plt=AKliveTOKEN","errorMessage":"Error: Eligibility check failed Please verify your account to continue. https://accounts.google.com/v3/signin/continue?plt=AKliveTOKEN"}
+--- worker stdout: worker ran as gpro2
+--- leftover live-err temp buffers: 0

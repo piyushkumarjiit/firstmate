@@ -1,0 +1,5 @@
+--- launcher exit=1 elapsed=1.238055431s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 1
+    {"path":"/api/local/quota","user":"naveen","host":"nm-lab-host","status":"needs_verification","actionUrl":"https://accounts.google.com/v3/signin/continue?plt=AKsyntheticTOKEN","errorMessage":"Error: Eligibility check failed Alternatively, try signing in with another account. Please verify your account to continue. https://accounts.google.com/v3/signin/continue?plt=AKsyntheticTOKEN"}

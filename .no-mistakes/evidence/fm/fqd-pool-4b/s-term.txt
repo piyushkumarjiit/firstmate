@@ -1,0 +1,7 @@
+--- sending SIGTERM to launcher pid 2485944 (pane closed)
+--- launcher exit=143 elapsed=n/as
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+    Terminated
+--- FQD ingest POSTs received: 1
+    {"path":"/api/local/quota","user":"naveen","host":"nm-lab-host","status":"needs_verification","actionUrl":"https://accounts.google.com/v3/signin/continue?plt=AKtermTOKEN","errorMessage":"Error: VALIDATION_REQUIRED https://accounts.google.com/v3/signin/continue?plt=AKtermTOKEN"}

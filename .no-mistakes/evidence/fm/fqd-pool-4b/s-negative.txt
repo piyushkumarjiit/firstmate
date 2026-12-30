@@ -1,0 +1,15 @@
+== 4a generic worker failure (not a refusal)
+--- launcher exit=1 elapsed=1.523406898s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 0
+== 4b long run whose output merely quotes the refusal then continues (FM_AGY_SHORT_FAIL_SEC=0)
+--- launcher exit=1 elapsed=11.219518852s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 0
+== 4c successful non-interactive run (exit 0)
+--- launcher exit=0 elapsed=11.530307121s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 0

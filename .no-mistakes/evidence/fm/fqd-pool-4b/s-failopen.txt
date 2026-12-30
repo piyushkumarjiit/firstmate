@@ -1,0 +1,10 @@
+== 5a FQD ingest unreachable (connection refused on :32817)
+--- launcher exit=1 elapsed=1.317382646s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 0
+== 5b FQD ingest black-holes (accepts TCP, never answers)
+--- launcher exit=1 elapsed=14.047208327s
+--- launcher stderr (tail):
+    [fm-agy-pool] Routing model 'gemini-4-hydrogen-high' to 'naveen' (80% remaining, floor=0%)...
+--- FQD ingest POSTs received: 0
