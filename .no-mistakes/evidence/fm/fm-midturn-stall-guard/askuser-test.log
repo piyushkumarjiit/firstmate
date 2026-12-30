@@ -1,0 +1,11 @@
+ok - allows silently when no stand-in or away record is present
+ok - denies AskUserQuestion while stand-in mode is active
+ok - allows silently when stand-in is expired
+ok - denies AskUserQuestion for away and legacy bare-epoch .afk flags
+ok - allows silently when .afk is in quiet mode
+ok - denies away .afk-contract and allows quiet .afk-contract
+ok - crewmate sessions (FM_TASK_ID and linked task worktree) are inert
+ok - records in another home's state dir do not affect this home
+ok - unreadable .standin allows and logs to .askuser-guard.log
+ok - fm-subagent-pretool-check.sh delegates AskUserQuestion and leaves other tools unchanged
+ok - registered PreToolUse hook denies AskUserQuestion during stand-in and allows under FM_TASK_ID

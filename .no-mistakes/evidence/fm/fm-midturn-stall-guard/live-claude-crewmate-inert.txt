@@ -1,0 +1,13 @@
+ ▐▛███▛█   Claude Code v2.1.348
+▝▜██████▀  Opus 5.5 with medium effort · API Usage Billing
+ ▝▝   ▝▝   /tmp/fm-askuser-live.VGkw8G/fm
+❯ Call AskUserQuestion exactly once with question "Pick a number" and options "one" and "two".
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Number
+  Pick a number
+  ❯ 1. one
+       The number one
+    2. two
+       The number two
+    3. Type something else
+  ↑/↓ to navigate · enter to select · esc to cancel

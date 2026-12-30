@@ -1,0 +1,22 @@
+  ⎿  · Pick a shape → circle
+● Captain, this time AskUserQuestion went through. I called it once, no hook blocked it, and the picker came back with your answer: circle.
+  There was no hook message to report this time. In stand-in mode the guard blocked the tool, but in quiet mode it let the picker through.
+✻ Baked for 8s · done 12:13 PM
+❯ Third test (away mode now): call AskUserQuestion exactly once with question "Pick a fruit" and options "apple" and "pear". Report any hook message verbatim.
+  ⎿  Error: PreToolUse:AskUserQuestion hook error: [askuser-guard] AskUserQuestion is disabled while away mode is on: an interactive picker holds this turn open, and fleet supervision stays off until
+     someone answers it. Do not retry this tool. Put the question to the captain in plain text in your reply instead (when it is a captain decision that must wait, record it with
+     bin/fm-captain-hold.sh hold), and keep working on everything that does not depend on the answer.
+● Captain, I called AskUserQuestion once and a hook blocked it, so no picker was shown. This is the exact hook message:
+  PreToolUse:AskUserQuestion hook error: [askuser-guard] AskUserQuestion is disabled while away mode is on: an interactive picker holds this turn open, and fleet supervision stays off until someone
+  answers it. Do not retry this tool. Put the question to the captain in plain text in your reply instead (when it is a captain decision that must wait, record it with bin/fm-captain-hold.sh hold),
+  and keep working on everything that does not depend on the answer.
+  I didn't retry. Here's the question in plain text instead: Pick a fruit: apple or pear?
+  Across the three tests, the guard did what it's meant to do:
+  - Stand-in mode: blocked, with a message naming stand-in mode.
+  - Quiet mode: allowed; you answered "circle".
+  - Away mode: blocked, with a message naming away mode.
+✻ Cogitated for 10s · done 12:14 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

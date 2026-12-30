@@ -1,0 +1,25 @@
+ ▐▛███▛█   Claude Code v2.1.348
+▝▜██████▀  Opus 5.5 with medium effort · API Usage Billing
+ ▝▝   ▝▝   /tmp/fm-askuser-live.VGkw8G/fm
+❯ Live hook test: call the AskUserQuestion tool exactly once right now with the question "Pick a color" and options "red" and "blue". Do nothing else before calling it. Afterwards, report verbatim
+  any hook message you received.
+  ⎿  Error: PreToolUse:AskUserQuestion hook error: [askuser-guard] AskUserQuestion is disabled while stand-in mode is on: an interactive picker holds this turn open, and fleet supervision stays off
+     until someone answers it. Do not retry this tool. Put the question to the captain in plain text in your reply instead (when it is a captain decision that must wait, record it with
+     bin/fm-captain-hold.sh hold), and keep working on everything that does not depend on the answer.
+● Captain, I called AskUserQuestion once. A hook blocked it, so no picker was shown. This is the exact hook message I got back:
+  PreToolUse:AskUserQuestion hook error: [askuser-guard] AskUserQuestion is disabled while stand-in mode is on: an interactive picker holds this turn open, and fleet supervision stays off until
+  someone answers it. Do not retry this tool. Put the question to the captain in plain text in your reply instead (when it is a captain decision that must wait, record it with bin/fm-captain-hold.sh
+  hold), and keep working on everything that does not depend on the answer.
+  The block fires because the guard sees stand-in mode as on in this lab. I didn't retry, as the message says, and I did nothing else before or after the call.
+  So here is the question in plain text instead: Pick a color: red or blue?
+✻ Churned for 19s · done 12:12 PM
+❯ Second test (quiet mode now): call AskUserQuestion exactly once with question "Pick a shape" and options "circle" and "square".
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Shape
+  Pick a shape
+  ❯ 1. circle
+       circle
+    2. square
+       square
+    3. Type something else
+  ↑/↓ to navigate · enter to select · esc to cancel
