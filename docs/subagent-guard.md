@@ -41,6 +41,7 @@ It classifies the tool NAME by shape rather than against a fixed list.
 The tracked Claude PreToolUse matcher is `.*`, so every Claude tool name reaches the script and the script is the single owner of classification.
 A stem-enumerating matcher would reintroduce the fail-open-by-enumeration problem this guard exists to solve, because any future tool name outside the matcher would be silently missed before the script could inspect it.
 A tool is delegation-shaped when its normalized lowercase name contains a stem listed in `DELEGATION_STEMS` in `bin/fm-subagent-pretool-check.sh`, the authoritative classification owner.
+The exact tool name `AskUserQuestion` is not classified here: the script hands the payload to `bin/fm-askuser-pretool-check.sh`, which applies its own stand-in/away check and its own output contract, documented in [`configuration.md`](configuration.md).
 
 Three exclusions keep the shape test from producing false positives.
 
@@ -157,6 +158,8 @@ The escape hatch does not affect any local Claude deny list.
 A tool removed from the schema stays removed, so a genuinely intended use of a locally denied tool also requires narrowing or removing that local entry before launch.
 
 ## Output contract
+
+This contract covers delegation classification only; an `AskUserQuestion` call follows the `bin/fm-askuser-pretool-check.sh` contract instead, where deny is exit 0 with a `permissionDecisionReason` object on stdout.
 
 - Allow returns exit 0 with both streams empty.
 - Deny returns exit 2 and writes `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[subagent-dispatch] ..."}` to stderr.

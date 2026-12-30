@@ -28,6 +28,10 @@
 # The guard is narrow by design. It classifies ONE thing: the shape of the tool
 # name. It makes no judgment about whether the work should be delegated at all,
 # which is a reasoning boundary no tool-shape hook can enforce.
+# The one exception is the exact tool name AskUserQuestion: it is handed off
+# unchanged to bin/fm-askuser-pretool-check.sh, which owns its own stand-in/away
+# check and its own contract (DENY is exit 0 with permissionDecisionReason on
+# stdout), so the exit/output contract below does not apply to it.
 # See docs/subagent-guard.md for the complete contract and validation record.
 #
 # Usage:
