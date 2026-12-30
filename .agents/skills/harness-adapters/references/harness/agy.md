@@ -46,6 +46,7 @@ agy is included in the session-lock name vocabulary in `../../../../../bin/fm-se
 
 `../../../../../bin/fm-spawn.sh` arms no busy generation for agy and writes no sidecar, exactly because no writer could ever clear a seeded record.
 `fm_busy_agy_tail_busy` matches the pinned `esc to cancel` status row or a live background-task indicator, hardcoded with no environment override, and `fm_busy_classify` reports `unknown agy-regex` rather than idle when all are absent, because a long turn can scroll the marker out of the captured tail.
+Because the pane never reads idle, `../../../../../bin/fm-crew-state.sh` judges a `mode=local-only` agy ship's `done:` through the guarded named-head gate without an opt-in; see `../../../../../docs/configuration.md` "Codex done head latch".
 Teardown removes nothing agy-specific because the spawn leaves nothing behind.
 
 ## Primary and secondmate integration
