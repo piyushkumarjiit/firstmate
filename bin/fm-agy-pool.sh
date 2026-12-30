@@ -27,6 +27,12 @@ set -euo pipefail
 #   FM_AGY_FQD_TIMEOUT    FQD GET timeout seconds (default 3)
 #   FM_AGY_FQD_MAX_AGE    Max age in seconds for FQD readings before treating as missing;
 #                         a reading of unknown age then also counts as missing (default 0, disabled; recommended 300)
+#   FM_AGY_FQD_REPORTER   FQD reporter used for --report-error worker and
+#                         live-query refusal reports (default /usr/local/bin/fqd-quota-reporter.mjs)
+#   FM_AGY_SHORT_FAIL_SEC Seconds after launch within which a non-interactive
+#                         non-zero exit counts as a short failure (default 15)
+#   FM_AGY_SHORT_FAIL_DIR Redacted short-failure tail samples, newest 20 kept
+#                         (default agy-short-failures/ beside FM_AGY_USAGE_LOG)
 #   FM_AGY_LOCK_MARKER_WAIT Seconds to wait on select.lock before printing the
 #                         selection waiting marker (default 10)
 #   FM_AGY_WINDOW_SEC     Fallback reset window seconds (default 18000)
@@ -711,11 +717,10 @@ resolve_live_lock_dir() {
   _LIVE_LOCK_DIR="$found"
 }
 
-# Serialize every live agy query (models and /usage) across all homes and tasks
-# on this host under one flock file, enforcing PACING_SECONDS between queries on
-# different accounts (same-account back-to-back queries are not gapped).
-# The gap exists because one host and IP issuing the same command on several
-# accounts at once risks Google banning those accounts.
+# Worker and live-query failures are reported to FQD only through the installed
+# reporter's --report-error entry point (bounded, output discarded, never fatal);
+# the reporter classifies the message, and quota or catalog-drift exits are left
+# to their own handling.
 _fm_fqd_sanitize_stream() {
   tr -d '\r' | sed -E 's/\x1B\]8;[^;]*;([^\x07\x1B]*)(\x07|\x1B\\)/ \1 /g; s/\x1B\][^\x07]*(\x07|\x1B\\)//g; s/\x1B\[[0-9;?<>=]*[ -\/]*[@-~]//g; s/\x1B[@-Z\\-_]//g'
 }
@@ -802,6 +807,11 @@ _fm_fqd_error_callout() {
   _fm_fqd_report_error_message "$SELECTED_USER" "$report_msg" "${IS_INTERACTIVE:-0}"
 }
 
+# Serialize every live agy query (models and /usage) across all homes and tasks
+# on this host under one flock file, enforcing PACING_SECONDS between queries on
+# different accounts (same-account back-to-back queries are not gapped).
+# The gap exists because one host and IP issuing the same command on several
+# accounts at once risks Google banning those accounts.
 run_live_agy_query() {
   local user="$1"
   shift
