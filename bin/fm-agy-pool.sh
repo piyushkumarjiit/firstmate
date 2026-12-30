@@ -783,8 +783,15 @@ _fm_fqd_error_callout() {
     if mkdir -p "$short_dir" 2>/dev/null && [[ -w "$short_dir" ]]; then
       local sample_file=""
       sample_file="$short_dir/$(date -u +%Y%m%dT%H%M%SZ)-${SELECTED_USER}-$$.log"
-      printf '%s\n' "$err_extract" | _fm_fqd_redact_tail > "$sample_file" 2>/dev/null || true
-      chmod 0644 "$sample_file" 2>/dev/null || true
+      ( umask 027; printf '%s\n' "$err_extract" | _fm_fqd_redact_tail > "$sample_file" ) 2>/dev/null || true
+      chmod 0640 "$sample_file" 2>/dev/null || true
+      local -a _samples=()
+      shopt -s nullglob
+      _samples=("$short_dir"/*.log)
+      shopt -u nullglob
+      if (( ${#_samples[@]} > 20 )); then
+        rm -f -- "${_samples[@]:0:${#_samples[@]}-20}" 2>/dev/null || true
+      fi
     fi
     local normalized=""
     normalized=$(printf '%s\n' "$err_extract" | _fm_fqd_unwrap_anchored_tail || true)

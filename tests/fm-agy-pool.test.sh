@@ -3733,6 +3733,25 @@ EOF
   grep -q '<redacted-email>' "$sample" || fail "expected email redaction in sample: $(cat "$sample")"
   ! grep -q 'secret_tok_999' "$sample" || fail "raw token leaked into sample"
   ! grep -q 'worker@example.com' "$sample" || fail "raw email leaked into sample"
+  local mode
+  mode=$(stat -c '%a' "$sample")
+  [ "$mode" = 640 ] || fail "expected short-failure sample mode 640, got $mode"
+
+  local i
+  for i in $(seq -w 1 25); do
+    printf 'old\n' > "$fdir/agy-short-failures/20000101T0000${i}Z-old-$i.log"
+  done
+  FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+  FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+  FM_AGY_SHORT_FAIL_SEC=15 \
+    run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  local kept
+  kept=$(find "$fdir/agy-short-failures" -type f | wc -l)
+  [ "$kept" -eq 20 ] || fail "expected short-failure samples pruned to newest 20, found $kept"
+  [ -e "$sample" ] || fail "pruning removed a recent sample: $sample"
+  [ ! -e "$fdir/agy-short-failures/20000101T000001Z-old-01.log" ] || fail "pruning kept the oldest sample"
+  [ ! -e "$fdir/agy-short-failures/20000101T000007Z-old-07.log" ] || fail "pruning kept the 7th-oldest sample"
+  [ -e "$fdir/agy-short-failures/20000101T000008Z-old-08.log" ] || fail "pruning removed a sample within the newest 20"
 
   # Long-run guard: FM_AGY_SHORT_FAIL_SEC=0 means DURATION >= 1 is not short -> no unwrap, no sample saved
   rm -rf "$fdir/agy-short-failures" "$fdir/reporter.log"
@@ -3791,6 +3810,65 @@ EOF
     || fail "pre-launch wait must not disqualify a quick refusal from unwrap: $(cat "$fdir/reporter.log")"
 
   pass "short-failure window is measured from worker launch, not from routing start"
+}
+
+test_fqd_term_trap_after_quota_rotation_reports_refusal() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_term_after_quota "gpro1,gpro2")
+  make_stub_fqd_reporter "$fdir"
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[
+{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":90,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]},
+{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro2","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}
+]}
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+if [[ ! -e "${FM_TEST_FIRST_DONE:?}" ]]; then
+  touch "$FM_TEST_FIRST_DONE"
+  printf 'RESOURCE_EXHAUSTED: Individual quota reached\n'
+  exit 1
+fi
+printf 'Error: VALIDATION_REQUIRED https://accounts.google.com/v3/signin/continue?plt=tok_rot\n'
+touch "${FM_TEST_READY_FILE:?}"
+sleep 10
+EOF
+  chmod +x "$fdir/bin/agy"
+
+  ( cd "$fdir" && exec env TMPDIR="$fdir/tmp" PATH="$fdir/bin:$PATH" \
+    POOL_CONF="$fdir/pool.conf" MODELS_CONF="$fdir/models.conf" \
+    AGY_BIN="$fdir/bin/agy" FM_AGY_STATE_DIR="$fdir/state" \
+    FM_AGY_USAGE_LOG="$fdir/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=auto \
+    FM_AGY_PACING_SEC=0 \
+    FM_AGY_FQD_URL="https://fqd.test.invalid" \
+    FM_AGY_FQD_HOST="192.168.2.162" \
+    FM_AGY_FQD_CONF="/nonexistent" \
+    FM_AGY_FQD_CACERT="/nonexistent" \
+    FM_TEST_FQD_JSON="$fdir/fqd.json" \
+    FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+    FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+    FM_TEST_FIRST_DONE="$fdir/first-done" \
+    FM_TEST_READY_FILE="$fdir/ready" \
+    bash "$POOL" --model gemini-4-hydrogen-high -p hello >"$fdir/pool.out" 2>"$fdir/pool.err" </dev/null ) &
+  local pool_pid=$!
+  local wait_i=0
+  while [[ ! -e "$fdir/ready" ]] && (( wait_i < 200 )); do
+    sleep 0.1
+    wait_i=$(( wait_i + 1 ))
+  done
+  [ -e "$fdir/ready" ] || { kill -TERM "$pool_pid" 2>/dev/null; fail "second attempt did not start: $(cat "$fdir/pool.err" 2>/dev/null || true)"; }
+  sleep 0.2
+  kill -TERM "$pool_pid" 2>/dev/null || true
+  pkill -TERM -P "$pool_pid" 2>/dev/null || true
+  local term_rc=0
+  wait "$pool_pid" 2>/dev/null || term_rc=$?
+
+  [ "$term_rc" -eq 143 ] || fail "expected exit 143 on SIGTERM, got $term_rc"
+  grep -q 'VALIDATION_REQUIRED' "$fdir/reporter.log" 2>/dev/null \
+    || fail "TERM during the attempt after a quota rotation must report the refusal: $(cat "$fdir/reporter.log" 2>/dev/null; cat "$fdir/pool.err")"
+
+  pass "SIGTERM after a quota-exhaustion rotation still reports the new attempt's refusal"
 }
 
 test_fqd_interactive_exit0_and_term_trap_callout() {
@@ -4027,6 +4105,7 @@ fm_test_run \
   test_fqd_worker_exit_callout_and_fail_open \
   test_fqd_short_noninteractive_multiline_and_redaction \
   test_fqd_short_fail_window_excludes_prelaunch_wait \
+  test_fqd_term_trap_after_quota_rotation_reports_refusal \
   test_fqd_interactive_exit0_and_term_trap_callout \
   test_fqd_fallback_preserves_locked_account_exclusion \
   test_fqd_model_copy_preserves_original_fetched_at \
