@@ -772,9 +772,9 @@ _fm_fqd_error_callout() {
     err_extract=$(tail -c +"$((offset + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | _fm_fqd_sanitize_stream || true)
   fi
   [[ -n "$err_extract" ]] || return 0
-  local dur="${DURATION:-}"
-  if [[ -z "$dur" && -n "${START_TS:-}" ]]; then
-    dur=$(( $(now_epoch) - START_TS ))
+  local dur=""
+  if [[ -n "${LAUNCH_TS:-}" ]]; then
+    dur=$(( $(now_epoch) - LAUNCH_TS ))
     (( dur < 1 )) && dur=1
   fi
   local report_msg="$err_extract"
@@ -2645,8 +2645,12 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
 
   _FM_FQD_CALLOUT_DONE=0
   _FM_FQD_SIGNAL=""
+  QUOTA_LOG_MATCH="false"
+  DRIFT_LOG_MATCH="false"
+  unset EXIT_CODE
   trap '_FM_FQD_SIGNAL=HUP; _fm_fqd_error_callout; exit 129' HUP
   trap '_FM_FQD_SIGNAL=TERM; _fm_fqd_error_callout; exit 143' TERM
+  LAUNCH_TS=$(now_epoch)
   set +e
   if [[ -t 0 && -t 1 ]]; then
     # Interactive worker pane: script(1) preserves the TTY while capturing output.

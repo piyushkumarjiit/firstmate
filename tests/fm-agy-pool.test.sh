@@ -3755,6 +3755,44 @@ EOF
   pass "short non-interactive failure normalizes multiline refusal and saves redacted tail; long run preserves prose"
 }
 
+test_fqd_short_fail_window_excludes_prelaunch_wait() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_short_prelaunch "gpro1")
+  make_stub_fqd_reporter "$fdir"
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+printf 'Error: Eligibility check failed\n'
+printf 'Alternatively, try signing in with another account.\n'
+printf 'Please verify your account to continue.\n'
+printf 'https://accounts.google.com/v3/signin/continue?plt=tok_wait\n'
+exit 1
+EOF
+  chmod +x "$fdir/bin/agy"
+
+  local lock="$fdir/state/cache-clean.gpro1.lock"
+  : > "$lock"
+  flock -x "$lock" sleep 4 &
+  local holder=$!
+  sleep 0.3
+
+  FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+  FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+  FM_AGY_SHORT_FAIL_SEC=2 \
+    run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+  wait "$holder" 2>/dev/null || true
+
+  [ "$FQD_RC" -eq 1 ] || fail "expected exit 1, got $FQD_RC"
+  grep -q 'Waiting for cache cleanup' <<<"$FQD_ERR" || fail "expected pre-launch cache-lock wait: $FQD_ERR"
+  [ -s "$fdir/reporter.log" ] || fail "expected reporter call after pre-launch wait"
+  jq -e '.stdin | contains("Eligibility check failed") and contains("Please verify your account to continue.") and (contains("\nError:") | not)' "$fdir/reporter.log" >/dev/null \
+    || fail "pre-launch wait must not disqualify a quick refusal from unwrap: $(cat "$fdir/reporter.log")"
+
+  pass "short-failure window is measured from worker launch, not from routing start"
+}
+
 test_fqd_interactive_exit0_and_term_trap_callout() {
   local fdir
   fdir=$(make_fqd_pool_fixture fqd_inter_trap "gpro1")
@@ -3988,6 +4026,7 @@ fm_test_run \
   test_live_lock_timeout_waits_once_per_selection \
   test_fqd_worker_exit_callout_and_fail_open \
   test_fqd_short_noninteractive_multiline_and_redaction \
+  test_fqd_short_fail_window_excludes_prelaunch_wait \
   test_fqd_interactive_exit0_and_term_trap_callout \
   test_fqd_fallback_preserves_locked_account_exclusion \
   test_fqd_model_copy_preserves_original_fetched_at \
