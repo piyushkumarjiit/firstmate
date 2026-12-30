@@ -3655,6 +3655,257 @@ test_live_query_lock_timeout_returns_error() {
   pass "lock timeout returns an error without querying agy"
 }
 
+make_stub_fqd_reporter() {  # <fdir>
+  local fdir="$1"
+  cat > "$fdir/reporter-stub.mjs" <<'EOF'
+import fs from 'node:fs';
+const logPath = process.env.FM_TEST_REPORTER_LOG;
+const exitCode = Number(process.env.FM_TEST_REPORTER_EXIT || '0');
+let stdin = '';
+if (process.argv.includes('--message-stdin')) {
+  stdin = fs.readFileSync(0, 'utf8');
+}
+fs.appendFileSync(logPath, JSON.stringify({ argv: process.argv.slice(2), stdin }) + '\n');
+process.exit(exitCode);
+EOF
+}
+
+test_fqd_worker_exit_callout_and_fail_open() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_callout_basic "gpro1")
+  make_stub_fqd_reporter "$fdir"
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+echo 'Error: VALIDATION_REQUIRED https://accounts.google.com/v3/signin/continue?plt=tok123'
+exit 1
+EOF
+  chmod +x "$fdir/bin/agy"
+
+  FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+  FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+  FM_TEST_REPORTER_EXIT=1 \
+    run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+
+  [ "$FQD_RC" -eq 1 ] || fail "pool must preserve agy exit 1 even when reporter fails (got $FQD_RC)"
+  [ -s "$fdir/reporter.log" ] || fail "reporter --report-error must be called on non-zero agy exit"
+  jq -e '.argv | index("--report-error") != null and index("--interactive") == null and index("gpro1") != null' "$fdir/reporter.log" >/dev/null \
+    || fail "unexpected reporter argv: $(cat "$fdir/reporter.log")"
+  grep -q 'VALIDATION_REQUIRED' "$fdir/reporter.log" || fail "reporter stdin missing refusal: $(cat "$fdir/reporter.log")"
+  [ ! -e "$fdir/state/live-query.lock" ] || fail "worker-exit callout must not touch live-query.lock"
+
+  pass "worker-exit callout invokes --report-error fail-open without touching live-query.lock"
+}
+
+test_fqd_short_noninteractive_multiline_and_redaction() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_multiline_short "gpro1")
+  make_stub_fqd_reporter "$fdir"
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+printf 'Error: Eligibility check failed\n'
+printf 'Alternatively, try signing in with another account.\n'
+printf 'Please verify your account to continue.\n'
+printf 'https://accounts.google.com/v3/signin/continue?plt=secret_tok_999&email=worker@example.com\n'
+exit 1
+EOF
+  chmod +x "$fdir/bin/agy"
+
+  FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+  FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+  FM_AGY_SHORT_FAIL_SEC=15 \
+    run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+
+  [ "$FQD_RC" -eq 1 ] || fail "expected exit 1, got $FQD_RC"
+  [ -s "$fdir/reporter.log" ] || fail "expected reporter call on short multiline failure"
+  jq -e '.stdin | contains("Eligibility check failed") and contains("Please verify your account to continue.") and (contains("\nError:") | not)' "$fdir/reporter.log" >/dev/null \
+    || fail "expected unwrapped single-line refusal for short failure: $(cat "$fdir/reporter.log")"
+
+  local sample
+  sample=$(find "$fdir/agy-short-failures" -type f 2>/dev/null | head -n 1 || true)
+  [ -n "$sample" ] || fail "expected redacted tail sample in $fdir/agy-short-failures"
+  grep -q '<redacted-token>' "$sample" || fail "expected token redaction in sample: $(cat "$sample")"
+  grep -q '<redacted-email>' "$sample" || fail "expected email redaction in sample: $(cat "$sample")"
+  ! grep -q 'secret_tok_999' "$sample" || fail "raw token leaked into sample"
+  ! grep -q 'worker@example.com' "$sample" || fail "raw email leaked into sample"
+
+  # Long-run guard: FM_AGY_SHORT_FAIL_SEC=0 means DURATION >= 1 is not short -> no unwrap, no sample saved
+  rm -rf "$fdir/agy-short-failures" "$fdir/reporter.log"
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+printf 'Here is the fixture:\nError: Eligibility check failed\nAlternatively, try signing in...\nPlease verify your account to continue.\nhttps://accounts.google.com/v3/signin/continue?plt=tok1\nDone.\n'
+exit 1
+EOF
+  chmod +x "$fdir/bin/agy"
+
+  FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+  FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+  FM_AGY_SHORT_FAIL_SEC=0 \
+    run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+
+  [ ! -d "$fdir/agy-short-failures" ] || fail "non-short failure must not save short-failure sample"
+  jq -e '.stdin | contains("Done.")' "$fdir/reporter.log" >/dev/null \
+    || fail "non-short failure must not unwrap prose tail: $(cat "$fdir/reporter.log")"
+
+  pass "short non-interactive failure normalizes multiline refusal and saves redacted tail; long run preserves prose"
+}
+
+test_fqd_interactive_exit0_and_term_trap_callout() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_inter_trap "gpro1")
+  make_stub_fqd_reporter "$fdir"
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+printf '⚠ Eligibility Check\nError: Eligibility check failed\nPlease verify your account to continue.\nhttps://accounts.google.com/v3/signin/continue?plt=tok_inter\n'
+exit 0
+EOF
+  chmod +x "$fdir/bin/agy"
+
+  FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+  FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+    run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high --prompt-interactive hello
+
+  [ "$FQD_RC" -eq 0 ] || fail "expected exit 0 for interactive stub, got $FQD_RC"
+  [ -s "$fdir/reporter.log" ] || fail "expected --report-error call on interactive exit 0"
+  jq -e '.argv | index("--interactive") != null and index("--report-error") != null' "$fdir/reporter.log" >/dev/null \
+    || fail "expected --interactive flag on reporter call: $(cat "$fdir/reporter.log")"
+
+  # TERM trap callout (fresh fixture so prior run's background load-waiter does not hold select.lock)
+  local fdir2
+  fdir2=$(make_fqd_pool_fixture fqd_term_trap "gpro1")
+  make_stub_fqd_reporter "$fdir2"
+  cp "$fdir/fqd.json" "$fdir2/fqd.json"
+  cat > "$fdir2/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+printf 'Error: VALIDATION_REQUIRED https://accounts.google.com/v3/signin/continue?plt=tok_term\n'
+touch "${FM_TEST_READY_FILE:?}"
+sleep 10
+EOF
+  chmod +x "$fdir2/bin/agy"
+
+  TMPDIR="$fdir2/tmp" PATH="$fdir2/bin:$PATH" \
+    POOL_CONF="$fdir2/pool.conf" MODELS_CONF="$fdir2/models.conf" \
+    AGY_BIN="$fdir2/bin/agy" FM_AGY_STATE_DIR="$fdir2/state" \
+    FM_AGY_USAGE_LOG="$fdir2/usage.jsonl" \
+    FM_AGY_QUOTA_SOURCE=auto \
+    FM_AGY_FQD_URL="https://fqd.test.invalid" \
+    FM_AGY_FQD_HOST="192.168.2.162" \
+    FM_AGY_FQD_CONF="/nonexistent" \
+    FM_AGY_FQD_CACERT="/nonexistent" \
+    FM_TEST_FQD_JSON="$fdir2/fqd.json" \
+    FM_AGY_FQD_REPORTER="$fdir2/reporter-stub.mjs" \
+    FM_TEST_REPORTER_LOG="$fdir2/reporter.log" \
+    FM_TEST_READY_FILE="$fdir2/ready" \
+    bash "$POOL" --model gemini-4-hydrogen-high -p hello >"$fdir2/pool.out" 2>"$fdir2/pool.err" </dev/null &
+  local pool_pid=$!
+  local wait_i=0
+  while [[ ! -e "$fdir2/ready" ]] && (( wait_i < 50 )); do
+    sleep 0.1
+    wait_i=$(( wait_i + 1 ))
+  done
+  [ -e "$fdir2/ready" ] || fail "agy stub did not become ready: $(cat "$fdir2/pool.err" 2>/dev/null || true)"
+  sleep 0.2
+  kill -TERM "$pool_pid" 2>/dev/null || true
+  pkill -TERM -P "$pool_pid" 2>/dev/null || true
+  local term_rc=0
+  wait "$pool_pid" 2>/dev/null || term_rc=$?
+
+  [ "$term_rc" -eq 143 ] || fail "expected exit 143 on SIGTERM, got $term_rc"
+  [ -s "$fdir2/reporter.log" ] || fail "expected --report-error call on SIGTERM trap"
+  grep -q 'VALIDATION_REQUIRED' "$fdir2/reporter.log" || fail "TERM trap reporter stdin missing refusal: $(cat "$fdir2/reporter.log")"
+
+  pass "interactive exit-0 and SIGTERM trap invoke --report-error"
+}
+
+test_fqd_fallback_preserves_locked_account_exclusion() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_fallback_locked "gpro1,gpro2")
+  cat > "$fdir/fqd.json" <<EOF
+{
+  "accounts": [
+    {"provider": "antigravity", "source": "local_linux", "linuxHost": "192.168.2.162", "linuxUser": "gpro1", "status": "needs_verification", "operational": false, "hold": null, "advisoryCooldown": null, "ageSeconds": 10, "fetchedAt": "$PAST_CHECK_1", "windows": [{"id": "gemini_weekly", "remainingPct": 95, "resetsAt": "$FUTURE_WEEKLY", "exhausted": false}], "availableModels": [{"id": "gemini-4-hydrogen-high"}]}
+  ]
+}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+
+  [ "$FQD_RC" -eq 0 ] || fail "expected gpro2 to succeed in live fallback, got $FQD_RC: $FQD_ERR"
+  assert_contains "$FQD_ERR" "Routing model 'gemini-4-hydrogen-high' to 'gpro2'" "must route to gpro2"
+  ! grep -q '^gpro1$' "$fdir/models_calls.log" 2>/dev/null || fail "known-locked gpro1 must not be queried with agy models during fallback"
+  ! grep -q '^gpro1$' "$fdir/usage_calls.log" 2>/dev/null || fail "known-locked gpro1 must not be queried with /usage during fallback"
+
+  pass "fqd_fall_back_to_live keeps known-locked accounts excluded"
+}
+
+test_fqd_model_copy_preserves_original_fetched_at() {
+  local fdir expected_epoch
+  fdir=$(make_fqd_pool_fixture fqd_fetched_at "gpro1")
+  expected_epoch=$(date -u -d "$PAST_CHECK_1" +%s)
+  cat > "$fdir/fqd.json" <<EOF
+{"accounts":[{"provider":"antigravity","source":"local_linux","linuxHost":"192.168.2.162","linuxUser":"gpro1","status":"ok","operational":true,"hold":null,"advisoryCooldown":null,"ageSeconds":10,"fetchedAt":"$PAST_CHECK_1","windows":[{"id":"gemini_weekly","remainingPct":80,"resetsAt":"$FUTURE_WEEKLY","exhausted":false}],"availableModels":[{"id":"gemini-4-hydrogen-high"}]}]}
+EOF
+  run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+
+  [ "$FQD_RC" -eq 0 ] || fail "expected exit 0, got $FQD_RC: $FQD_ERR"
+  local actual_epoch
+  actual_epoch=$(jq -r '.fetched_at' "$fdir/state/gpro1.models.json")
+  [ "$actual_epoch" = "$expected_epoch" ] || fail "expected fetched_at=$expected_epoch (original FQD fetchedAt), got $actual_epoch"
+
+  pass "ensure_account_catalog preserves original FQD fetchedAt"
+}
+
+test_live_query_stderr_verification_callout_and_cleanup() {
+  local fdir
+  fdir=$(make_fqd_pool_fixture fqd_live_stderr "gpro1,gpro2")
+  make_stub_fqd_reporter "$fdir"
+  cat > "$fdir/fqd.json" <<'EOF'
+{"accounts":[]}
+EOF
+  cat > "$fdir/bin/agy" <<'EOF'
+#!/usr/bin/env bash
+user="${FM_TEST_SUDO_USER:-unknown}"
+if [[ "${1:-}" == "models" ]]; then
+  if [[ "$user" == "gpro1" ]]; then
+    echo 'Error: VALIDATION_REQUIRED https://accounts.google.com/v3/signin/continue?plt=live_tok' >&2
+    exit 1
+  fi
+  printf 'gemini-4-hydrogen-high\n'
+  exit 0
+fi
+if [[ "${1:-}" == "-p" && "${2:-}" == "/usage" ]]; then
+  printf 'Gemini Models\tWeekly\t80%%\t%s\nGemini Models\tFive-Hour\t85%%\t%s\n' "${FM_TEST_FUTURE_WEEKLY:-2030-01-01T00:00:00Z}" "${FM_TEST_FUTURE_5H:-2030-01-01T05:00:00Z}"
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$fdir/bin/agy"
+
+  FQD_SOURCE_OVERRIDE=live \
+  FM_AGY_PACING_SEC=0 \
+  FM_AGY_FQD_REPORTER="$fdir/reporter-stub.mjs" \
+  FM_TEST_REPORTER_LOG="$fdir/reporter.log" \
+    run_fqd_pool "$fdir" "$fdir/fqd.json" --model gemini-4-hydrogen-high -p hello
+
+  [ "$FQD_RC" -eq 0 ] || fail "expected gpro2 to succeed after gpro1 live query failed, got $FQD_RC: $FQD_ERR"
+  [ -s "$fdir/reporter.log" ] || fail "expected --report-error call from run_live_agy_query stderr"
+  jq -e '.argv | index("gpro1") != null and index("--report-error") != null' "$fdir/reporter.log" >/dev/null \
+    || fail "unexpected reporter argv for live query: $(cat "$fdir/reporter.log")"
+  grep -q 'VALIDATION_REQUIRED' "$fdir/reporter.log" || fail "live query reporter stdin missing refusal: $(cat "$fdir/reporter.log")"
+  local leftover
+  leftover=$(find "$fdir/tmp" -name 'fm-agy-live-err.*' 2>/dev/null || true)
+  [ -z "$leftover" ] || fail "live query stderr temp buffer was not cleaned up: $leftover"
+
+  pass "run_live_agy_query captures verification stderr, calls --report-error, and cleans up temp buffer"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -3734,4 +3985,10 @@ fm_test_run \
   test_live_query_lock_timeout_returns_error \
   test_fqd_lock_dir_missing_last_file_falls_back_to_pool_lock \
   test_usage_nonzero_exit_still_parses_printed_quota \
-  test_live_lock_timeout_waits_once_per_selection
+  test_live_lock_timeout_waits_once_per_selection \
+  test_fqd_worker_exit_callout_and_fail_open \
+  test_fqd_short_noninteractive_multiline_and_redaction \
+  test_fqd_interactive_exit0_and_term_trap_callout \
+  test_fqd_fallback_preserves_locked_account_exclusion \
+  test_fqd_model_copy_preserves_original_fetched_at \
+  test_live_query_stderr_verification_callout_and_cleanup

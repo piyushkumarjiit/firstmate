@@ -89,6 +89,7 @@ FQD_HOST="${FM_AGY_FQD_HOST:-}"
 FQD_CACERT="${FM_AGY_FQD_CACERT:-/etc/fqd/caddy-root.crt}"
 FQD_TIMEOUT="${FM_AGY_FQD_TIMEOUT:-3}"
 FQD_MAX_AGE="${FM_AGY_FQD_MAX_AGE:-0}"
+SHORT_FAIL_SEC="${FM_AGY_SHORT_FAIL_SEC:-15}"
 SELECT_LOCK_MARKER_WAIT="${FM_AGY_LOCK_MARKER_WAIT:-10}"
 LIMITS_CONF="${FM_AGY_LIMITS_CONF:-$(dirname "$POOL_CONF")/gpro-limits.conf}"
 HYDROGEN_ACCOUNTS=2
@@ -127,6 +128,7 @@ rm -f "$LIVE_LOCK_TIMEOUT_MARK"
 trap 'rm -f "$LIVE_LOCK_TIMEOUT_MARK"' EXIT
 [[ "$FQD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || FQD_TIMEOUT=3
 [[ "$FQD_MAX_AGE" =~ ^[0-9]+$ ]] || FQD_MAX_AGE=0
+[[ "$SHORT_FAIL_SEC" =~ ^[0-9]+$ ]] || SHORT_FAIL_SEC=15
 [[ "$SELECT_LOCK_MARKER_WAIT" =~ ^[1-9][0-9]*$ ]] || SELECT_LOCK_MARKER_WAIT=10
 case "$FQD_QUOTA_SOURCE" in
   auto|live) ;;
@@ -480,11 +482,16 @@ fqd_covers() {
   [[ "$f_exh" == "1" || "$f_has" == "1" ]]
 }
 
+is_fqd_ineligible() {
+  local user="$1"
+  [[ -n "${FQD_USER_PRESENT[$user]+set}" && "${FQD_USER_ELIGIBLE[$user]:-0}" != "1" ]]
+}
+
 fqd_fall_back_to_live() {
   FQD_ACTIVE=0
   FQD_SNAPSHOT_LOADED=1
-  FQD_USER_PRESENT=()
-  FQD_USER_ELIGIBLE=()
+  # Preserve FQD_USER_PRESENT and FQD_USER_ELIGIBLE so known-locked/ineligible
+  # accounts remain excluded during live fallback instead of being probed or picked.
   FQD_USER_FETCHED_EPOCH=()
   FQD_GROUP_DATA=()
   FQD_USER_MODELS=()
@@ -709,6 +716,85 @@ resolve_live_lock_dir() {
 # different accounts (same-account back-to-back queries are not gapped).
 # The gap exists because one host and IP issuing the same command on several
 # accounts at once risks Google banning those accounts.
+_fm_fqd_sanitize_stream() {
+  tr -d '\r' | sed -E 's/\x1B\]8;[^;]*;([^\x07\x1B]*)(\x07|\x1B\\)/ \1 /g; s/\x1B\][^\x07]*(\x07|\x1B\\)//g; s/\x1B\[[0-9;?<>=]*[ -\/]*[@-~]//g; s/\x1B[@-Z\\-_]//g'
+}
+
+_fm_fqd_redact_tail() {
+  sed -E \
+    -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<redacted-email>/g' \
+    -e 's/([?&](plt|token|access_token|refresh_token|id_token|code|state|auth|key|api_key|secret|session|sid)=)[^&#[:space:]]+/\1<redacted-token>/gi' \
+    -e 's/(Authorization:[[:space:]]*Bearer[[:space:]]+)[^[:space:]]+/\1<redacted-token>/gi' \
+    -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/-]+=*/\1<redacted-token>/g' \
+    -e 's/ya29\.[A-Za-z0-9._-]+/<redacted-token>/g' \
+    -e 's/AIza[A-Za-z0-9_-]{10,}/<redacted-token>/g' \
+    -e 's/sk-[A-Za-z0-9_-]{10,}/<redacted-token>/g' \
+    -e 's/gh[pousr]_[A-Za-z0-9_]{10,}/<redacted-token>/g'
+}
+
+_fm_fqd_unwrap_anchored_tail() {
+  grep -v '^[[:space:]]*$' | tail -n 10 | awk '
+    /^[[:space:]]*(Error:|error:|Eligibility check failed|antigravity (exited|reported error)|rpc error: code =|\[agy\])/ {
+      found = 1; buf = $0; next
+    }
+    found { buf = buf " " $0 }
+    END { if (found) print buf }
+  '
+}
+
+_fm_fqd_report_error_message() {
+  local user="$1" msg="$2" interactive="${3:-0}"
+  [[ -n "$user" && -n "$msg" ]] || return 0
+  local reporter="${FM_AGY_FQD_REPORTER:-/usr/local/bin/fqd-quota-reporter.mjs}"
+  [[ -r "$reporter" ]] || return 0
+  local -a _inter_flag=()
+  (( interactive == 1 )) && _inter_flag=(--interactive)
+  local -a _timeout_cmd=()
+  command -v timeout >/dev/null 2>&1 && _timeout_cmd=(timeout 4)
+  printf '%s\n' "$msg" | env -u FQD_REPORTER_NO_RECURSE FQD_TIMEOUT_MS=2500 "${_timeout_cmd[@]}" \
+    node "$reporter" \
+    --provider antigravity --user "$user" --report-error ${_inter_flag[@]+"${_inter_flag[@]}"} --message-stdin \
+    >/dev/null 2>&1 || true
+}
+
+_fm_fqd_error_callout() {
+  (( ${_FM_FQD_CALLOUT_DONE:-0} == 1 )) && return 0
+  _FM_FQD_CALLOUT_DONE=1
+  [[ -n "${SELECTED_USER:-}" && -n "${RUN_LOG:-}" && -f "${RUN_LOG:-}" ]] || return 0
+  [[ "${QUOTA_LOG_MATCH:-false}" != "true" && "${DRIFT_LOG_MATCH:-false}" != "true" ]] || return 0
+  local ec="${EXIT_CODE:-1}"
+  (( ec != 0 || ${IS_INTERACTIVE:-0} == 1 )) || [[ -n "${_FM_FQD_SIGNAL:-}" ]] || return 0
+  local offset="${RUN_LOG_OFFSET:-0}"
+  local err_extract=""
+  if (( ${IS_INTERACTIVE:-0} == 1 )); then
+    err_extract=$(tail -c +"$((offset + 1))" "$RUN_LOG" 2>/dev/null | head -c 262144 | _fm_fqd_sanitize_stream || true)
+  else
+    err_extract=$(tail -c +"$((offset + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | _fm_fqd_sanitize_stream || true)
+  fi
+  [[ -n "$err_extract" ]] || return 0
+  local dur="${DURATION:-}"
+  if [[ -z "$dur" && -n "${START_TS:-}" ]]; then
+    dur=$(( $(now_epoch) - START_TS ))
+    (( dur < 1 )) && dur=1
+  fi
+  local report_msg="$err_extract"
+  if (( ${IS_INTERACTIVE:-0} == 0 && ec != 0 )) && [[ "${dur:-999}" =~ ^[0-9]+$ ]] && (( dur <= SHORT_FAIL_SEC )); then
+    local short_dir="${FM_AGY_SHORT_FAIL_DIR:-$(dirname "$USAGE_LOG")/agy-short-failures}"
+    if mkdir -p "$short_dir" 2>/dev/null && [[ -w "$short_dir" ]]; then
+      local sample_file=""
+      sample_file="$short_dir/$(date -u +%Y%m%dT%H%M%SZ)-${SELECTED_USER}-$$.log"
+      printf '%s\n' "$err_extract" | _fm_fqd_redact_tail > "$sample_file" 2>/dev/null || true
+      chmod 0644 "$sample_file" 2>/dev/null || true
+    fi
+    local normalized=""
+    normalized=$(printf '%s\n' "$err_extract" | _fm_fqd_unwrap_anchored_tail || true)
+    if [[ -n "$normalized" ]]; then
+      report_msg="$normalized"
+    fi
+  fi
+  _fm_fqd_report_error_message "$SELECTED_USER" "$report_msg" "${IS_INTERACTIVE:-0}"
+}
+
 run_live_agy_query() {
   local user="$1"
   shift
@@ -729,7 +815,8 @@ run_live_agy_query() {
     echo "[fm-agy-pool] Notice: live-query.lock already timed out in this run; skipping live query for '$user'." >&2
     return 1
   fi
-  local rc=0
+  local rc=0 err_buf=""
+  err_buf=$(mktemp "${TMPDIR:-/tmp}/fm-agy-live-err.XXXXXX" 2>/dev/null || true)
   (
     if ! flock -x -w "$LIVE_LOCK_WAIT" 9; then
       echo "[fm-agy-pool] Notice: live-query.lock wait timed out after ${LIVE_LOCK_WAIT}s; skipping live query for '$user'." >&2
@@ -752,13 +839,27 @@ run_live_agy_query() {
     if command -v timeout >/dev/null 2>&1 && (( LIVE_TIMEOUT > 0 )); then
       cmd=(timeout "$LIVE_TIMEOUT" "${cmd[@]}")
     fi
-    "${cmd[@]}" </dev/null 2>/dev/null || qrc=$?
+    if [[ -n "$err_buf" ]]; then
+      "${cmd[@]}" </dev/null 2>"$err_buf" || qrc=$?
+    else
+      "${cmd[@]}" </dev/null 2>/dev/null || qrc=$?
+    fi
     printf '%s\t%s\n' "$(now_epoch)" "$user" > "$last_file" 2>/dev/null || true
     if (( _LIVE_LOCK_IS_FQD == 0 )); then
       chmod 0644 "$last_file" 2>/dev/null || true
     fi
     exit "$qrc"
   ) 9>>"$lockfile" || rc=$?
+  if (( rc != 0 )) && [[ -n "$err_buf" && -s "$err_buf" ]]; then
+    local live_err=""
+    live_err=$(_fm_fqd_sanitize_stream < "$err_buf" || true)
+    if [[ -n "$live_err" ]] && grep -Eiq 'VALIDATION_REQUIRED|verify[[:space:]]+your[[:space:]]+account|please[[:space:]]+verify|verification_url|Eligibility check failed' <<<"$live_err"; then
+      local live_norm=""
+      live_norm=$(printf '%s\n' "$live_err" | _fm_fqd_unwrap_anchored_tail || true)
+      _fm_fqd_report_error_message "$user" "${live_norm:-$live_err}" 0
+    fi
+  fi
+  [[ -n "$err_buf" ]] && rm -f "$err_buf"
   return "$rc"
 }
 
@@ -809,7 +910,11 @@ ensure_account_catalog() {
     local _m
     IFS=',' read -r -a fqd_parsed <<<"${FQD_USER_MODELS[$user]}" || true
     if (( ${#fqd_parsed[@]} > 0 )); then
-      json=$(printf '%s\n' "${fqd_parsed[@]}" | grep -v '^$' | jq -R . | jq -s --arg u "$user" --argjson ts "$(now_epoch)" '{user: $u, fetched_at: $ts, models: .}')
+      local fqd_ts="${FQD_USER_FETCHED_EPOCH[$user]:-0}"
+      if [[ ! "$fqd_ts" =~ ^[0-9]+$ ]] || (( fqd_ts <= 0 )); then
+        fqd_ts=$(now_epoch)
+      fi
+      json=$(printf '%s\n' "${fqd_parsed[@]}" | grep -v '^$' | jq -R . | jq -s --arg u "$user" --argjson ts "$fqd_ts" '{user: $u, fetched_at: $ts, models: .}')
       tmp=$(mktemp "$STATE_DIR/.${user}.models.XXXXXX" 2>/dev/null || true)
       if [[ -n "$tmp" ]]; then
         printf '%s\n' "$json" > "$tmp"
@@ -1023,6 +1128,10 @@ check_account_quota() {
   _LIVE_INELIGIBLE=0
   _LIVE_UNKNOWN=0
   if (( FQD_ACTIVE == 0 )) || [[ "$mode" != "gate" && "$mode" != "start" ]]; then
+    if [[ "$mode" == "gate" || "$mode" == "start" ]] && is_fqd_ineligible "$user"; then
+      _LIVE_INELIGIBLE=1
+      return 2
+    fi
     record_live_quota "$mode" "$user" "$group"
     return $?
   fi
@@ -1115,6 +1224,7 @@ evaluate_candidate_account() {
   id "$u" >/dev/null 2>&1 || return 1
   is_authenticated "$u" || return 1
   is_user_exhausted "$u" && return 1
+  is_fqd_ineligible "$u" && return 1
 
   local last_pct="" last_exh=false
   IFS='|' read -r last_pct _ last_exh < <(get_effective_quota_reading "$u" "$group") || true
@@ -1224,6 +1334,10 @@ pick_sticky_user() {
     fi
     if is_user_exhausted "$explicit_user"; then
       echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' is marked exhausted for model '${model:-default}'." >&2
+      return 1
+    fi
+    if is_fqd_ineligible "$explicit_user"; then
+      echo "[fm-agy-pool] ERROR: Requested user '$explicit_user' is ineligible per FQD (status/hold/cooldown)." >&2
       return 1
     fi
     if [[ -n "$model" && "$model" != "default" ]] && ensure_account_catalog "$explicit_user"; then
@@ -1852,7 +1966,7 @@ select_pool_user() {
         echo "[fm-agy-pool] ERROR: pool at capacity: $POOL_ROOM_DETAIL." >&2
         return 75
       fi
-      if is_user_allowed_for_model "$EXPLICIT_USER" "$ROUTE_MODEL" && ! is_user_exhausted "$EXPLICIT_USER"; then
+      if is_user_allowed_for_model "$EXPLICIT_USER" "$ROUTE_MODEL" && ! is_user_exhausted "$EXPLICIT_USER" && ! is_fqd_ineligible "$EXPLICIT_USER"; then
         local rrc=0
         check_account_quota start "$EXPLICIT_USER" "$(model_usage_group "$ROUTE_MODEL")" || rrc=$?
         if (( rrc == 2 )); then
@@ -1877,6 +1991,7 @@ select_pool_user() {
       (( $(account_load "$active_user") < AGENTS_PER_ACCOUNT )) || continue
       is_user_allowed_for_model "$active_user" "$ROUTE_MODEL" || continue
       is_user_exhausted "$active_user" && continue
+      is_fqd_ineligible "$active_user" && continue
       if (( want_neon == 0 )) && catalog_is_reserved "$active_user"; then
         fit_reserved+=("$active_user")
       else
@@ -2528,6 +2643,10 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
       "$AGY_BIN" "${AGY_ARGS[@]}")
   fi
 
+  _FM_FQD_CALLOUT_DONE=0
+  _FM_FQD_SIGNAL=""
+  trap '_FM_FQD_SIGNAL=HUP; _fm_fqd_error_callout; exit 129' HUP
+  trap '_FM_FQD_SIGNAL=TERM; _fm_fqd_error_callout; exit 143' TERM
   set +e
   if [[ -t 0 && -t 1 ]]; then
     # Interactive worker pane: script(1) preserves the TTY while capturing output.
@@ -2544,6 +2663,9 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     exec 3<&-
   fi
   set -e
+  _FM_FQD_SIGNAL=""
+  trap 'exit 129' HUP
+  trap 'exit 143' TERM
 
   DURATION=$(( $(now_epoch) - START_TS ))
   (( DURATION < 1 )) && DURATION=1
@@ -2575,6 +2697,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   elif [[ $EXIT_CODE -eq 42 ]]; then
     HIT_QUOTA="true"
   fi
+  _fm_fqd_error_callout
 
   record_run "$SELECTED_USER" "$DURATION" "$HIT_QUOTA"
   if [[ "${AGY_ARGS[0]:-}" != models ]] && (( FQD_ACTIVE == 0 )); then
