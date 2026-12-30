@@ -41,7 +41,7 @@ It classifies the tool NAME by shape rather than against a fixed list.
 The tracked Claude PreToolUse matcher is `.*`, so every Claude tool name reaches the script and the script is the single owner of classification.
 A stem-enumerating matcher would reintroduce the fail-open-by-enumeration problem this guard exists to solve, because any future tool name outside the matcher would be silently missed before the script could inspect it.
 A tool is delegation-shaped when its normalized lowercase name contains a stem listed in `DELEGATION_STEMS` in `bin/fm-subagent-pretool-check.sh`, the authoritative classification owner.
-The exact tool name `AskUserQuestion` is not classified here: the script hands the payload to `bin/fm-askuser-pretool-check.sh`, which applies its own stand-in/away check and its own output contract, documented in [`configuration.md`](configuration.md).
+The exact tool name `AskUserQuestion` is not classified here: the script hands the payload to `bin/fm-askuser-pretool-check.sh`, which applies its own stand-in/away check and its own output contract, documented in that script's header; [`configuration.md`](configuration.md) describes when it denies.
 
 Three exclusions keep the shape test from producing false positives.
 
