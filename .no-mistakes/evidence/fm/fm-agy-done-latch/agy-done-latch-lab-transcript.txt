@@ -1,0 +1,59 @@
+=== [BASE 0715be0d (reproduce bug)] firstmate root: /tmp/tmp.wZACKFadzq | mode=local-only dirty=0 | worker head 81840d8d259a6398f2b7a8f217511bab0fb71554
+--- fm-crew-state.sh site-build:
+state: unknown · source: pane · harness state unavailable (unknown agy-regex)
+(exit 0)
+--- meta local_done_head after reading:
+(none)
+--- fm-merge-local.sh site-build:
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: missing or malformed local done head for task site-build; report readiness before approval
+(exit 1)
+--- project main after merge attempt: e08f7d219703dad654f3c0986e3fda8951adf212 (worker head 81840d8d259a6398f2b7a8f217511bab0fb71554)
+
+=== [CHANGE d83fef67 local-only clean] firstmate root: {run-worktree} | mode=local-only dirty=0 | worker head 40e2250520b16a976f05c542fb54143628b35006
+--- fm-crew-state.sh site-build:
+state: done · source: status-log · ready in branch fm/site-build · harness state unavailable (unknown agy-regex)
+(exit 0)
+--- meta local_done_head after reading:
+local_done_head=40e2250520b16a976f05c542fb54143628b35006
+--- fm-merge-local.sh site-build:
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+merged fm/site-build into local main (4728c2126028b9f5d0004daa2dc0b3d4d2ccf17a -> 40e2250) in /tmp/fm-lab.Mc1c0U/projects/site
+(exit 0)
+--- project main after merge attempt: 40e2250520b16a976f05c542fb54143628b35006 (worker head 40e2250520b16a976f05c542fb54143628b35006)
+
+=== [CHANGE dirty worktree (guard)] firstmate root: {run-worktree} | mode=local-only dirty=1 | worker head af8b7d8b9376db4db36483429c1b456096604605
+--- fm-crew-state.sh site-build:
+state: unknown · source: pane · harness state unavailable (unknown agy-regex) · work resumed after done
+(exit 0)
+--- meta local_done_head after reading:
+(none)
+--- fm-merge-local.sh site-build:
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: missing or malformed local done head for task site-build; report readiness before approval
+(exit 1)
+--- project main after merge attempt: 70ad81bd0c4ef68051599f31c803350111c2e58e (worker head af8b7d8b9376db4db36483429c1b456096604605)
+
+=== [CHANGE direct-PR (scope guard)] firstmate root: {run-worktree} | mode=direct-PR dirty=0 | worker head a2040c5c992a1868ec726104b2f8887eb00dd09b
+--- fm-crew-state.sh site-build:
+state: unknown · source: pane · harness state unavailable (unknown agy-regex)
+(exit 0)
+--- meta local_done_head after reading:
+(none)
+--- fm-merge-local.sh site-build:
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: missing or malformed local done head for task site-build; report readiness before approval
+(exit 1)
+--- project main after merge attempt: e19d206c506fbce78a13fbce1cd382bdea8af64d (worker head a2040c5c992a1868ec726104b2f8887eb00dd09b)
