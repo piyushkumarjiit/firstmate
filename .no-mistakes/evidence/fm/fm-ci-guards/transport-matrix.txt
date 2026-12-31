@@ -1,0 +1,26 @@
+claude   rc=2 docker system prune -af                            stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."}
+claude   rc=2 docker volume rm pgdata                            stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-volume-removal] docker volume rm removes persistent host data that may belong to other stacks; remove only volumes named for your own compose project or manage them explicitly."}
+claude   rc=2 docker rm -f other-db-1                            stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[foreign-container-removal] docker rm -f removes containers outside the active compose project; remove only containers named for $COMPOSE_PROJECT_NAME or without -f."}
+claude   rc=0 docker rm -f demo-web-1                            stdout= stderr=
+claude   rc=2 docker ps -aq | xargs docker rm -f                 stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[foreign-container-removal] docker rm -f removes containers outside the active compose project; remove only containers named for $COMPOSE_PROJECT_NAME or without -f."}
+claude   rc=2 ! docker system prune                              stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."}
+claude   rc=2 COMPOSE_PROJECT_NAME=other docker rm -f other-db-1 stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[foreign-container-removal] docker rm -f removes containers outside the active compose project; remove only containers named for $COMPOSE_PROJECT_NAME or without -f."}
+claude   rc=2 docker rm --force=1 other-db-1                     stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[foreign-container-removal] docker rm -f removes containers outside the active compose project; remove only containers named for $COMPOSE_PROJECT_NAME or without -f."}
+claude   rc=2 bash -c "docker system prune"                      stdout= stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."}
+claude   rc=0 docker compose -p demo down -v                     stdout= stderr=
+claude   rc=0 docker volume ls                                   stdout= stderr=
+claude   rc=0 echo docker system prune                           stdout= stderr=
+claude   rc=0 docker rm other-db-1                               stdout= stderr=
+claude   rc=0 git status                                         stdout= stderr=
+default  rc=2 docker system prune                                stdout={"decision":"deny","reason":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."} stderr={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."}
+cursor   rc=0 docker system prune                                stdout={"permission":"deny","user_message":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."} stderr=
+agy      rc=0 docker system prune                                stdout={"decision":"deny","reason":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."} stderr=
+--- --command shape (pi/omp/opencode)
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-volume-removal] docker volume rm removes persistent host data that may belong to other stacks; remove only volumes named for your own compose project or manage them explicitly."}
+{"decision":"deny","reason":"[docker-volume-removal] docker volume rm removes persistent host data that may belong to other stacks; remove only volumes named for your own compose project or manage them explicitly."}
+rc=2
+--- task worker FM_TASK_ID=t1
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."}
+rc=2
+--- unparseable json fails open
+rc=0
