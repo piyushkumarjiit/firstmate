@@ -3735,24 +3735,24 @@ test_quota_stop_ignores_tool_output_and_reports_only_agy_quota_lines() {
   local fx="$TMP_ROOT/quota_stop_narrow"
   make_named_account_fixture "$fx"
   make_stub_fqd_reporter "$fx"
-  printf 'curl -i https://api.example.test\n429 Too Many Requests\nrate limit exceeded, retrying\nerror: quota exceeded for bucket\n' | env PATH="$fx/bin:$PATH" \
+  printf 'curl -i https://api.example.test\n429 Too Many Requests\nrate limit exceeded, retrying\nerror: quota exceeded for bucket\nerror: RESOURCE_EXHAUSTED from upstream test server\n' | env PATH="$fx/bin:$PATH" \
     POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
     FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
     FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
     "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
   [ ! -e "$fx/reporter.log" ] || fail "tool output with HTTP 429 text must not be reported: $(cat "$fx/reporter.log")"
   [ "$(jq -r '.exhausted // false' "$fx/state/gpro2.state.json" 2>/dev/null || echo false)" = false ] || fail "tool output with HTTP 429 text must not mark exhaustion"
-  printf 'secret-plan-line\nconversation text here\nantigravity reported error: RESOURCE_EXHAUSTED\n' | env PATH="$fx/bin:$PATH" \
+  printf 'secret-plan-line\nconversation text here\nantigravity reported error: Individual quota reached.\n' | env PATH="$fx/bin:$PATH" \
     POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
     FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
     FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
     "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
-  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "an agy RESOURCE_EXHAUSTED line must mark exhaustion"
-  grep -q 'RESOURCE_EXHAUSTED' "$fx/reporter.log" || fail "reporter must receive the quota line"
+  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "agy's quota line must mark exhaustion"
+  grep -q 'Individual quota reached' "$fx/reporter.log" || fail "reporter must receive the quota line"
   if grep -q 'secret-plan-line\|conversation text here' "$fx/reporter.log"; then
     fail "reporter must not receive unrelated pane lines: $(cat "$fx/reporter.log")"
   fi
-  pass "a quota stop ignores generic 429/rate-limit tool output and sends only agy quota lines to FQD"
+  pass "a quota stop ignores generic 429/rate-limit/RESOURCE_EXHAUSTED tool output and sends only agy quota lines to FQD"
 }
 
 test_quota_stop_parses_reset_from_a_pane_wrapped_message() {
@@ -3786,8 +3786,16 @@ test_verification_block_survives_the_rolling_window_until_cleared() {
   [ "$(jq -r '.exhausted' "$fx/state/gpro1.state.json")" = true ] || fail "block flag must persist through selection"
   named_account_run "$fx" --status
   assert_contains "$OUT" "verification-block" "--status shows the verification block"
-  # A plain quota mark still rolls off with its window.
   named_account_run "$fx" --mark-exhausted gpro2
+  [ "$RC" -eq 1 ] || fail "a mark without --verification must be refused: $OUT"
+  named_account_run "$fx" --mark-exhausted gpro2 --verification --until 99999999999
+  [ "$RC" -eq 1 ] || fail "--until is not accepted: $OUT"
+  printf 'gpro3\n' > "$fx/state/task-some-task.user"
+  named_account_run "$fx" --mark-exhausted some-task --verification
+  [ "$RC" -eq 1 ] || fail "mark takes an account, not a task id: $OUT"
+  # An ordinary quota mark still rolls off with its window.
+  named_account_run "$fx" --record-quota-stop gpro2 <<<'Individual quota reached.'
+  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "quota stop must mark gpro2"
   jq '.reset_at = 1000' "$fx/state/gpro2.state.json" > "$fx/s.json" && mv "$fx/s.json" "$fx/state/gpro2.state.json"
   named_account_run "$fx" --check-account gpro2
   [ "$RC" -eq 0 ] || fail "an ordinary quota mark must still expire: $OUT"

@@ -1646,7 +1646,7 @@ pool_room() {
   return 75
 }
 
-AGY_QUOTA_STOP_RE='^[[:space:]]*((antigravity reported )?error:[[:space:]]*)?(Individual quota reached|RESOURCE_EXHAUSTED)'
+AGY_QUOTA_STOP_RE='^[[:space:]]*(antigravity reported error:[[:space:]]*)?Individual quota reached'
 QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
 
 # --- Subcommands (--usage, --status, --reset, --release, --check-*) ---
@@ -1677,7 +1677,7 @@ cmd_usage() {
 cmd_status() {
   printf "limits: %s hydrogen and %s neon accounts in use at once, %s agents per account (%s)\n" \
     "$HYDROGEN_ACCOUNTS" "$NEON_ACCOUNTS" "$AGENTS_PER_ACCOUNT" "$LIMITS_CONF"
-  printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %-14s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS" "DRIFT_COOLDOWN" "HOLD"
+  printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS" "DRIFT_COOLDOWN" "HOLD"
   local u
   for u in "${GPRO_USERS[@]}"; do
     local auth="PENDING_LOGIN"
@@ -1717,7 +1717,7 @@ cmd_status() {
     elif (( cd_until > $(now_epoch) )); then
       hold="start-cooldown-until-$(date -d "@$cd_until" +%FT%T%z 2>/dev/null || echo "$cd_until")"
     fi
-    printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %-14s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "${load}/${AGENTS_PER_ACCOUNT}" "$drift" "$hold"
+    printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "${load}/${AGENTS_PER_ACCOUNT}" "$drift" "$hold"
   done
   exit 0
 }
@@ -1783,28 +1783,24 @@ resolve_pool_account() {
   return 1
 }
 
-# --mark-exhausted <account> [--verification] [--until <epoch>]
+# --mark-exhausted <account> --verification: hold a verification-blocked account
+# out of rotation until --clear-exhausted lifts it.
 cmd_mark_exhausted() {
-  local ref="${1:-}" kind="" until_ts=0 user
-  shift || true
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --verification) kind=verification; shift ;;
-      --until) until_ts="${2:-0}"; shift 2 ;;
-      *) echo "[fm-agy-pool] ERROR: --mark-exhausted: unknown argument '$1'." >&2; exit 1 ;;
-    esac
-  done
-  [[ "$until_ts" =~ ^[0-9]+$ ]] || until_ts=0
-  user=$(resolve_pool_account "$ref") || { echo "[fm-agy-pool] ERROR: '$ref' is not a pool account or known task." >&2; exit 1; }
-  mark_account_exhausted "$user" "$until_ts" "$kind"
-  echo "[fm-agy-pool] Marked '$user' exhausted${kind:+ ($kind block; held until cleared)}."
+  local user="${1:-}"
+  if [[ $# -ne 2 || "$2" != --verification ]]; then
+    echo "[fm-agy-pool] ERROR: usage: --mark-exhausted <account> --verification" >&2
+    exit 1
+  fi
+  list_contains "$user" ${GPRO_USERS[@]+"${GPRO_USERS[@]}"} || { echo "[fm-agy-pool] ERROR: '$user' is not a pool account." >&2; exit 1; }
+  mark_account_exhausted "$user" 0 verification
+  echo "[fm-agy-pool] Marked '$user' exhausted (verification block; held until cleared)."
   exit 0
 }
 
 # --clear-exhausted <account>: explicit clear of exhaustion, verification block and start cooldown.
 cmd_clear_exhausted() {
-  local user
-  user=$(resolve_pool_account "${1:-}") || { echo "[fm-agy-pool] ERROR: '${1:-}' is not a pool account or known task." >&2; exit 1; }
+  local user="${1:-}"
+  list_contains "$user" ${GPRO_USERS[@]+"${GPRO_USERS[@]}"} || { echo "[fm-agy-pool] ERROR: '$user' is not a pool account." >&2; exit 1; }
   clear_account_holds "$user"
   write_state_file "$user" 0 0 0 "$DEFAULT_BUDGET_SEC" false
   echo "[fm-agy-pool] Cleared exhaustion and holds for '$user'."
@@ -1820,8 +1816,7 @@ cmd_record_start_failure() {
 }
 
 # --record-quota-stop <task|account>: stdin holds the stopped worker's visible
-# pane text. An agy quota message (Individual quota reached / RESOURCE_EXHAUSTED)
-# marks the account exhausted with the parsed reset and reports only those
+# pane text. agy's own "Individual quota reached" message marks the account exhausted with the parsed reset and reports only those
 # lines to FQD; anything else changes nothing.
 cmd_record_quota_stop() {
   local user ctx text rst_epoch msg
