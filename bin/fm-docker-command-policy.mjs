@@ -6,7 +6,6 @@
 // shell -c payloads are classified the same way across command guards.
 // Never executes, sources, or expands the command text.
 import fs from "node:fs";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { walkCommandPositions } from "./fm-arm-command-policy.mjs";
 
@@ -16,6 +15,8 @@ const REASONS = {
   "foreign-container-removal": "docker rm -f removes containers outside the active compose project; remove only containers named for $COMPOSE_PROJECT_NAME or without -f.",
   "docker-cleanup-unclassifiable": "this command mentions a machine-wide Docker cleanup inside shell syntax the guard cannot classify safely; rewrite it as a direct command using your own compose project name.",
 };
+
+const NESTED_COMMAND_WORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "time", "coproc", "function", "case", "in", "xargs", "nice", "stdbuf", "ionice"]);
 
 function deny(code) {
   return { decision: "deny", code, reason: REASONS[code] || REASONS["docker-cleanup-unclassifiable"] };
@@ -31,7 +32,7 @@ function basename(value) {
 }
 
 function parseArguments(argv) {
-  const result = { command: null, root: "", home: "" };
+  const result = { command: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--command" && i + 1 < argv.length) {
@@ -39,16 +40,6 @@ function parseArguments(argv) {
       i += 1;
     } else if (arg.startsWith("--command=")) {
       result.command = arg.slice("--command=".length);
-    } else if (arg === "--root" && i + 1 < argv.length) {
-      result.root = argv[i + 1];
-      i += 1;
-    } else if (arg.startsWith("--root=")) {
-      result.root = arg.slice("--root=".length);
-    } else if (arg === "--home" && i + 1 < argv.length) {
-      result.home = argv[i + 1];
-      i += 1;
-    } else if (arg.startsWith("--home=")) {
-      result.home = arg.slice("--home=".length);
     }
   }
   return result;
@@ -218,6 +209,7 @@ function evaluateRm(words, project) {
     operands.push(word);
   }
   if (!force) return null;
+  if (operands.length === 0) return deny("foreign-container-removal");
   for (const operand of operands) {
     if (!ownedContainer(operand, project)) return deny("foreign-container-removal");
   }
@@ -270,11 +262,13 @@ export function decide(command) {
       return;
     }
     // Compound-command nodes keep their control keyword as the command and
-    // list the body words after it. Inspect a docker word inside the body so
-    // `if true; then docker ...; fi` and `do docker ...; done` still get the
+    // list the body words after it, and argument-running wrappers such as
+    // xargs, nice, stdbuf, and ionice list the wrapped command after their own
+    // options. Inspect a docker word among those words so
+    // `if true; then docker ...; fi` and `xargs docker rm -f` still get the
     // exact same rule instead of falling through to the raw fallback.
     const controlKeyword = basename(position.command?.value || "");
-    if (["if", "then", "else", "elif", "while", "until", "do", "time", "coproc", "function", "case", "in"].includes(controlKeyword)) {
+    if (NESTED_COMMAND_WORDS.has(controlKeyword)) {
       for (let i = position.index + 1; i < position.words.length; i += 1) {
         if (basename(position.words[i].value) !== "docker") continue;
         classifiedDocker = true;
@@ -324,7 +318,7 @@ function invokedDirectly() {
 if (invokedDirectly()) {
   const args = parseArguments(process.argv.slice(2));
   const command = args.command === null ? "" : args.command;
-  const result = decide(command, args.root, args.home);
+  const result = decide(command);
   if (result.decision === "deny") {
     process.stdout.write(`deny\t${result.code}\t${result.reason}\n`);
   } else {

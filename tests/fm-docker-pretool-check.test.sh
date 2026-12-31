@@ -85,6 +85,9 @@ test_system_prune_denied() {
   expect_deny "wrapped sudo system prune" "" 'sudo -u root docker system prune' docker-system-prune
   expect_deny "wrapped command system prune" "" 'command docker system prune' docker-system-prune
   expect_deny "wrapped timeout system prune" "" 'timeout 5 docker system prune' docker-system-prune
+  expect_deny "wrapped nice system prune" "" 'nice docker system prune' docker-system-prune
+  expect_deny "wrapped stdbuf system prune" "" 'stdbuf -o0 docker system prune' docker-system-prune
+  expect_deny "wrapped ionice system prune" "" 'ionice -c3 docker system prune' docker-system-prune
   pass "docker system prune is denied across global options and wrappers"
 }
 
@@ -120,6 +123,12 @@ test_forced_rm_project_scoping() {
   expect_allow "rm -f exported project assignment" "" 'export COMPOSE_PROJECT_NAME=demo; docker rm -f demo-web-1'
   expect_allow "rm -f after double dash" demo 'docker rm -f -- demo-web-1'
   expect_deny "rm -f after double dash foreign" demo 'docker rm -f -- other-web-1' foreign-container-removal
+  expect_deny "xargs rm -f from stdin" demo 'docker ps -aq | xargs docker rm -f' foreign-container-removal
+  expect_deny "xargs -r rm -f from stdin" demo 'docker ps -aq | xargs -r docker rm -f' foreign-container-removal
+  expect_deny "xargs volume rm" "" 'xargs docker volume rm < vols' docker-volume-removal
+  expect_deny "rm -f with no operands" demo 'docker rm -f' foreign-container-removal
+  expect_allow "xargs rm -f own name" demo 'echo x | xargs docker rm -f demo-web-1'
+  expect_allow "xargs rm without force" demo 'docker ps -aq | xargs docker rm'
   pass "docker rm -f is denied only for containers outside the active compose project"
 }
 
@@ -300,11 +309,77 @@ test_per_harness_wiring() {
     || fail ".agents/hooks.json must register the docker guard"
   jq -e '.hooks.PreToolUse[] | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh")) | .command | contains("GROK_WORKSPACE_ROOT")' "$ROOT/.grok/hooks/fm-primary-docker-check.json" >/dev/null \
     || fail ".grok/hooks/fm-primary-docker-check.json must register the docker guard"
-  for file in .opencode/plugins/fm-primary-docker-check.js .pi/extensions/fm-primary-turnend-guard.ts .omp/extensions/fm-primary-turnend-guard.ts; do
-    grep -q 'fm-docker-pretool-check.sh' "$ROOT/$file" \
-      || fail "$file must invoke the docker guard owner"
+  pass "every tracked JSON harness registration invokes the docker guard owner"
+}
+
+write_stub_docker_checker() { # <repo>
+  local repo=$1 owner
+  mkdir -p "$repo/bin"
+  for owner in fm-cd-pretool-check.sh fm-arm-pretool-check.sh; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/$owner"
   done
-  pass "every tracked harness registration invokes the docker guard owner"
+  cat > "$repo/bin/fm-docker-pretool-check.sh" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = --command ] || exit 0
+case "${2:-}" in
+  *DENY_ME*) printf 'docker stub denied\n' >&2; exit 2 ;;
+esac
+exit 0
+SH
+  chmod +x "$repo/bin/"*.sh
+}
+
+test_opencode1_adapter_blocks_on_checker_exit_2() {
+  local repo out status
+  repo="$TMP_ROOT/opencode1-adapter"
+  write_stub_docker_checker "$repo"
+  out=$(env -u FM_TASK_ID PLUGIN="$ROOT/.opencode/plugins/fm-primary-docker-check.js" WORKTREE="$repo" node --input-type=module 2>&1 <<'EOF'
+import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.env.PLUGIN).href);
+const hooks = await mod.FmPrimaryDockerCheck({ worktree: process.env.WORKTREE });
+const hook = hooks["tool.execute.before"];
+let blocked = false;
+try {
+  await hook({ tool: "bash" }, { args: { command: "echo DENY_ME" } });
+} catch (error) {
+  blocked = String(error.message).includes("docker stub denied");
+}
+if (!blocked) throw new Error("checker exit 2 did not block the bash tool");
+await hook({ tool: "bash" }, { args: { command: "echo allowed" } });
+await hook({ tool: "read" }, { args: { command: "echo DENY_ME" } });
+EOF
+)
+  status=$?
+  expect_code 0 "$status" "OpenCode 1.x docker adapter must throw only when the checker exits 2: $out"
+  pass "OpenCode 1.x docker adapter blocks the bash tool exactly when the checker exits 2"
+}
+
+test_pi_adapter_blocks_on_checker_exit_2() {
+  local repo out status
+  repo="$TMP_ROOT/pi-adapter"
+  mkdir -p "$repo/.pi/extensions/lib" "$repo/state"
+  cp "$ROOT/.pi/extensions/fm-primary-turnend-guard.ts" "$repo/.pi/extensions/"
+  cp "$ROOT/.pi/extensions/lib/fm-operational-input.ts" "$ROOT/.pi/extensions/lib/fm-sessionstart-supervisor.mjs" "$repo/.pi/extensions/lib/"
+  write_stub_docker_checker "$repo"
+  out=$(env -u FM_TASK_ID EXT="$repo/.pi/extensions/fm-primary-turnend-guard.ts" FM_HOME="$repo" FM_ROOT_OVERRIDE="$repo" \
+    node --input-type=module 2>&1 <<'EOF'
+import { pathToFileURL } from "node:url";
+const handlers = new Map();
+const pi = { on(name, handler) { handlers.set(name, handler); }, sendMessage() {} };
+const mod = await import(pathToFileURL(process.env.EXT).href);
+mod.default(pi);
+const toolCall = handlers.get("tool_call");
+if (!toolCall) throw new Error("tool_call handler was not registered");
+const blocked = await toolCall({ type: "tool_call", toolName: "bash", input: { command: "echo DENY_ME" } });
+if (blocked.block !== true || !blocked.reason.includes("docker stub denied")) throw new Error(`checker exit 2 did not block: ${JSON.stringify(blocked)}`);
+const allowed = await toolCall({ type: "tool_call", toolName: "bash", input: { command: "echo allowed" } });
+if (allowed.block) throw new Error(`an allowed command was blocked: ${JSON.stringify(allowed)}`);
+process.exit(0);
+EOF
+)
+  status=$?
+  expect_code 0 "$status" "pi docker adapter must block only when the checker exits 2: $out"
+  pass "pi docker adapter returns block exactly when the checker exits 2"
 }
 
 test_policy_cli_contract
@@ -321,3 +396,5 @@ test_failopen_transport
 test_prefilter_is_strict_superset
 test_scripts_are_shellcheck_clean
 test_per_harness_wiring
+test_opencode1_adapter_blocks_on_checker_exit_2
+test_pi_adapter_blocks_on_checker_exit_2

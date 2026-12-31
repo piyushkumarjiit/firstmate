@@ -107,7 +107,7 @@ Without `--cursor`, a Cursor-delivered payload (carrying `cursor_version`) is re
 
 ## Shared classifier ownership
 
-`bin/fm-docker-command-policy.mjs` imports the shell tokenizer, command-position analysis, and recursive command walker (`Lexer`, `splitProgram`, `commandPosition`, `walkCommandPositions`) from `bin/fm-arm-command-policy.mjs`, the sole owner of firstmate's shell classification.
+`bin/fm-docker-command-policy.mjs` imports the recursive command walker `walkCommandPositions`, which carries the shared shell tokenizer and command-position analysis, from `bin/fm-arm-command-policy.mjs`, the sole owner of firstmate's shell classification.
 The docker guard never duplicates shell lexing; it adds only the docker-specific decision on top of that shared classifier.
 `bin/fm-arm-command-policy.mjs` runs its own CLI entry point only when invoked directly, never on import, so the sibling policies stay independent CLIs over one parser.
 
