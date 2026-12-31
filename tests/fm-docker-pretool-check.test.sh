@@ -127,7 +127,10 @@ test_forced_rm_project_scoping() {
   expect_deny "xargs -r rm -f from stdin" demo 'docker ps -aq | xargs -r docker rm -f' foreign-container-removal
   expect_deny "xargs volume rm" "" 'xargs docker volume rm < vols' docker-volume-removal
   expect_deny "rm -f with no operands" demo 'docker rm -f' foreign-container-removal
-  expect_allow "xargs rm -f own name" demo 'echo x | xargs docker rm -f demo-web-1'
+  expect_deny "xargs rm -f own name plus stdin" demo 'docker ps -aq | xargs docker rm -f demo-web-1' foreign-container-removal
+  expect_deny "xargs -n1 rm -f own name plus stdin" demo 'docker ps -aq | xargs -n1 docker rm -f demo-web-1' foreign-container-removal
+  expect_deny "xargs container rm -f own name plus stdin" demo 'docker ps -aq | xargs docker container rm -f demo-web-1' foreign-container-removal
+  expect_deny "nice xargs rm -f own name plus stdin" demo 'docker ps -aq | nice xargs docker rm -f demo-web-1' foreign-container-removal
   expect_allow "xargs rm without force" demo 'docker ps -aq | xargs docker rm'
   pass "docker rm -f is denied only for containers outside the active compose project"
 }
@@ -153,6 +156,12 @@ test_nested_and_compound_shell_denied() {
   expect_deny "if body" "" 'if true; then docker system prune; fi' docker-system-prune
   expect_deny "for body" "" 'for x in 1; do docker volume rm data; done' docker-volume-removal
   expect_deny "function body" "" 'function cleanup { docker system prune; }' docker-system-prune
+  expect_deny "nice shell payload" "" "nice sh -c 'docker system prune'" docker-system-prune
+  expect_deny "xargs shell payload" "" "echo x | xargs sh -c 'docker system prune -af'" docker-system-prune
+  expect_deny "stdbuf eval payload" "" "stdbuf -o0 eval 'docker volume rm data'" docker-volume-removal
+  expect_deny "if body shell payload" "" "if true; then bash -c 'docker system prune'; fi" docker-system-prune
+  expect_allow "nice shell payload own rm" demo "nice sh -c 'docker rm -f demo-web-1'"
+  expect_allow "xargs shell payload harmless" "" "echo x | xargs sh -c 'docker ps'"
   expect_allow "compound own rm" demo 'if true; then docker rm -f demo-web-1; fi'
   expect_deny "compound foreign rm" demo 'if true; then docker rm -f other-web-1; fi' foreign-container-removal
   pass "nested shell forms and compound commands preserve the same docker rules"

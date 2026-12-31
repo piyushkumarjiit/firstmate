@@ -148,7 +148,7 @@ function firstNonOption(words) {
   return -1;
 }
 
-function evaluateDocker(position, activeProject) {
+function evaluateDocker(position, activeProject, stdinOperands = false) {
   if (basename(position.command?.value || "") !== "docker") return null;
   const inline = assignmentFromWords(position.words.slice(0, position.index), "COMPOSE_PROJECT_NAME");
   const project = inline.found ? inline.value : activeProject;
@@ -173,17 +173,17 @@ function evaluateDocker(position, activeProject) {
     if (actionIndex < 0) return null;
     const action = rest[actionIndex].value;
     if (action !== "rm" && action !== "remove") return null;
-    return evaluateRm(rest.slice(actionIndex + 1), project);
+    return evaluateRm(rest.slice(actionIndex + 1), project, stdinOperands);
   }
 
   if (subcommand === "rm" || subcommand === "remove") {
-    return evaluateRm(rest, project);
+    return evaluateRm(rest, project, stdinOperands);
   }
 
   return null;
 }
 
-function evaluateRm(words, project) {
+function evaluateRm(words, project, stdinOperands) {
   let force = false;
   let optionsEnded = false;
   const operands = [];
@@ -209,7 +209,7 @@ function evaluateRm(words, project) {
     operands.push(word);
   }
   if (!force) return null;
-  if (operands.length === 0) return deny("foreign-container-removal");
+  if (stdinOperands || operands.length === 0) return deny("foreign-container-removal");
   for (const operand of operands) {
     if (!ownedContainer(operand, project)) return deny("foreign-container-removal");
   }
@@ -230,12 +230,29 @@ function rawMentionsCleanup(command) {
   return false;
 }
 
+function nestedShellPayload(words, start) {
+  const name = basename(words[start].value);
+  if (name === "eval") {
+    const rest = words.slice(start + 1);
+    return rest.every((word) => word.literal && word.subs.length === 0) ? rest.map((word) => word.value).join(" ") : null;
+  }
+  for (let i = start + 1; i < words.length; i += 1) {
+    if (!/^-[A-Za-z]*c[A-Za-z]*$/.test(words[i].value)) continue;
+    let payloadIndex = i + 1;
+    if (words[payloadIndex]?.value === "--") payloadIndex += 1;
+    const payload = words[payloadIndex];
+    return payload && payload.literal && payload.subs.length === 0 ? payload.value : null;
+  }
+  return "";
+}
+
 export function decide(command) {
   let activeProject = process.env.COMPOSE_PROJECT_NAME || "";
   const initialScan = scanComposeAssignments(command);
   let denial = null;
   let classifiedDocker = false;
-  const walk = walkCommandPositions(command, (position) => {
+  let nestedUnsupported = false;
+  const visit = (position) => {
     if (denial) return;
     if (position.command) {
       const name = basename(position.command.value);
@@ -264,22 +281,38 @@ export function decide(command) {
     // Compound-command nodes keep their control keyword as the command and
     // list the body words after it, and argument-running wrappers such as
     // xargs, nice, stdbuf, and ionice list the wrapped command after their own
-    // options. Inspect a docker word among those words so
-    // `if true; then docker ...; fi` and `xargs docker rm -f` still get the
-    // exact same rule instead of falling through to the raw fallback.
+    // options. Inspect the first docker, shell -c, or eval word among those
+    // words so `if true; then docker ...; fi`, `xargs docker rm -f`, and
+    // `nice sh -c '...'` still get the exact same rule instead of falling
+    // through to the raw fallback. Under xargs, stdin supplies extra operands,
+    // so a forced removal can never be proven owned.
     const controlKeyword = basename(position.command?.value || "");
     if (NESTED_COMMAND_WORDS.has(controlKeyword)) {
       for (let i = position.index + 1; i < position.words.length; i += 1) {
-        if (basename(position.words[i].value) !== "docker") continue;
-        classifiedDocker = true;
-        const nested = evaluateDocker({ ...position, command: position.words[i], index: i }, activeProject);
-        if (nested) denial = nested;
-        break;
+        const name = basename(position.words[i].value);
+        if (name === "docker") {
+          classifiedDocker = true;
+          const stdinOperands = position.words.slice(position.index, i).some((word) => basename(word.value) === "xargs");
+          const nested = evaluateDocker({ ...position, command: position.words[i], index: i }, activeProject, stdinOperands);
+          if (nested) denial = nested;
+          break;
+        }
+        if (["sh", "bash", "zsh", "eval"].includes(name)) {
+          const payload = nestedShellPayload(position.words, i);
+          if (payload === null) {
+            nestedUnsupported = true;
+          } else if (payload) {
+            const result = walkCommandPositions(payload, visit, 1);
+            if (result.unsupported || result.error) nestedUnsupported = true;
+          }
+          break;
+        }
       }
     }
-  });
+  };
+  const walk = walkCommandPositions(command, visit);
   if (denial) return denial;
-  if (walk.unsupported || walk.error) {
+  if (walk.unsupported || walk.error || nestedUnsupported) {
     // Unsupported compound commands, or shell syntax that cannot be tokenized,
     // only deny when the raw text still names a machine-wide cleanup shape.
     // Dynamic COMPOSE_PROJECT_NAME assignments in unsupported syntax are
