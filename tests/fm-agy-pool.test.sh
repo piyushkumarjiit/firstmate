@@ -3719,7 +3719,7 @@ if [[ "\${FM_TEST_AGY_MODE:-}" == tool429 ]]; then
   exit 0
 fi
 echo "secret-plan-line from the worker conversation"
-echo "antigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h30m0s."
+printf '\033[?25l\033[?2004hantigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h30m0s.\033[?25h\n'
 case "\${FM_TEST_AGY_MODE:-}" in
   fail) exit 1 ;;
   stop) touch "$fx/ready"; sleep 10; exit 0 ;;
@@ -3781,14 +3781,26 @@ test_quota_signal_stop_marks_exhaustion_with_reset_and_reports_to_fqd() {
   pass "stopping a worker after agy's quota message records the parsed reset and reports it to FQD"
 }
 
-test_quota_quit_stop_with_exit0_marks_exhaustion_and_reports_to_fqd() {
-  local fx="$TMP_ROOT/quota_quit_exit0" before rc=0
+test_quota_text_on_a_clean_exit_changes_nothing() {
+  local fx="$TMP_ROOT/quota_clean_exit" rc=0
+  make_quota_stop_fixture "$fx"
+  quota_stop_env "$fx" clean "$POOL" --model gemini-3.8-flash-high -p hi >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "a clean run must succeed, got $rc"
+  [ "$(jq -r '.exhausted // false' "$fx/state/gpro1.state.json")" = false ] || fail "a clean exit must not mark exhaustion"
+  if [ -e "$fx/reporter.log" ] && grep -q 'Individual quota reached' "$fx/reporter.log"; then
+    fail "a clean exit must not report quota to FQD: $(cat "$fx/reporter.log")"
+  fi
+  pass "quota text in a run that exits cleanly does not mark the account or report to FQD"
+}
+
+test_interactive_quit_after_quota_marks_exhaustion_and_reports_to_fqd() {
+  local fx="$TMP_ROOT/quota_interactive_quit" before rc=0
   make_quota_stop_fixture "$fx"
   before=$(date +%s)
-  quota_stop_env "$fx" clean "$POOL" --model gemini-3.8-flash-high -p hi >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] || fail "a /quit-style stop exits 0, got $rc"
-  assert_quota_stop_recorded "$fx" "$before" "a worker that exits 0 after agy's quota message"
-  pass "a worker stopped with exit 0 after agy's quota message records the parsed reset and reports it to FQD"
+  quota_stop_env "$fx" clean "$POOL" --model gemini-3.8-flash-high --prompt-interactive hi >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "a /quit stop of an interactive worker exits 0, got $rc"
+  assert_quota_stop_recorded "$fx" "$before" "an interactive worker quit with exit 0 after agy's quota message"
+  pass "an interactive worker quit with exit 0 after agy's escape-wrapped quota message records the parsed reset and reports it to FQD"
 }
 
 test_generic_429_tool_output_on_a_clean_exit_changes_nothing() {
@@ -4276,6 +4288,7 @@ fm_test_run \
   test_start_failures_cool_an_account_down_and_rotate_off_it \
   test_quota_exit_marks_exhaustion_with_reset_and_reports_to_fqd \
   test_quota_signal_stop_marks_exhaustion_with_reset_and_reports_to_fqd \
-  test_quota_quit_stop_with_exit0_marks_exhaustion_and_reports_to_fqd \
+  test_quota_text_on_a_clean_exit_changes_nothing \
+  test_interactive_quit_after_quota_marks_exhaustion_and_reports_to_fqd \
   test_generic_429_tool_output_on_a_clean_exit_changes_nothing \
   test_verification_block_survives_the_rolling_window_until_cleared

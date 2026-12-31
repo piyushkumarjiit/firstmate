@@ -839,7 +839,7 @@ _fm_fqd_report_error_message() {
 
 _fm_run_log_tail() {
   [[ -n "${RUN_LOG:-}" && -f "${RUN_LOG:-}" ]] || return 0
-  tail -c +"$((${RUN_LOG_OFFSET:-0} + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | tr -d '\r' | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true
+  tail -c +"$((${RUN_LOG_OFFSET:-0} + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | _fm_fqd_sanitize_stream || true
 }
 
 # A run log tail matching the given quota pattern marks the account exhausted
@@ -852,7 +852,7 @@ _fm_record_quota_exhaustion() {
   rst_epoch=$(parse_reset_epoch_from_log "$tail_clean")
   mark_account_exhausted "$SELECTED_USER" "$rst_epoch"
   echo "[fm-agy-pool] Account '$SELECTED_USER' hit quota exhaustion; marked exhausted until ${rst_epoch:-default-window}." >&2
-  msg=$(grep -Ei "$re" <<<"$tail_clean" | _fm_fqd_sanitize_stream | _fm_fqd_redact_tail | tail -n 3 || true)
+  msg=$(grep -Ei "$re" <<<"$tail_clean" | _fm_fqd_redact_tail | tail -n 3 || true)
   _fm_fqd_report_error_message "$SELECTED_USER" "$msg" "${IS_INTERACTIVE:-0}"
   return 0
 }
@@ -2852,7 +2852,7 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   DRIFT_LOG_MATCH="false"
   tail_clean=$(_fm_run_log_tail)
   if { (( EXIT_CODE != 0 )) && _fm_record_quota_exhaustion "$tail_clean" "$QUOTA_EXHAUSTION_RE"; } \
-    || _fm_record_quota_exhaustion "$tail_clean" "$AGY_QUOTA_STOP_RE"; then
+    || { (( IS_INTERACTIVE == 1 )) && _fm_record_quota_exhaustion "$tail_clean" "$AGY_QUOTA_STOP_RE"; }; then
     HIT_QUOTA="true"
   elif [[ -n "$tail_clean" ]] && (( EXIT_CODE != 0 )) && grep -Eiq "$CATALOG_DRIFT_RE" <<<"$tail_clean"; then
     DRIFT_LOG_MATCH="true"
