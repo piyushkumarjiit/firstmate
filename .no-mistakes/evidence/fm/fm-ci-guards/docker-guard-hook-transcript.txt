@@ -1,0 +1,6 @@
+cmd=[docker system prune -af] rc=2 out={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."}
+{"decision":"deny","reason":"[docker-system-prune] docker system prune removes all unused containers, images, networks, and build cache on the host; remove only specific resources you created."}
+cmd=[docker rm -f other-db-1] rc=2 out={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[foreign-container-removal] docker rm -f removes containers outside the active compose project; remove only containers named for $COMPOSE_PROJECT_NAME or without -f."}
+{"decision":"deny","reason":"[foreign-container-removal] docker rm -f removes containers outside the active compose project; remove only containers named for $COMPOSE_PROJECT_NAME or without -f."}
+cmd=[docker rm -f demo-web-1] rc=0 out=
+cmd=[docker ps] rc=0 out=

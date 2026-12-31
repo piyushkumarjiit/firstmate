@@ -1,0 +1,16 @@
+ok - docker policy CLI honors the deny/allow output contract
+ok - docker system prune is denied across global options and wrappers
+ok - docker volume rm/remove is denied and other volume commands stay allowed
+ok - docker rm -f is denied only for containers outside the active compose project
+ok - scoped compose commands and ordinary docker reads stay allowed
+ok - nested shell forms and compound commands preserve the same docker rules
+ok - docker cleanup text in data or echo arguments is not mistaken for a command
+ok - quoted, escaped, locale-quoted, and line-continued docker commands reach the classifier
+ok - task workers carrying FM_TASK_ID are guarded like the primary session
+ok - harness deny/allow output shaping matches the arm/cd transport contract
+ok - malformed input and missing jq/node fail open
+ok - transport prefilter fast-allows non-docker commands and delegates deniable forms
+ok - bin/fm-docker-pretool-check.sh is clean under bin/fm-lint.sh
+ok - every tracked JSON harness registration invokes the docker guard owner
+ok - OpenCode 1.x docker adapter blocks the bash tool exactly when the checker exits 2
+ok - pi docker adapter returns block exactly when the checker exits 2
