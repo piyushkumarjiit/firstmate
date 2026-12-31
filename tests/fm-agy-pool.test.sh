@@ -4197,6 +4197,96 @@ EOF
   pass "run_live_agy_query captures verification stderr, calls --report-error, and cleans up temp buffer"
 }
 
+test_shared_uv_and_hf_cache_env_forwarding() {
+  local fx="$TMP_ROOT/shared_cache" home="$TMP_ROOT/shared_cache/home"
+  local uv_dir="$TMP_ROOT/shared_cache/uv" hf_dir="$TMP_ROOT/shared_cache/hf"
+  make_named_account_fixture "$fx"
+  mkdir -p "$home/config" "$uv_dir" "$hf_dir"
+  : > "$fx/unusable"
+  cat > "$fx/bin/sudo" <<EOF2
+#!/usr/bin/env bash
+T=""
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in -n|-H) shift ;; -u) T="\$2"; shift 2 ;; *) break ;; esac
+done
+if [[ "\${1:-}" == "test" ]]; then
+  if [[ "\$*" == *"antigravity-oauth-token"* ]]; then
+    ! grep -qx "\$T" "$fx/unauth"
+    exit \$?
+  fi
+  if [[ -f "$fx/unusable" ]] && grep -qx "\$T:\${3:-}" "$fx/unusable"; then
+    exit 1
+  fi
+  shift
+  exec /usr/bin/test "\$@"
+fi
+SUDO_TARGET_USER="\$T" exec "\$@"
+EOF2
+  chmod +x "$fx/bin/sudo"
+  cat > "$fx/bin/agy" <<EOF2
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+  exit 0
+fi
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\tWeekly Limit Remaining\t90%%\t$FUTURE_WEEKLY\n"
+  printf "Gemini Models\tFive Hour Limit Remaining\t90%%\t$FUTURE_5H\n"
+  exit 0
+fi
+printf '%s|%s|%s\n' "\${UV_CACHE_DIR:-unset}" "\${UV_LINK_MODE:-unset}" "\${HF_HOME:-unset}" > "$fx/cache_env.log"
+exit 0
+EOF2
+  chmod +x "$fx/bin/agy"
+
+  run_cache_env() {
+    : > "$fx/cache_env.log"
+    env -u FM_AGY_SHARED_UV_CACHE -u FM_AGY_SHARED_HF_HOME -u FM_AGY_POOL_CACHE_CONF \
+      -u UV_CACHE_DIR -u UV_LINK_MODE -u HF_HOME \
+      PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
+      AGY_BIN="$fx/bin/agy" FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+      FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_HOME="$home" FM_AGY_PACING_SEC=0 \
+      "$@" "$POOL" --user gpro2 --model gemini-4-neon-medium -p hi >/dev/null 2>&1 </dev/null
+    cat "$fx/cache_env.log"
+  }
+
+  # 1. Unset: account's own cache left untouched.
+  [ "$(run_cache_env)" = "unset|unset|unset" ] \
+    || fail "unset shared cache knobs must leave UV_CACHE_DIR, UV_LINK_MODE, and HF_HOME unset"
+
+  # 2. Enabled via env: both exported, with UV_LINK_MODE=copy.
+  [ "$(run_cache_env env "FM_AGY_SHARED_UV_CACHE=$uv_dir" "FM_AGY_SHARED_HF_HOME=$hf_dir")" = "$uv_dir|copy|$hf_dir" ] \
+    || fail "enabled shared cache env knobs must export UV_CACHE_DIR, UV_LINK_MODE=copy, and HF_HOME"
+
+  # 3. Configured via config/agy-pool-cache, and empty env var disables only that cache.
+  cat > "$home/config/agy-pool-cache" <<EOF2
+shared_uv_cache=$uv_dir
+shared_hf_home=$hf_dir
+EOF2
+  [ "$(run_cache_env)" = "$uv_dir|copy|$hf_dir" ] \
+    || fail "config/agy-pool-cache shared_uv_cache/shared_hf_home must export UV_CACHE_DIR, UV_LINK_MODE=copy, and HF_HOME"
+  [ "$(run_cache_env env FM_AGY_SHARED_UV_CACHE=)" = "unset|unset|$hf_dir" ] \
+    || fail "empty FM_AGY_SHARED_UV_CACHE override must leave UV_CACHE_DIR and UV_LINK_MODE unset"
+  rm -f "$home/config/agy-pool-cache"
+
+  # 4. Unusable dirs: missing, non-directory, relative path, or account-denied.
+  [ "$(run_cache_env env "FM_AGY_SHARED_UV_CACHE=$fx/missing" "FM_AGY_SHARED_HF_HOME=$hf_dir")" = "unset|unset|$hf_dir" ] \
+    || fail "missing shared uv dir must leave UV_CACHE_DIR and UV_LINK_MODE unset"
+
+  printf 'not-a-dir\n' > "$fx/notdir"
+  [ "$(run_cache_env env "FM_AGY_SHARED_UV_CACHE=$uv_dir" "FM_AGY_SHARED_HF_HOME=$fx/notdir")" = "$uv_dir|copy|unset" ] \
+    || fail "non-directory shared hf path must leave HF_HOME unset"
+
+  [ "$(run_cache_env env "FM_AGY_SHARED_UV_CACHE=relative/uv" "FM_AGY_SHARED_HF_HOME=$hf_dir")" = "unset|unset|$hf_dir" ] \
+    || fail "relative shared uv path must leave UV_CACHE_DIR and UV_LINK_MODE unset"
+
+  printf 'gpro2:%s\n' "$uv_dir" > "$fx/unusable"
+  [ "$(run_cache_env env "FM_AGY_SHARED_UV_CACHE=$uv_dir" "FM_AGY_SHARED_HF_HOME=$hf_dir")" = "unset|unset|$hf_dir" ] \
+    || fail "account-unusable shared uv dir must leave UV_CACHE_DIR and UV_LINK_MODE unset"
+
+  pass "shared UV_CACHE_DIR (with UV_LINK_MODE=copy) and HF_HOME forward only when configured and usable"
+}
+
 fm_test_run \
   test_symlink_refuses_claude_model \
   test_pool_model_env_refuses_claude \
@@ -4291,4 +4381,5 @@ fm_test_run \
   test_quota_text_on_a_clean_exit_changes_nothing \
   test_interactive_quit_after_quota_marks_exhaustion_and_reports_to_fqd \
   test_generic_429_tool_output_on_a_clean_exit_changes_nothing \
-  test_verification_block_survives_the_rolling_window_until_cleared
+  test_verification_block_survives_the_rolling_window_until_cleared \
+  test_shared_uv_and_hf_cache_env_forwarding

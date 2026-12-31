@@ -2470,7 +2470,37 @@ When the file is absent, defaults are `enabled=on`, `root=/mnt/hdd-storage/fm-po
 `enabled` accepts `on` or `off`; setting `enabled=off` skips cache relocation, removes the cleanup cron entry on `bin/fm-agy-pool-setup.sh apply`, and makes `bin/fm-agy-pool-cache-clean.sh` exit without touching caches.
 `root` must be an absolute path without whitespace; when its parent directory does not exist on the host, `bin/fm-agy-pool-setup.sh` skips the relocation step without failing.
 `interval` accepts `<N>m` (`1` to `59`), `<N>h` (`1` to `24`), or `1d` and maps to the user crontab schedule installed by `bin/fm-agy-pool-setup.sh apply`.
-[`bin/fm-agy-pool-cache-lib.sh`](../bin/fm-agy-pool-cache-lib.sh) owns the file format and environment overrides (`FM_AGY_POOL_CACHE_CONF`, `FM_AGY_POOL_CACHE_ENABLED`, `FM_AGY_POOL_CACHE_ROOT`, `FM_AGY_POOL_CACHE_INTERVAL`).
+[`bin/fm-agy-pool-cache-lib.sh`](../bin/fm-agy-pool-cache-lib.sh) owns the file format and environment overrides (`FM_AGY_POOL_CACHE_CONF`, `FM_AGY_POOL_CACHE_ENABLED`, `FM_AGY_POOL_CACHE_ROOT`, `FM_AGY_POOL_CACHE_INTERVAL`, `FM_AGY_SHARED_UV_CACHE`, `FM_AGY_SHARED_HF_HOME`).
+
+### Shared read-mostly caches (`shared_uv_cache`, `shared_hf_home`)
+
+Pool workers can optionally share two read-mostly caches across isolated Linux pool accounts on the root SSD: `uv` packages (`UV_CACHE_DIR`) and Hugging Face models (`HF_HOME`).
+Other tool caches (`npm`, `gradle`, `pip`, `go`, Playwright) remain per-account under the relocation settings above.
+
+Optional keys in `config/agy-pool-cache` (overridden by `FM_AGY_SHARED_UV_CACHE` and `FM_AGY_SHARED_HF_HOME`):
+
+```text
+shared_uv_cache=/var/cache/firstmate/uv
+shared_hf_home=/var/cache/firstmate/hf
+```
+
+Both are unset by default.
+When configured, [`bin/fm-agy-pool.sh`](../bin/fm-agy-pool.sh) checks that the selected pool account can read, write, and traverse the directory (`test -d <dir> -a -r <dir> -a -w <dir> -a -x <dir>` via `sudo`) before forwarding `UV_CACHE_DIR` or `HF_HOME` across `sudo` `env_reset`.
+When a knob is unset or the directory is unusable by that account, `bin/fm-agy-pool.sh` leaves the account's own cache untouched.
+Whenever `UV_CACHE_DIR` is forwarded, `bin/fm-agy-pool.sh` also exports `UV_LINK_MODE=copy` so `uv` copies packages into each worker's own virtual environment instead of hardlinking across Linux accounts (which fails under `fs.protected_hardlinks` and would share mutable inodes across accounts).
+
+**One-time host setup**
+
+Create the shared directories on the root SSD (not `/mnt/hdd-storage`, which is a slow HDD) owned by the shared `agents` group with setgid and group read/write, and ensure every pool account belongs to `agents` (`sudo bin/fm-agy-pool-provision.sh` already adds listed pool users to `agents`):
+
+```bash
+sudo install -d -m 2775 -o "$USER" -g agents /var/cache/firstmate/uv /var/cache/firstmate/hf
+sudo setfacl -d -m g:agents:rwX /var/cache/firstmate/uv /var/cache/firstmate/hf
+# If any pool account is not yet in the shared group:
+# sudo usermod -aG agents <pool-user>
+```
+
+Then set `shared_uv_cache=/var/cache/firstmate/uv` and `shared_hf_home=/var/cache/firstmate/hf` in `config/agy-pool-cache` (or export `FM_AGY_SHARED_UV_CACHE` and `FM_AGY_SHARED_HF_HOME`).
 
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
