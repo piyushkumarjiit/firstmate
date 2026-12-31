@@ -842,17 +842,17 @@ _fm_run_log_tail() {
   tail -c +"$((${RUN_LOG_OFFSET:-0} + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | tr -d '\r' | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true
 }
 
-# A failed or signalled run whose log tail shows quota exhaustion marks the
-# account exhausted until the parsed reset and reports the quota lines to FQD.
+# A run log tail matching the given quota pattern marks the account exhausted
+# until the parsed reset and reports only the matching lines to FQD.
 _fm_record_quota_exhaustion() {
-  local tail_clean="$1" rst_epoch msg
+  local tail_clean="$1" re="$2" rst_epoch msg
   [[ -n "${SELECTED_USER:-}" && -n "$tail_clean" ]] || return 1
-  grep -Eiq "$QUOTA_EXHAUSTION_RE" <<<"$tail_clean" || return 1
+  grep -Eiq "$re" <<<"$tail_clean" || return 1
   QUOTA_LOG_MATCH="true"
   rst_epoch=$(parse_reset_epoch_from_log "$tail_clean")
   mark_account_exhausted "$SELECTED_USER" "$rst_epoch"
   echo "[fm-agy-pool] Account '$SELECTED_USER' hit quota exhaustion; marked exhausted until ${rst_epoch:-default-window}." >&2
-  msg=$(grep -Ei "$QUOTA_EXHAUSTION_RE" <<<"$tail_clean" | _fm_fqd_sanitize_stream | _fm_fqd_redact_tail | tail -n 3 || true)
+  msg=$(grep -Ei "$re" <<<"$tail_clean" | _fm_fqd_sanitize_stream | _fm_fqd_redact_tail | tail -n 3 || true)
   _fm_fqd_report_error_message "$SELECTED_USER" "$msg" "${IS_INTERACTIVE:-0}"
   return 0
 }
@@ -1694,7 +1694,7 @@ cmd_usage() {
 cmd_status() {
   printf "limits: %s hydrogen and %s neon accounts in use at once, %s agents per account (%s)\n" \
     "$HYDROGEN_ACCOUNTS" "$NEON_ACCOUNTS" "$AGENTS_PER_ACCOUNT" "$LIMITS_CONF"
-  printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS" "DRIFT_COOLDOWN" "HOLD"
+  printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS" "DRIFT_COOLDOWN"
   local u
   for u in "${GPRO_USERS[@]}"; do
     local auth="PENDING_LOGIN"
@@ -1727,14 +1727,7 @@ cmd_status() {
     load=$(account_load "$u")
     drift=$(active_drift_models "$u")
     [[ -n "$drift" ]] || drift="none"
-    local hold="none" cd_until
-    cd_until=$(account_start_cooldown_until "$u")
-    if account_verification_blocked "$u"; then
-      hold="verification-block"
-    elif (( cd_until > $(now_epoch) )); then
-      hold="start-cooldown-until-$(date -d "@$cd_until" +%FT%T%z 2>/dev/null || echo "$cd_until")"
-    fi
-    printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "${load}/${AGENTS_PER_ACCOUNT}" "$drift" "$hold"
+    printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "${load}/${AGENTS_PER_ACCOUNT}" "$drift"
   done
   exit 0
 }
@@ -2657,6 +2650,7 @@ add_queued_messages_setting
 # --- Main execution and quota-rotation loop ---
 
 QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
+AGY_QUOTA_STOP_RE='^[[:space:]]*(antigravity reported error:[[:space:]]*)?Individual quota reached'
 CATALOG_DRIFT_RE='invalid model selection .*not recognized'
 RETRIED_AFTER_QUOTA=0
 RETRIED_AFTER_DRIFT=0
@@ -2827,8 +2821,8 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   QUOTA_LOG_MATCH="false"
   DRIFT_LOG_MATCH="false"
   unset EXIT_CODE
-  trap '_FM_FQD_SIGNAL=HUP; _fm_record_quota_exhaustion "$(_fm_run_log_tail)" || true; _fm_fqd_error_callout; exit 129' HUP
-  trap '_FM_FQD_SIGNAL=TERM; _fm_record_quota_exhaustion "$(_fm_run_log_tail)" || true; _fm_fqd_error_callout; exit 143' TERM
+  trap '_FM_FQD_SIGNAL=HUP; _fm_record_quota_exhaustion "$(_fm_run_log_tail)" "$AGY_QUOTA_STOP_RE" || true; _fm_fqd_error_callout; exit 129' HUP
+  trap '_FM_FQD_SIGNAL=TERM; _fm_record_quota_exhaustion "$(_fm_run_log_tail)" "$AGY_QUOTA_STOP_RE" || true; _fm_fqd_error_callout; exit 143' TERM
   LAUNCH_TS=$(now_epoch)
   set +e
   if [[ -t 0 && -t 1 ]]; then
@@ -2857,7 +2851,8 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   QUOTA_LOG_MATCH="false"
   DRIFT_LOG_MATCH="false"
   tail_clean=$(_fm_run_log_tail)
-  if (( EXIT_CODE != 0 )) && _fm_record_quota_exhaustion "$tail_clean"; then
+  if { (( EXIT_CODE != 0 )) && _fm_record_quota_exhaustion "$tail_clean" "$QUOTA_EXHAUSTION_RE"; } \
+    || _fm_record_quota_exhaustion "$tail_clean" "$AGY_QUOTA_STOP_RE"; then
     HIT_QUOTA="true"
   elif [[ -n "$tail_clean" ]] && (( EXIT_CODE != 0 )) && grep -Eiq "$CATALOG_DRIFT_RE" <<<"$tail_clean"; then
     DRIFT_LOG_MATCH="true"
