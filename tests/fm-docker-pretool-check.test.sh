@@ -1,0 +1,323 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC1091,SC2016
+# Behavior tests for the docker-guard PreToolUse seatbelt (docs/docker-guard.md).
+#
+# bin/fm-docker-command-policy.mjs owns the block/allow decision and reuses the
+# shared shell classifier from bin/fm-arm-command-policy.mjs.
+# bin/fm-docker-pretool-check.sh is the stable transport: it gates task workers
+# and drives every harness entry form. This suite proves the decision matrix,
+# harness output shaping, task-worker stand-down, fail-open transport behavior,
+# the prefilter fast path, the policy CLI contract, and per-harness wiring.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-docker-pretool-check)
+CHECK="$ROOT/bin/fm-docker-pretool-check.sh"
+POLICY="$ROOT/bin/fm-docker-command-policy.mjs"
+OUT=""
+ERR=""
+RC=0
+
+run_checked() { # <project-or-empty> <mode-flags> <command>
+  local project=$1 flags=$2 cmd=$3
+  local -a envs=(env -u FM_TASK_ID -u GROK_AGENT -u GROK_HOOK_EVENT)
+  if [ -n "$project" ]; then
+    envs+=(COMPOSE_PROJECT_NAME="$project")
+  else
+    envs+=(-u COMPOSE_PROJECT_NAME)
+  fi
+  # shellcheck disable=SC2086 # flags is intentionally split into words
+  OUT=$("${envs[@]}" "$CHECK" $flags --command "$cmd" 2>"$TMP_ROOT/err")
+  RC=$?
+  ERR=$(cat "$TMP_ROOT/err")
+}
+
+run_stdin() { # <payload> <mode-flags> [task-id]
+  local payload=$1 flags=$2 task_id=${3-}
+  local -a envs=(env -u GROK_AGENT -u GROK_HOOK_EVENT)
+  if [ -n "$task_id" ]; then
+    envs+=(FM_TASK_ID="$task_id")
+  else
+    envs+=(-u FM_TASK_ID)
+  fi
+  # shellcheck disable=SC2086 # flags is intentionally split into words
+  OUT=$(printf '%s' "$payload" | "${envs[@]}" "$CHECK" $flags 2>"$TMP_ROOT/err")
+  RC=$?
+  ERR=$(cat "$TMP_ROOT/err")
+}
+
+expect_deny() { # <label> <project> <command> <code-prefix>
+  local label=$1 project=$2 cmd=$3 code=$4
+  run_checked "$project" "" "$cmd"
+  [ "$RC" -eq 2 ] || fail "$label: expected deny exit 2 for '$cmd', got $RC (stdout: $OUT stderr: $ERR)"
+  printf '%s' "$OUT" | jq -e '.decision == "deny"' >/dev/null 2>&1 \
+    || fail "$label: default deny must put Grok decision JSON on stdout: $OUT"
+  printf '%s' "$ERR" | jq -e --arg code "[$code]" '.hookSpecificOutput.permissionDecision == "deny" and (.systemMessage | startswith($code))' >/dev/null 2>&1 \
+    || fail "$label: stderr deny JSON missing expected [$code] reason for '$cmd': $ERR"
+}
+
+expect_allow() { # <label> <project> <command>
+  local label=$1 project=$2 cmd=$3
+  run_checked "$project" "" "$cmd"
+  [ "$RC" -eq 0 ] || fail "$label: expected allow exit 0 for '$cmd', got $RC (stderr: $ERR)"
+  [ -z "$OUT" ] && [ -z "$ERR" ] || fail "$label: allow must be silent for '$cmd', got stdout='$OUT' stderr='$ERR'"
+}
+
+test_policy_cli_contract() {
+  local out rc
+  out=$(env -u FM_TASK_ID -u COMPOSE_PROJECT_NAME node "$POLICY" --command 'docker system prune' 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "policy CLI must exit 0 for deny output, got $rc: $out"
+  [ "$(printf '%s' "$out" | cut -f1)" = deny ] || fail "policy CLI deny first field must be deny: $out"
+  [ "$(printf '%s' "$out" | cut -f2)" = docker-system-prune ] || fail "policy CLI deny code changed: $out"
+  out=$(env -u FM_TASK_ID -u COMPOSE_PROJECT_NAME node "$POLICY" --command 'docker compose down -v' 2>&1)
+  [ "$out" = allow ] || fail "policy CLI allow must print allow: $out"
+  pass "docker policy CLI honors the deny/allow output contract"
+}
+
+test_system_prune_denied() {
+  expect_deny "system prune" "" 'docker system prune' docker-system-prune
+  expect_deny "system prune -af" "" 'docker system prune -af --volumes' docker-system-prune
+  expect_deny "docker context system prune" "" 'docker --context prod system prune' docker-system-prune
+  expect_deny "short host option system prune" "" 'docker -H unix:///tmp/a.sock system prune' docker-system-prune
+  expect_deny "wrapped env system prune" "" 'env FOO=bar docker system prune' docker-system-prune
+  expect_deny "wrapped sudo system prune" "" 'sudo -u root docker system prune' docker-system-prune
+  expect_deny "wrapped command system prune" "" 'command docker system prune' docker-system-prune
+  expect_deny "wrapped timeout system prune" "" 'timeout 5 docker system prune' docker-system-prune
+  pass "docker system prune is denied across global options and wrappers"
+}
+
+test_volume_removal_denied() {
+  expect_deny "volume rm" "" 'docker volume rm data' docker-volume-removal
+  expect_deny "volume remove" "" 'docker volume remove data' docker-volume-removal
+  expect_deny "volume rm flags" "" 'docker volume rm -f data cache' docker-volume-removal
+  expect_deny "container volume form" "" 'sudo docker volume rm data' docker-volume-removal
+  expect_allow "volume ls" "" 'docker volume ls'
+  expect_allow "volume create" "" 'docker volume create logs'
+  expect_allow "volume prune not in scope" "" 'docker volume prune'
+  pass "docker volume rm/remove is denied and other volume commands stay allowed"
+}
+
+test_forced_rm_project_scoping() {
+  expect_deny "rm -f unset project" "" 'docker rm -f demo-db-1' foreign-container-removal
+  expect_deny "rm --force unset project" "" 'docker rm --force demo-db-1' foreign-container-removal
+  expect_deny "container rm -f unset project" "" 'docker container rm -f demo-db-1' foreign-container-removal
+  expect_deny "rm -f foreign under project" demo 'docker rm -f other-db-1' foreign-container-removal
+  expect_deny "rm -f mixed operands" demo 'docker rm -f demo-web-1 other-db-1' foreign-container-removal
+  expect_deny "rm -f unresolved variable" demo 'docker rm -f "$OTHER_NAME-web-1"' foreign-container-removal
+  expect_deny "rm -f glob" demo 'docker rm -f demo-*' foreign-container-removal
+  expect_allow "rm without force" demo 'docker rm demo-web-1'
+  expect_allow "rm -v without force" demo 'docker rm -v other-db-1'
+  expect_allow "rm -f own hyphen name" demo 'docker rm -f demo-web-1'
+  expect_allow "rm -f own underscore name" demo 'docker rm -f demo_web_1'
+  expect_allow "rm --force own name" demo 'docker rm --force demo-web-1'
+  expect_allow "container rm -f own name" demo 'docker container rm -f demo-web-1'
+  expect_allow "rm -f quoted env expansion" demo 'docker rm -f "${COMPOSE_PROJECT_NAME}-web-1"'
+  expect_allow "rm -f unquoted env expansion" demo 'docker rm -f $COMPOSE_PROJECT_NAME-web-1'
+  expect_allow "rm -f inline project assignment" "" 'COMPOSE_PROJECT_NAME=demo docker rm -f demo-web-1'
+  expect_allow "rm -f env wrapper assignment" "" 'env COMPOSE_PROJECT_NAME=demo docker rm -f demo-web-1'
+  expect_allow "rm -f exported project assignment" "" 'export COMPOSE_PROJECT_NAME=demo; docker rm -f demo-web-1'
+  expect_allow "rm -f after double dash" demo 'docker rm -f -- demo-web-1'
+  expect_deny "rm -f after double dash foreign" demo 'docker rm -f -- other-web-1' foreign-container-removal
+  pass "docker rm -f is denied only for containers outside the active compose project"
+}
+
+test_compose_commands_allowed() {
+  expect_allow "compose down -v" demo 'docker compose down -v'
+  expect_allow "compose explicit project down -v" "" 'docker compose -p demo down -v'
+  expect_allow "compose up" demo 'docker compose up -d'
+  expect_allow "compose rm -f" demo 'docker compose rm -f web'
+  expect_allow "docker ps" demo 'docker ps -aq'
+  expect_allow "docker inspect" demo 'docker inspect demo-web-1'
+  pass "scoped compose commands and ordinary docker reads stay allowed"
+}
+
+test_nested_and_compound_shell_denied() {
+  expect_deny "bash -c payload" "" "bash -c 'docker system prune'" docker-system-prune
+  expect_deny "bash -lc payload" "" "bash -lc 'docker volume rm data'" docker-volume-removal
+  expect_deny "eval payload" "" "eval 'docker system prune'" docker-system-prune
+  expect_deny "heredoc payload" "" $'bash <<\'EOF\'\ndocker system prune\nEOF' docker-system-prune
+  expect_deny "command substitution" "" 'echo $(docker volume rm data)' docker-volume-removal
+  expect_deny "backtick substitution" "" 'echo `docker system prune`' docker-system-prune
+  expect_deny "subshell" "" '(docker system prune)' docker-system-prune
+  expect_deny "if body" "" 'if true; then docker system prune; fi' docker-system-prune
+  expect_deny "for body" "" 'for x in 1; do docker volume rm data; done' docker-volume-removal
+  expect_deny "function body" "" 'function cleanup { docker system prune; }' docker-system-prune
+  expect_allow "compound own rm" demo 'if true; then docker rm -f demo-web-1; fi'
+  expect_deny "compound foreign rm" demo 'if true; then docker rm -f other-web-1; fi' foreign-container-removal
+  pass "nested shell forms and compound commands preserve the same docker rules"
+}
+
+test_data_only_mentions_allowed() {
+  expect_allow "echo text" "" "echo 'docker system prune -af'"
+  expect_allow "commit message" "" "git commit -m 'fix docker rm -f handling'"
+  expect_allow "grep search" "" "rg -n 'docker volume rm' docs tests"
+  expect_allow "printf data" "" "printf '%s\\n' 'docker system prune'"
+  expect_allow "quoted remote command data" "" "ssh host 'docker system prune'"
+  pass "docker cleanup text in data or echo arguments is not mistaken for a command"
+}
+
+test_quoting_and_escapes_reach_classifier() {
+  expect_deny "quoted command word" "" 'd"o"cker system prune' docker-system-prune
+  expect_deny "backslash command word" "" 'd\ocker system prune' docker-system-prune
+  expect_deny "ANSI-C quoted command" "" $'$\'\\x64\'ocker system prune' docker-system-prune
+  expect_deny "locale quoted command" "" '$"d"ocker system prune' docker-system-prune
+  expect_deny "line continuation" "" $'doc\\\nker system prune' docker-system-prune
+  expect_deny "split docker word" "" 'doc"ker" system prune' docker-system-prune
+  pass "quoted, escaped, locale-quoted, and line-continued docker commands reach the classifier"
+}
+
+test_task_workers_are_inert() {
+  OUT=$(env -u GROK_AGENT -u GROK_HOOK_EVENT FM_TASK_ID=task-1 "$CHECK" --command 'docker system prune' 2>"$TMP_ROOT/err"); RC=$?
+  ERR=$(cat "$TMP_ROOT/err")
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ] || fail "task worker must stand down silently, got rc=$RC out='$OUT' err='$ERR'"
+  pass "task workers carrying FM_TASK_ID stand down silently"
+}
+
+test_harness_output_shaping() {
+  local cursor_dup cursor_own agy_payload
+  run_checked "" "" 'docker system prune'
+  [ "$RC" -eq 2 ] || fail "default deny must exit 2"
+  printf '%s' "$OUT" | jq -e '.decision == "deny"' >/dev/null 2>&1 \
+    || fail "default deny must put Grok decision JSON on stdout: $OUT"
+  printf '%s' "$ERR" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1 \
+    || fail "default deny must put Claude-shaped deny JSON on stderr: $ERR"
+
+  run_checked "" "--claude" 'docker system prune'
+  [ "$RC" -eq 2 ] || fail "--claude deny must exit 2"
+  [ -z "$OUT" ] || fail "--claude deny must leave stdout empty: $OUT"
+  printf '%s' "$ERR" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1 \
+    || fail "--claude deny must carry hookSpecificOutput deny on stderr: $ERR"
+
+  run_checked "" "--claude" 'docker compose down -v'
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ] || fail "--claude allow must be silent"
+
+  cursor_dup='{"cursor_version":"2026.08.11-e8db854","tool_input":{"command":"docker system prune"}}'
+  run_stdin "$cursor_dup" ""
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ] || fail "Cursor duplicate must stand down without --cursor, got rc=$RC out='$OUT' err='$ERR'"
+  run_stdin "$cursor_dup" "--cursor"
+  [ "$RC" -eq 0 ] || fail "--cursor deny must exit 0"
+  printf '%s' "$OUT" | jq -e '.permission == "deny" and (.user_message | contains("[docker-system-prune]"))' >/dev/null 2>&1 \
+    || fail "--cursor deny must emit Cursor decision JSON: $OUT"
+  [ -z "$ERR" ] || fail "--cursor deny must leave stderr empty: $ERR"
+
+  agy_payload='{"toolCall":{"args":{"CommandLine":"docker system prune"}}}'
+  run_stdin "$agy_payload" "--agy"
+  [ "$RC" -eq 0 ] || fail "--agy deny must exit 0"
+  printf '%s' "$OUT" | jq -e '.decision == "deny" and (.reason | contains("[docker-system-prune]"))' >/dev/null 2>&1 \
+    || fail "--agy deny must emit agy decision JSON: $OUT"
+  [ -z "$ERR" ] || fail "--agy deny must leave stderr empty: $ERR"
+
+  run_stdin '{"tool_input":{"command":"docker compose ps"}}' "--claude"
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ] || fail "Claude stdin allow must be silent"
+  run_stdin '{"tool_name":"Bash","tool_input":{"command":"docker system prune"}}' "--claude"
+  [ "$RC" -eq 2 ] || fail "Claude stdin deny must exit 2"
+  [ -z "$OUT" ] || fail "Claude stdin deny must leave stdout empty: $OUT"
+  pass "harness deny/allow output shaping matches the arm/cd transport contract"
+}
+
+test_failopen_transport() {
+  local dir fakebin rc real tool payload
+  payload='{"tool_input":{"command":"docker system prune"}}'
+  printf '' | env -u FM_TASK_ID "$CHECK" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "empty stdin must fail open, got $rc"
+  printf 'not json {{{' | env -u FM_TASK_ID "$CHECK" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "unparseable stdin must fail open, got $rc"
+
+  dir=$(fm_test_tmproot fm-docker-pretool-failopen)
+  fakebin="$dir/fakebin"
+  mkdir -p "$fakebin"
+  for tool in bash cat; do
+    real=$(command -v "$tool")
+    ln -sf "$real" "$fakebin/$tool"
+  done
+  printf '%s' "$payload" | env -u FM_TASK_ID PATH="$fakebin" "$CHECK" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "missing jq must fail open, got $rc"
+
+  rm -f "$fakebin"/*
+  for tool in bash dirname; do
+    real=$(command -v "$tool")
+    ln -sf "$real" "$fakebin/$tool"
+  done
+  env -u FM_TASK_ID PATH="$fakebin" "$CHECK" --command 'docker system prune' >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "missing node must fail open, got $rc"
+  pass "malformed input and missing jq/node fail open"
+}
+
+test_prefilter_is_strict_superset() {
+  local dir fakebin rc
+  dir=$(fm_test_tmproot fm-docker-pretool-prefilter)
+  fakebin="$dir/fakebin"
+  mkdir -p "$fakebin"
+  local tool real
+  for tool in bash dirname; do
+    real=$(command -v "$tool")
+    ln -sf "$real" "$fakebin/$tool"
+  done
+  cat > "$fakebin/node" <<'SH'
+#!/usr/bin/env bash
+printf 'called\n' >> "${NODE_CALLED:?}"
+printf 'allow\n'
+SH
+  chmod +x "$fakebin/node"
+  rm -f "$dir/called"
+  env -u FM_TASK_ID NODE_CALLED="$dir/called" PATH="$fakebin" "$CHECK" --command 'echo hello' >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "non-docker command must fast-allow, got $rc"
+  [ ! -e "$dir/called" ] || fail "non-docker command must not invoke the classifier"
+
+  for cmd in 'docker system prune' 'd"o"cker system prune' 'doc\ker system prune' $'doc\\\nker system prune' $'$\'docker\' system prune'; do
+    rm -f "$dir/called"
+    env -u FM_TASK_ID NODE_CALLED="$dir/called" PATH="$fakebin" "$CHECK" --command "$cmd" >/dev/null 2>&1
+    rc=$?
+    [ "$rc" -eq 0 ] || fail "prefilter probe must delegate then allow with stub node for: $cmd (rc=$rc)"
+    [ -e "$dir/called" ] || fail "prefilter fast-allowed a docker/quoted-decoder command instead of delegating: $cmd"
+  done
+  pass "transport prefilter fast-allows non-docker commands and delegates deniable forms"
+}
+
+test_scripts_are_shellcheck_clean() {
+  local out
+  command -v shellcheck >/dev/null 2>&1 || { pass "shellcheck not installed, skipping"; return; }
+  out=$("$ROOT/bin/fm-lint.sh" "$CHECK" 2>&1) \
+    || fail "bin/fm-docker-pretool-check.sh is not lint-clean under the pinned definition: $out"
+  pass "bin/fm-docker-pretool-check.sh is clean under bin/fm-lint.sh"
+}
+
+test_per_harness_wiring() {
+  jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh --claude")) | .command | (contains("FM_TASK_ID") and contains("GROK_AGENT") and contains("GROK_HOOK_EVENT"))' "$ROOT/.claude/settings.json" >/dev/null \
+    || fail ".claude/settings.json must register the docker guard for Bash with task/grok gating"
+  jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh")) | .command | contains("FM_TASK_ID")' "$ROOT/.codex/hooks.json" >/dev/null \
+    || fail ".codex/hooks.json must register the docker guard for Bash"
+  jq -e '.hooks.preToolUse[] | select(.command | contains("fm-docker-pretool-check.sh --cursor")) | .command | contains("FM_TASK_ID")' "$ROOT/.cursor/hooks.json" >/dev/null \
+    || fail ".cursor/hooks.json must register the docker guard"
+  jq -e '.firstmate.PreToolUse[] | select(.matcher | contains("Bash")) | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh --agy"))' "$ROOT/.agents/hooks.json" >/dev/null \
+    || fail ".agents/hooks.json must register the docker guard"
+  jq -e '.hooks.PreToolUse[] | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh")) | .command | contains("GROK_WORKSPACE_ROOT")' "$ROOT/.grok/hooks/fm-primary-docker-check.json" >/dev/null \
+    || fail ".grok/hooks/fm-primary-docker-check.json must register the docker guard"
+  for file in .opencode/plugins/fm-primary-docker-check.js .pi/extensions/fm-primary-turnend-guard.ts .omp/extensions/fm-primary-turnend-guard.ts; do
+    grep -q 'fm-docker-pretool-check.sh' "$ROOT/$file" \
+      || fail "$file must invoke the docker guard owner"
+  done
+  pass "every tracked harness registration invokes the docker guard owner"
+}
+
+test_policy_cli_contract
+test_system_prune_denied
+test_volume_removal_denied
+test_forced_rm_project_scoping
+test_compose_commands_allowed
+test_nested_and_compound_shell_denied
+test_data_only_mentions_allowed
+test_quoting_and_escapes_reach_classifier
+test_task_workers_are_inert
+test_harness_output_shaping
+test_failopen_transport
+test_prefilter_is_strict_superset
+test_scripts_are_shellcheck_clean
+test_per_harness_wiring

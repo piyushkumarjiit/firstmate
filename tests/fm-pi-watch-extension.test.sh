@@ -5375,7 +5375,7 @@ test_opencode2_seatbelts_block_only_the_shell_tool() {
   repo="$TMP_ROOT/opencode2-seatbelt-root"
   mkdir -p "$repo/bin"
   git init -q "$repo"
-  for owner in fm-cd-pretool-check.sh fm-arm-pretool-check.sh; do
+  for owner in fm-cd-pretool-check.sh fm-docker-pretool-check.sh fm-arm-pretool-check.sh; do
     cat > "$repo/bin/$owner" <<'SH'
 #!/usr/bin/env bash
 [ "${1:-}" = --command ] || exit 0
@@ -5386,7 +5386,7 @@ exit 0
 SH
     chmod +x "$repo/bin/$owner"
   done
-  for plugin in fm-primary-cd-check.js fm-primary-pretool-check.js; do
+  for plugin in fm-primary-cd-check.js fm-primary-docker-check.js fm-primary-pretool-check.js; do
     out=$(PLUGIN="$ROOT/.opencode/plugins/$plugin" WORKTREE="$repo" node 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
 

@@ -666,6 +666,11 @@ SH
 case "$*" in *fm-watch-arm.sh*'&'*) printf 'fm watcher-arm seatbelt: blocked\n' >&2; exit 2 ;; esac; exit 0
 SH
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/fm-cd-pretool-check.sh"
+  cat > "$repo/bin/fm-docker-pretool-check.sh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *"docker system prune"*) printf 'docker seatbelt: blocked\n' >&2; exit 2 ;; esac
+exit 0
+SH
   # shellcheck disable=SC2016 # $2 expands in the generated script
   printf '#!/usr/bin/env bash\nprintf "OMP DIGEST source=%%s\\n" "$2"\n' > "$repo/bin/fm-sessionstart-run.sh"
   chmod +x "$repo/bin/"*.sh
@@ -693,6 +698,8 @@ const allowed = await handlers.get("tool_call")({ type: "tool_call", toolName: "
 if (allowed.block) throw new Error("an ordinary command was blocked");
 const blocked = await handlers.get("tool_call")({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh &" } }, {});
 if (blocked.block !== true || !blocked.reason.includes("seatbelt")) throw new Error(`backgrounded arm was not blocked: ${JSON.stringify(blocked)}`);
+const dockerBlocked = await handlers.get("tool_call")({ type: "tool_call", toolName: "bash", input: { command: "docker system prune" } }, {});
+if (dockerBlocked.block !== true || !dockerBlocked.reason.includes("docker seatbelt")) throw new Error(`docker cleanup was not blocked: ${JSON.stringify(dockerBlocked)}`);
 const r1 = await handlers.get("session_stop")({ type: "session_stop", stop_hook_active: false }, {});
 if (r1?.continue !== true) throw new Error(`guard exit 2 did not compel a continuation: ${JSON.stringify(r1)}`);
 if (!r1.additionalContext.startsWith("⁣FIRSTMATE_OP: v1 turn-end-guard: ")) throw new Error(`continuation context is not typed operational input: ${r1.additionalContext}`);

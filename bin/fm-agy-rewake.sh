@@ -247,15 +247,18 @@ record_delivery_failure() {  # <last-rc> <attempts>
   # Leave existing wake-queue rows untouched and append a durable check wake so
   # bin/fm-wake-drain.sh (and session restart) always surface the delivery loss.
   fm_wake_append check agy-rewake-delivery "$notice" >/dev/null 2>&1 || true
+  # Prepare the notice before publishing it, clear the channel, then publish the
+  # notice last. Its appearance is the failure signal observers wait on, so the
+  # channel must already be gone when it becomes visible.
   tmp=$(umask 077; mktemp "$STATE/.agy-rewake-delivery-failed.XXXXXX" 2>/dev/null) || tmp=
-  if [ -n "$tmp" ]; then
-    if printf '%s\n' "$notice" >"$tmp" 2>/dev/null; then
-      mv -f "$tmp" "$FAILED_NOTICE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
-    else
-      rm -f "$tmp" 2>/dev/null || true
-    fi
+  if [ -n "$tmp" ] && ! printf '%s\n' "$notice" >"$tmp" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null || true
+    tmp=
   fi
   rm -f "$CHANNEL" "$STATE/.agy-rewake-asked" 2>/dev/null || true
+  if [ -n "$tmp" ]; then
+    mv -f "$tmp" "$FAILED_NOTICE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+  fi
 }
 
 deliver() {  # <text>

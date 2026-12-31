@@ -186,7 +186,7 @@ No automatic quota failover was exercised or claimed; every handoff above was an
 
 Primary and persistent secondmate execution is verified through native `.agents/hooks.json` integration.
 Session-open digest injection is implemented by `bin/fm-sessionstart-agy.sh` on the `SessionStart` event.
-PreToolUse seatbelts enforce execution safety through `bin/fm-arm-pretool-check.sh --agy`, `bin/fm-cd-pretool-check.sh --agy`, and `bin/fm-subagent-pretool-check.sh --agy`.
+PreToolUse seatbelts enforce execution safety through `bin/fm-arm-pretool-check.sh --agy`, `bin/fm-cd-pretool-check.sh --agy`, `bin/fm-docker-pretool-check.sh --agy`, and `bin/fm-subagent-pretool-check.sh --agy`.
 In primary and secondmate homes, watcher commands are classified by the shared arm-command policy, `cd` commands are denied in favor of absolute paths or `cwd`, and subagent invocations (`invoke_subagent`, `define_subagent`) are denied while inspection tools (`manage_subagents`, `manage_task`) remain permitted.
 See the [Antigravity supervision protocol](../supervision-protocols/agy.md) for the Stop-hook handoff.
 Session lock verification recognizes `agy` process ancestry via `bin/fm-session-lock-lib.sh`.

@@ -38,7 +38,7 @@ install_command_hook_fixture() { # <root> <registration>
   printf '# Firstmate hook fixture\n' > "$root/AGENTS.md"
   cp "$ROOT/$registration" "$root/$registration"
   for script in fm-sessionstart-run.sh fm-arm-pretool-check.sh fm-cd-pretool-check.sh \
-    fm-subagent-pretool-check.sh fm-turnend-guard.sh fm-claude-stop-autoarm.sh \
+    fm-docker-pretool-check.sh fm-subagent-pretool-check.sh fm-turnend-guard.sh fm-claude-stop-autoarm.sh \
     fm-sessionstart-cursor.sh fm-turnend-guard-cursor.sh fm-sessionstart-nudge.sh \
     fm-turnend-guard-grok.sh fm-host-mirror.sh fm-stow-guard.sh fm-codex-stop-park.sh \
     fm-working-ledger.sh; do
@@ -99,6 +99,7 @@ claude|.claude/settings.json
 codex|.codex/hooks.json
 cursor|.cursor/hooks.json
 grok-cd|.grok/hooks/fm-primary-cd-check.json
+grok-docker|.grok/hooks/fm-primary-docker-check.json
 grok-pretool|.grok/hooks/fm-primary-pretool-check.json
 grok-sessionstart|.grok/hooks/fm-primary-sessionstart-nudge.json
 grok-turnend|.grok/hooks/fm-primary-turnend-guard.json
@@ -182,6 +183,7 @@ JS
     done
   done <<'EOF'
 fm-primary-cd-check.js|FmPrimaryCdCheck
+fm-primary-docker-check.js|FmPrimaryDockerCheck
 fm-primary-pretool-check.js|FmPrimaryPretoolCheck
 fm-primary-sessionstart-nudge.js|FmPrimarySessionstartNudge
 fm-primary-turnend-guard.js|FmPrimaryTurnendGuard
