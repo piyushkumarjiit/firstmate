@@ -2577,6 +2577,94 @@ EOF2
   pass "PR-step-only failure writes unkeyed blocked line and pr-not-opened blocker"
 }
 
+test_pr_handoff_on_owner_opens_project_is_done_not_blocked() {
+  local sha tdir stat_line
+  sha=$(setup_fixture task_pr_handoff)
+  tdir="$TMP_ROOT/task_pr_handoff"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'wt\n' > "$tdir/config/owner-opens-prs"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run") exit 1 ;;
+  "axi status")
+    cat <<'STAT'
+run:
+  id: "01PH"
+  status: failed
+  head: ${sha:0:8}
+  head_sha: $sha
+  error: "step pr failed: GraphQL: Resource not accessible by personal access token (createPullRequest)"
+outcome: failed
+steps[9]{step,status}:
+  intent,completed
+  rebase,completed
+  review,completed
+  test,completed
+  document,completed
+  lint,completed
+  push,completed
+  pr,failed
+  ci,pending
+STAT
+    ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_pr_handoff run >/dev/null 2>&1 || true
+  stat_line=$(tail -n 1 "$tdir/state/task_pr_handoff.status")
+  assert_contains "$stat_line" "done [at=" "expected done status line: $stat_line"
+  assert_contains "$stat_line" "PR handoff" "line must name the PR handoff: $stat_line"
+  [ ! -e "$tdir/state/task_pr_handoff.nm-blocker" ] || fail "handoff must not write a blocker file"
+  [ -f "$tdir/state/task_pr_handoff.pr-handoff" ] || fail "handoff must write the pr-handoff marker"
+  pass "token 403 at the PR step on an owner-opens project is an expected handoff"
+}
+
+test_pr_handoff_ignores_non_token_pr_failure_on_owner_opens_project() {
+  local sha tdir stat_line
+  sha=$(setup_fixture task_pr_handoff_other)
+  tdir="$TMP_ROOT/task_pr_handoff_other"
+  mkdir -p "$tdir/bin" "$tdir/config"
+  printf 'wt\n' > "$tdir/config/owner-opens-prs"
+  cat > "$tdir/bin/no-mistakes" <<EOF2
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "axi run") exit 1 ;;
+  "axi status")
+    cat <<'STAT'
+run:
+  id: "01PO"
+  status: failed
+  head: ${sha:0:8}
+  head_sha: $sha
+  error: "step pr failed: network unreachable"
+outcome: failed
+steps[9]{step,status}:
+  intent,completed
+  rebase,completed
+  review,completed
+  test,completed
+  document,completed
+  lint,completed
+  push,completed
+  pr,failed
+  ci,pending
+STAT
+    ;;
+esac
+exit 0
+EOF2
+  chmod +x "$tdir/bin/no-mistakes"
+  PATH="$tdir/bin:$PATH" FM_HOME="$tdir" FM_STATE_OVERRIDE="$tdir/state" FM_DATA_OVERRIDE="$tdir/data" \
+    FM_DELIVER_FOREGROUND=1 "$DELIVER" task_pr_handoff_other run >/dev/null 2>&1 || true
+  stat_line=$(tail -n 1 "$tdir/state/task_pr_handoff_other.status")
+  assert_contains "$stat_line" "blocked [at=" "non-403 PR failure must stay blocked: $stat_line"
+  [ ! -e "$tdir/state/task_pr_handoff_other.pr-handoff" ] || fail "non-403 failure must not write the handoff marker"
+  pass "a non-token PR failure on an owner-opens project stays a blocker"
+}
+
 test_pr_not_opened_blocks_blind_rerun_on_same_head() {
   local sha tdir out rc=0
   sha=$(setup_fixture task_pr_only_rerun)
@@ -4592,6 +4680,8 @@ fm_test_run \
   test_status_counts_same_second_fix_responds_as_separate_rounds \
   test_drive_log_own_lines_are_utc_stamped \
   test_pr_step_only_failure_writes_pr_not_opened_blocker \
+  test_pr_handoff_on_owner_opens_project_is_done_not_blocked \
+  test_pr_handoff_ignores_non_token_pr_failure_on_owner_opens_project \
   test_pr_not_opened_blocks_blind_rerun_on_same_head \
   test_code_step_failure_still_writes_outcome_failed \
   test_done_with_pr_registers_through_pr_check \

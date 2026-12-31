@@ -448,6 +448,28 @@ daemon start|<unset>" "$got" 'only host reads and the run-targeted abort use the
   pass 'the resolver applies to host reads and axi abort --run only'
 }
 
+test_pr_handoff_marker_records_the_failed_run_as_handed_off() {
+  local d out
+  d=$(make_case handoff)
+  seed_db "$d" current <<EOF
+repo r1 $d/project
+run first r1 fm/task failed 100
+inv first review cold ok 10 1 2 3 4 1 2 3
+EOF
+  out=$(recorded "$d") || fail "record failed"
+  assert_equals '"failed"' "$(field "$out" '.runs[0].status')" 'without a marker the failed run stays failed'
+  d=$(make_case handoff-marked)
+  seed_db "$d" current <<EOF
+repo r1 $d/project
+run first r1 fm/task failed 100
+inv first review cold ok 10 1 2 3 4 1 2 3
+EOF
+  printf 'abc\n' > "$d/home/state/task.pr-handoff"
+  out=$(recorded "$d") || fail "record failed"
+  assert_equals '"handed_off"' "$(field "$out" '.runs[0].status')" 'a PR handoff marker records the failed run as handed_off'
+  pass 'a PR handoff marker records the newest failed run as handed_off'
+}
+
 test_refusals() {
   local d rc
   d=$(make_case refusals)
@@ -479,4 +501,5 @@ test_home_resolver_finds_a_workspace_home_when_nm_home_is_unset
 test_explicit_nm_home_wins_over_the_resolver
 test_unusable_resolver_answers_keep_the_ambient_home
 test_home_resolver_scope_is_host_reads_and_run_abort
+test_pr_handoff_marker_records_the_failed_run_as_handed_off
 test_refusals

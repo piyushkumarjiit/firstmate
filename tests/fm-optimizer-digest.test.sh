@@ -127,6 +127,19 @@ PY
   pass "generic normalization merges path, sha, line, and timestamp variants"
 }
 
+test_pipeline_spend_non_failure_statuses_are_not_failures() {
+  local h out recent_iso
+  h=$(make_home spendok)
+  recent_iso=$(TZ=UTC0 date -d "@$((NOW - 3600))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || TZ=UTC0 date -r "$((NOW - 3600))" +%Y-%m-%dT%H:%M:%SZ)
+  cat > "$h/data/pipeline-spend.jsonl" <<JSONL
+{"task":"t1","recorded_at":"$recent_iso","source":"no-mistakes-state","repo":"/repos/gamma","runs":[{"id":"a","status":"running","duration_ms":3900000},{"id":"b","status":"checks_passed","duration_ms":3900000},{"id":"c","status":"handed_off","duration_ms":3900000},{"id":"d","status":"pending","duration_ms":3900000}],"purposes":[]}
+JSONL
+  out=$(run_digest "$h" --min-occurrences 1 --min-manual-approvals 10 --min-failed-minutes 1)
+  printf '%s\n' "$out" | grep -q 'status=NO_ACTIONABLE_CLUSTERS' || fail "non-failure run statuses must not count as failures: $out"
+  pass "running, checks_passed, handed_off, and pending runs are not counted as failures"
+}
+
 test_pipeline_spend_aggregation_and_thresholds() {
   local h out recent_iso old_iso
   h=$(make_home spend)
@@ -683,6 +696,7 @@ test_empty_data_produces_no_actionable_digest
 test_drive_logs_window_and_approve_vs_fix
 test_generic_normalization_merges_variants
 test_pipeline_spend_aggregation_and_thresholds
+test_pipeline_spend_non_failure_statuses_are_not_failures
 test_secret_scrubbing_and_cli_exits
 test_findings_table_parsed_by_header_columns
 test_findings_table_description_before_trailing_columns

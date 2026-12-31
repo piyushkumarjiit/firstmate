@@ -258,7 +258,7 @@ if src_spend and spend_path.is_file() and not spend_path.is_symlink():
             if t_id:
                 task_to_repo[t_id] = r_name
             for run in rec.get("runs") or []:
-                if isinstance(run, dict) and str(run.get("status") or "unknown") not in ("completed", "passed", "ok", "success"):
+                if isinstance(run, dict) and str(run.get("status") or "unknown") not in ("completed", "passed", "ok", "success", "checks_passed", "handed_off", "pending", "running"):
                     st, dur = str(run.get("status") or "unknown"), float(run.get("duration_ms") or 0)
                     add_event(r_name, "pipeline_spend", f"run:{st}", f"run status {st}", occ=1, fmin=dur / 60000.0,
                               task_id=t_id or None, excerpt=f"run {run.get('id', '?')} status={st} duration_ms={int(dur)}")

@@ -16,7 +16,10 @@ set -euo pipefail
 # worktree HEAD whose history still contains that recorded head, from the
 # worker's committed SHA up to HEAD, until FM_DELIVER_RETRY=1 acknowledges the
 # cause was fixed. A run that validated through push and failed only at `pr`
-# is recorded as kind=pr-not-opened.
+# is recorded as kind=pr-not-opened, except that a token 403 on a project listed
+# in config/owner-opens-prs is an expected handoff: status `done: pushed ...` and
+# a state/<id>.pr-handoff marker, which bin/fm-pipeline-spend.sh records as
+# handed_off so the optimizer digest does not count the run as a failure.
 #
 # `respond --ignore` accepts `--ignore-reason ID:REASON` and
 # `--ignore-reasons-file PATH` (supervisor `ignore-reason=` / `ignore-reasons-file=`).
@@ -409,6 +412,16 @@ else
 fi
 
 BLOCKER_FILE="$FM_STATE/${TASK}.nm-blocker"
+
+# 0 when config/owner-opens-prs (one project directory name per line) lists this
+# task's project: its owner opens PRs by hand, so a token 403 at the pr step is a
+# handoff. Absent file means no project opts in.
+owner_opens_prs() {
+  local f="$FM_CONFIG/owner-opens-prs" name
+  [[ -f "$f" && ! -L "$f" && -n "${PROJECT_DIR:-}" ]] || return 1
+  name=$(basename "$PROJECT_DIR")
+  grep -qxF -- "$name" "$f"
+}
 FORMAT_GATE_FILE="$FM_DATA/${TASK}/format-gate-failed"
 
 format_gate_failed_for_head() {
@@ -1489,6 +1502,15 @@ handle_gate_or_outcome() {
         local pushed pr_err
         pushed=$(fm_nm_strip_quotes "$(fm_nm_field "$status_toon" head_sha)")
         pr_err=$(fm_nm_strip_quotes "$(fm_nm_field "$status_toon" error)")
+        if owner_opens_prs && [[ "$pr_err" == *"Resource not accessible by personal access token"* || "$pr_err" == *"HTTP 403"* ]]; then
+          # Expected handoff: the owner opens this project's PRs by hand, so the
+          # token's 403 at the pr step is a pushed branch ready to open, not a failure.
+          printf '%s\n' "${pushed:-$ACTUAL_SHA}" > "$FM_STATE/${TASK}.pr-handoff"
+          echo "done [at=$now]: pushed ${pushed:-$ACTUAL_SHA}; PR handoff - branch is ready for the owner to open the PR" >> "$stat_file"
+          dlog_note "$dlog" "Expected PR handoff; owner opens this project's PRs by hand"
+          report_herdr_deliver_state idle "pushed" || true
+          return 0
+        fi
         pr_err=${pr_err:0:160}
         printf 'head=%s\nkind=pr-not-opened\n' "$ACTUAL_SHA" > "$BLOCKER_FILE"
         echo "blocked [at=$now]: validated through push (head ${pushed:-$ACTUAL_SHA}); PR not opened${pr_err:+: $pr_err}; open it from the pushed branch and record it with bin/fm-pr-check.sh $TASK <url>, or fix the cause and retry with FM_DELIVER_RETRY=1" >> "$stat_file"
