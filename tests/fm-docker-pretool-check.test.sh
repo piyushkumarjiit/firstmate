@@ -4,9 +4,9 @@
 #
 # bin/fm-docker-command-policy.mjs owns the block/allow decision and reuses the
 # shared shell classifier from bin/fm-arm-command-policy.mjs.
-# bin/fm-docker-pretool-check.sh is the stable transport: it gates task workers
+# bin/fm-docker-pretool-check.sh is the stable transport: it guards task workers too
 # and drives every harness entry form. This suite proves the decision matrix,
-# harness output shaping, task-worker stand-down, fail-open transport behavior,
+# harness output shaping, task-worker coverage, fail-open transport behavior,
 # the prefilter fast path, the policy CLI contract, and per-harness wiring.
 set -u
 
@@ -118,9 +118,17 @@ test_forced_rm_project_scoping() {
   expect_allow "container rm -f own name" demo 'docker container rm -f demo-web-1'
   expect_allow "rm -f quoted env expansion" demo 'docker rm -f "${COMPOSE_PROJECT_NAME}-web-1"'
   expect_allow "rm -f unquoted env expansion" demo 'docker rm -f $COMPOSE_PROJECT_NAME-web-1'
-  expect_allow "rm -f inline project assignment" "" 'COMPOSE_PROJECT_NAME=demo docker rm -f demo-web-1'
-  expect_allow "rm -f env wrapper assignment" "" 'env COMPOSE_PROJECT_NAME=demo docker rm -f demo-web-1'
-  expect_allow "rm -f exported project assignment" "" 'export COMPOSE_PROJECT_NAME=demo; docker rm -f demo-web-1'
+  expect_deny "rm -f inline project assignment ignored" "" 'COMPOSE_PROJECT_NAME=demo docker rm -f demo-web-1' foreign-container-removal
+  expect_deny "rm -f env wrapper assignment ignored" "" 'env COMPOSE_PROJECT_NAME=demo docker rm -f demo-web-1' foreign-container-removal
+  expect_deny "rm -f exported project assignment ignored" "" 'export COMPOSE_PROJECT_NAME=demo; docker rm -f demo-web-1' foreign-container-removal
+  expect_deny "rm -f inline override of session project" demo 'COMPOSE_PROJECT_NAME=other docker rm -f other-db-1' foreign-container-removal
+  expect_deny "rm -f bare assignment override" demo 'COMPOSE_PROJECT_NAME=other; docker rm -f other-db-1' foreign-container-removal
+  expect_deny "rm -f declare override" demo 'declare -x COMPOSE_PROJECT_NAME=other; docker rm -f other-db-1' foreign-container-removal
+  expect_deny "rm -f child shell export" demo "bash -c 'export COMPOSE_PROJECT_NAME=other'; docker rm -f other-1" foreign-container-removal
+  expect_deny "rm -f wrapped child shell export" demo "nice sh -c 'export COMPOSE_PROJECT_NAME=other'; docker rm -f other-1" foreign-container-removal
+  expect_deny "rm -f subshell export" demo '(export COMPOSE_PROJECT_NAME=other); docker rm -f other-1' foreign-container-removal
+  expect_deny "rm -f expansion after export override" demo 'export COMPOSE_PROJECT_NAME=other; docker rm -f "$COMPOSE_PROJECT_NAME-web-1"' foreign-container-removal
+  expect_allow "rm -f own name despite unrelated override" demo 'COMPOSE_PROJECT_NAME=other docker rm -f demo-web-1'
   expect_allow "rm -f after double dash" demo 'docker rm -f -- demo-web-1'
   expect_deny "rm -f after double dash foreign" demo 'docker rm -f -- other-web-1' foreign-container-removal
   expect_deny "xargs rm -f from stdin" demo 'docker ps -aq | xargs docker rm -f' foreign-container-removal
@@ -186,11 +194,16 @@ test_quoting_and_escapes_reach_classifier() {
   pass "quoted, escaped, locale-quoted, and line-continued docker commands reach the classifier"
 }
 
-test_task_workers_are_inert() {
-  OUT=$(env -u GROK_AGENT -u GROK_HOOK_EVENT FM_TASK_ID=task-1 "$CHECK" --command 'docker system prune' 2>"$TMP_ROOT/err"); RC=$?
+test_task_workers_are_guarded() {
+  OUT=$(env -u GROK_AGENT -u GROK_HOOK_EVENT -u COMPOSE_PROJECT_NAME FM_TASK_ID=task-1 "$CHECK" --command 'docker system prune' 2>"$TMP_ROOT/err"); RC=$?
   ERR=$(cat "$TMP_ROOT/err")
-  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ] || fail "task worker must stand down silently, got rc=$RC out='$OUT' err='$ERR'"
-  pass "task workers carrying FM_TASK_ID stand down silently"
+  [ "$RC" -eq 2 ] || fail "task worker docker system prune must be denied with exit 2, got rc=$RC out='$OUT' err='$ERR'"
+  printf '%s' "$ERR" | jq -e '.systemMessage | startswith("[docker-system-prune]")' >/dev/null 2>&1 \
+    || fail "task worker deny must carry [docker-system-prune]: $ERR"
+  OUT=$(env -u GROK_AGENT -u GROK_HOOK_EVENT COMPOSE_PROJECT_NAME=task1 FM_TASK_ID=task-1 "$CHECK" --command 'docker rm -f task1-web-1' 2>"$TMP_ROOT/err"); RC=$?
+  ERR=$(cat "$TMP_ROOT/err")
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ] || fail "task worker removing its own container must be allowed, got rc=$RC out='$OUT' err='$ERR'"
+  pass "task workers carrying FM_TASK_ID are guarded like the primary session"
 }
 
 test_harness_output_shaping() {
@@ -308,11 +321,11 @@ test_scripts_are_shellcheck_clean() {
 }
 
 test_per_harness_wiring() {
-  jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh --claude")) | .command | (contains("FM_TASK_ID") and contains("GROK_AGENT") and contains("GROK_HOOK_EVENT"))' "$ROOT/.claude/settings.json" >/dev/null \
-    || fail ".claude/settings.json must register the docker guard for Bash with task/grok gating"
-  jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh")) | .command | contains("FM_TASK_ID")' "$ROOT/.codex/hooks.json" >/dev/null \
+  jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh --claude")) | .command | (contains("GROK_AGENT") and contains("GROK_HOOK_EVENT"))' "$ROOT/.claude/settings.json" >/dev/null \
+    || fail ".claude/settings.json must register the docker guard for Bash with grok gating"
+  jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh"))' "$ROOT/.codex/hooks.json" >/dev/null \
     || fail ".codex/hooks.json must register the docker guard for Bash"
-  jq -e '.hooks.preToolUse[] | select(.command | contains("fm-docker-pretool-check.sh --cursor")) | .command | contains("FM_TASK_ID")' "$ROOT/.cursor/hooks.json" >/dev/null \
+  jq -e '.hooks.preToolUse[] | select(.command | contains("fm-docker-pretool-check.sh --cursor"))' "$ROOT/.cursor/hooks.json" >/dev/null \
     || fail ".cursor/hooks.json must register the docker guard"
   jq -e '.firstmate.PreToolUse[] | select(.matcher | contains("Bash")) | .hooks[] | select(.command | contains("fm-docker-pretool-check.sh --agy"))' "$ROOT/.agents/hooks.json" >/dev/null \
     || fail ".agents/hooks.json must register the docker guard"
@@ -399,7 +412,7 @@ test_compose_commands_allowed
 test_nested_and_compound_shell_denied
 test_data_only_mentions_allowed
 test_quoting_and_escapes_reach_classifier
-test_task_workers_are_inert
+test_task_workers_are_guarded
 test_harness_output_shaping
 test_failopen_transport
 test_prefilter_is_strict_superset

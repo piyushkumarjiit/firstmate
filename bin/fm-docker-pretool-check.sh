@@ -7,7 +7,7 @@
 # `docker rm -f` of containers outside the agent's own compose project before
 # the command runs. bin/fm-docker-command-policy.mjs is the sole owner of the
 # block/allow decision; it reuses the shell classifier owned by
-# bin/fm-arm-command-policy.mjs. This wrapper only gates task workers, acquires
+# bin/fm-arm-command-policy.mjs. This wrapper guards every agent, acquires
 # the harness payload, invokes that policy, and renders the established harness
 # responses. It never executes, sources, evaluates, or expands the command.
 # See docs/docker-guard.md for the complete contract.
@@ -99,8 +99,6 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
-
-[ -z "${FM_TASK_ID:-}" ] || exit 0
 
 if [ "$CMD_SET" -eq 0 ]; then
   PAYLOAD=$(cat 2>/dev/null || true)

@@ -2,7 +2,9 @@
 # Behavior regression for the task-worker boundary shared by every tracked
 # primary hook family. A firstmate-repo task worktree inherits these tracked
 # registrations, so FM_TASK_ID must make each one inert while an unmarked
-# primary session keeps the same registration active.
+# primary session keeps the same registration active. The docker cleanup guard
+# (docs/docker-guard.md) is the one exception: it protects every agent, so it
+# must stay active under FM_TASK_ID.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -73,11 +75,12 @@ run_registered_commands() { # <root> <registration> <calls> [task-id]
 }
 
 assert_command_registration_scope() { # <label> <registration>
-  local label=$1 registration=$2 root calls expected actual
+  local label=$1 registration=$2 root calls expected actual docker_expected worker_calls
   root="$TMP_ROOT/commands/$label"
   calls="$root/calls"
   install_command_hook_fixture "$root" "$registration"
   expected=$(jq '[.. | objects | select(.type? == "command")] | length' "$root/$registration")
+  docker_expected=$(jq '[.. | objects | select(.type? == "command") | select(.command | contains("fm-docker-pretool-check.sh"))] | length' "$root/$registration")
 
   run_registered_commands "$root" "$registration" "$calls"
   actual=$(wc -l < "$calls" | tr -d ' ')
@@ -86,8 +89,14 @@ assert_command_registration_scope() { # <label> <registration>
 
   rm -f "$calls"
   run_registered_commands "$root" "$registration" "$calls" task-probe
-  [ ! -e "$calls" ] || fail "$label registration invoked a primary hook under FM_TASK_ID"
-  pass "$label command hooks are active in primary sessions and inert in task workers"
+  worker_calls=""
+  [ ! -e "$calls" ] || worker_calls=$(cat "$calls")
+  [ -z "$(printf '%s\n' "$worker_calls" | grep -v -x -e 'fm-docker-pretool-check.sh' -e '')" ] \
+    || fail "$label registration invoked a primary hook under FM_TASK_ID: $worker_calls"
+  actual=$(printf '%s\n' "$worker_calls" | grep -c -x 'fm-docker-pretool-check.sh')
+  [ "$actual" -eq "$docker_expected" ] \
+    || fail "$label registration invoked the docker guard $actual of $docker_expected times under FM_TASK_ID"
+  pass "$label command hooks are active in primary sessions and only the docker guard stays active in task workers"
 }
 
 test_command_hook_families_respect_task_scope() {
@@ -118,10 +127,36 @@ test_cursor_hook_output_excludes_login_profile() {
 }
 
 test_opencode_plugin_scope() {
-  local plugin export_name mode out status
-  while IFS='|' read -r plugin export_name; do
+  local plugin export_name worker_active mode out status
+  while IFS='|' read -r plugin export_name worker_active; do
     for mode in primary worker; do
-      if [ "$mode" = worker ]; then
+      if [ "$mode" = worker ] && [ "$worker_active" = yes ]; then
+        out=$(FM_TASK_ID=task-probe PLUGIN="$ROOT/.opencode/plugins/$plugin" \
+          EXPORT_NAME="$export_name" WORKTREE="$ROOT" node --input-type=module 2>&1 <<'JS'
+import { pathToFileURL } from "node:url";
+
+const mod = await import(`${pathToFileURL(process.env.PLUGIN).href}?scope=${Date.now()}`);
+const client = { session: { promptAsync: async () => {} } };
+const hooks = await mod[process.env.EXPORT_NAME]({
+  client,
+  directory: process.env.WORKTREE,
+  worktree: process.env.WORKTREE,
+});
+if (!hooks || Object.keys(hooks).length === 0) {
+  throw new Error("all-agent plugin registered no hooks in a task worker");
+}
+let registrations = 0;
+mod.default.setup({
+  location: { project: { directory: process.env.WORKTREE } },
+  event: { subscribe: async () => { registrations += 1; return []; } },
+  tool: { hook: () => { registrations += 1; } },
+});
+if (registrations === 0) {
+  throw new Error("all-agent plugin setup registered no handlers in a task worker");
+}
+JS
+        )
+      elif [ "$mode" = worker ]; then
         out=$(FM_TASK_ID=task-probe MODE="$mode" PLUGIN="$ROOT/.opencode/plugins/$plugin" \
           EXPORT_NAME="$export_name" WORKTREE="$ROOT" node --input-type=module 2>&1 <<'JS'
 import { pathToFileURL } from "node:url";
@@ -182,14 +217,14 @@ JS
       [ -z "$out" ] || fail "OpenCode $plugin $mode-scope test printed output: $out"
     done
   done <<'EOF'
-fm-primary-cd-check.js|FmPrimaryCdCheck
-fm-primary-docker-check.js|FmPrimaryDockerCheck
-fm-primary-pretool-check.js|FmPrimaryPretoolCheck
-fm-primary-sessionstart-nudge.js|FmPrimarySessionstartNudge
-fm-primary-turnend-guard.js|FmPrimaryTurnendGuard
-fm-primary-watch-arm.js|FmPrimaryWatchArm
+fm-primary-cd-check.js|FmPrimaryCdCheck|no
+fm-primary-docker-check.js|FmPrimaryDockerCheck|yes
+fm-primary-pretool-check.js|FmPrimaryPretoolCheck|no
+fm-primary-sessionstart-nudge.js|FmPrimarySessionstartNudge|no
+fm-primary-turnend-guard.js|FmPrimaryTurnendGuard|no
+fm-primary-watch-arm.js|FmPrimaryWatchArm|no
 EOF
-  pass "OpenCode primary plugins are active in primary sessions and inert in task workers"
+  pass "OpenCode primary plugins are active in primary sessions and inert in task workers, except the all-agent docker guard"
 }
 
 install_extension_fixture() { # <fixture>
@@ -275,11 +310,11 @@ export const Type = new Proxy({}, { get: () => (..._args) => ({}) });
 JS
 }
 
-assert_extension_scope() { # <fixture> <extension>
-  local fixture=$1 extension=$2 mode out status
+assert_extension_scope() { # <fixture> <extension> [expected-worker-registrations]
+  local fixture=$1 extension=$2 worker_expected=${3-} mode out status
   for mode in primary worker; do
     if [ "$mode" = worker ]; then
-      out=$(FM_TASK_ID=task-probe MODE="$mode" EXT="$fixture/$extension" \
+      out=$(FM_TASK_ID=task-probe MODE="$mode" EXT="$fixture/$extension" WORKER_EXPECTED="$worker_expected" \
         FM_HOME="$fixture/home-worker" node --input-type=module 2>&1 <<'JS'
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -302,7 +337,7 @@ const pi = {
 };
 
 await mod.default(pi);
-if (process.env.MODE === "worker" && calls.length !== 0) {
+if (process.env.MODE === "worker" && calls.join(",") !== process.env.WORKER_EXPECTED) {
   throw new Error(`task worker extension registered: ${calls.join(",")}`);
 }
 JS
@@ -349,12 +384,15 @@ test_pi_and_omp_extension_scope() {
     .pi/extensions/fm-branch-supervision.ts \
     .pi/extensions/fm-calm.ts \
     .pi/extensions/fm-primary-pi-watch.ts \
-    .pi/extensions/fm-primary-turnend-guard.ts \
-    .omp/extensions/fm-primary-omp-watch.ts \
-    .omp/extensions/fm-primary-turnend-guard.ts; do
+    .omp/extensions/fm-primary-omp-watch.ts; do
     assert_extension_scope "$fixture" "$extension"
   done
-  pass "Pi and omp primary extensions are active in primary sessions and inert in task workers"
+  for extension in \
+    .pi/extensions/fm-primary-turnend-guard.ts \
+    .omp/extensions/fm-primary-turnend-guard.ts; do
+    assert_extension_scope "$fixture" "$extension" "on:tool_call"
+  done
+  pass "Pi and omp primary extensions are active in primary sessions and inert in task workers, except the docker guard's tool_call"
 }
 
 test_shared_primary_scope_excludes_task_workers

@@ -45,32 +45,8 @@ function parseArguments(argv) {
   return result;
 }
 
-function assignmentValue(word, name) {
-  if (!word || word.subs.length > 0) return null;
-  if (!word.literal) return null;
-  const prefix = `${name}=`;
-  if (!word.value.startsWith(prefix)) return null;
-  return word.value.slice(prefix.length);
-}
-
-function assignmentFromWords(words, name) {
-  let value = "";
-  let found = false;
-  for (const word of words) {
-    if (!word.value.startsWith(`${name}=`)) continue;
-    found = true;
-    const resolved = assignmentValue(word, name);
-    value = resolved === null ? "" : resolved;
-  }
-  return { found, value };
-}
-
-function scanComposeAssignments(command) {
-  const matches = [];
-  const re = /(?:^|[\s;|&(){}])COMPOSE_PROJECT_NAME=([^\s;|&()]*)/g;
-  let match;
-  while ((match = re.exec(command)) !== null) matches.push(match[1]);
-  return matches;
+function redefinesProject(command) {
+  return /COMPOSE_PROJECT_NAME/.test(command.replace(/\$\{COMPOSE_PROJECT_NAME\}|\$COMPOSE_PROJECT_NAME(?![A-Za-z0-9_])/g, ""));
 }
 
 function stripWrappingQuotes(value) {
@@ -80,13 +56,13 @@ function stripWrappingQuotes(value) {
   return value;
 }
 
-function resolveName(word, project) {
+function resolveName(word, project, trustExpansion) {
   if (word.subs.length > 0) return "";
   let value = word.literal ? stripWrappingQuotes(word.value) : word.value;
   if (word.literal) {
     return value;
   }
-  if (!project) return "";
+  if (!project || !trustExpansion) return "";
   if (/\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)/.test(value.replace(/\$\{COMPOSE_PROJECT_NAME\}|\$COMPOSE_PROJECT_NAME(?![A-Za-z0-9_])/g, ""))) {
     return "";
   }
@@ -96,9 +72,9 @@ function resolveName(word, project) {
   return value;
 }
 
-function ownedContainer(word, project) {
+function ownedContainer(word, project, trustExpansion) {
   if (!project) return false;
-  const name = resolveName(word, project).replace(/^\/+/, "");
+  const name = resolveName(word, project, trustExpansion).replace(/^\/+/, "");
   if (!name || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) return false;
   // Compose names containers as <project>-<service>-<instance> (or with
   // underscores in older versions). A literal project name is also accepted.
@@ -148,10 +124,8 @@ function firstNonOption(words) {
   return -1;
 }
 
-function evaluateDocker(position, activeProject, stdinOperands = false) {
+function evaluateDocker(position, ownership, stdinOperands = false) {
   if (basename(position.command?.value || "") !== "docker") return null;
-  const inline = assignmentFromWords(position.words.slice(0, position.index), "COMPOSE_PROJECT_NAME");
-  const project = inline.found ? inline.value : activeProject;
   const { subcommand, rest } = dockerArguments(position);
   if (!subcommand) return null;
 
@@ -173,17 +147,17 @@ function evaluateDocker(position, activeProject, stdinOperands = false) {
     if (actionIndex < 0) return null;
     const action = rest[actionIndex].value;
     if (action !== "rm" && action !== "remove") return null;
-    return evaluateRm(rest.slice(actionIndex + 1), project, stdinOperands);
+    return evaluateRm(rest.slice(actionIndex + 1), ownership, stdinOperands);
   }
 
   if (subcommand === "rm" || subcommand === "remove") {
-    return evaluateRm(rest, project, stdinOperands);
+    return evaluateRm(rest, ownership, stdinOperands);
   }
 
   return null;
 }
 
-function evaluateRm(words, project, stdinOperands) {
+function evaluateRm(words, ownership, stdinOperands) {
   let force = false;
   let optionsEnded = false;
   const operands = [];
@@ -211,7 +185,7 @@ function evaluateRm(words, project, stdinOperands) {
   if (!force) return null;
   if (stdinOperands || operands.length === 0) return deny("foreign-container-removal");
   for (const operand of operands) {
-    if (!ownedContainer(operand, project)) return deny("foreign-container-removal");
+    if (!ownedContainer(operand, ownership.project, ownership.trustExpansion)) return deny("foreign-container-removal");
   }
   return null;
 }
@@ -247,33 +221,15 @@ function nestedShellPayload(words, start) {
 }
 
 export function decide(command) {
-  let activeProject = process.env.COMPOSE_PROJECT_NAME || "";
-  const initialScan = scanComposeAssignments(command);
+  const project = process.env.COMPOSE_PROJECT_NAME || "";
+  const ownership = { project, trustExpansion: !redefinesProject(command) };
   let denial = null;
   let classifiedDocker = false;
   let nestedUnsupported = false;
   const visit = (position) => {
     if (denial) return;
-    if (position.command) {
-      const name = basename(position.command.value);
-      if (name === "export" || name === "declare" || name === "typeset" || name === "local") {
-        const assignment = assignmentFromWords(position.words.slice(position.index + 1), "COMPOSE_PROJECT_NAME");
-        if (assignment.found) activeProject = assignment.value;
-        return;
-      }
-      if (name === "unset" && position.words.slice(position.index + 1).some((word) => word.value === "COMPOSE_PROJECT_NAME")) {
-        activeProject = "";
-        return;
-      }
-    } else {
-      const assignment = assignmentFromWords(position.words, "COMPOSE_PROJECT_NAME");
-      if (assignment.found) {
-        activeProject = assignment.value;
-        return;
-      }
-    }
     if (basename(position.command?.value || "") === "docker") classifiedDocker = true;
-    const result = evaluateDocker(position, activeProject);
+    const result = evaluateDocker(position, ownership);
     if (result) {
       denial = result;
       return;
@@ -293,7 +249,7 @@ export function decide(command) {
         if (name === "docker") {
           classifiedDocker = true;
           const stdinOperands = position.words.slice(position.index, i).some((word) => basename(word.value) === "xargs");
-          const nested = evaluateDocker({ ...position, command: position.words[i], index: i }, activeProject, stdinOperands);
+          const nested = evaluateDocker({ ...position, command: position.words[i], index: i }, ownership, stdinOperands);
           if (nested) denial = nested;
           break;
         }
@@ -315,9 +271,6 @@ export function decide(command) {
   if (walk.unsupported || walk.error || nestedUnsupported) {
     // Unsupported compound commands, or shell syntax that cannot be tokenized,
     // only deny when the raw text still names a machine-wide cleanup shape.
-    // Dynamic COMPOSE_PROJECT_NAME assignments in unsupported syntax are
-    // treated like the environment value present at hook time.
-    const fallbackProject = initialScan.length > 0 ? initialScan[initialScan.length - 1] : activeProject || (process.env.COMPOSE_PROJECT_NAME || "");
     if (!classifiedDocker && rawMentionsCleanup(command)) {
       if (/\bdocker\b[\s\S]*\bvolume\b[\s\S]*\b(?:rm|remove)\b/i.test(command)) return deny("docker-volume-removal");
       if (/\bdocker\b[\s\S]*\bsystem\b[\s\S]*\bprune\b/i.test(command)) return deny("docker-system-prune");
@@ -330,7 +283,7 @@ export function decide(command) {
         if (/^(?:rm|remove)$/i.test(token)) sawRm = true;
         else if (sawRm && token && !token.startsWith("-") && !/[;&|()]/.test(token)) afterRm.push(token);
       }
-      if (afterRm.length === 0 || afterRm.some((token) => !token.startsWith(`${fallbackProject}-`) && !token.startsWith(`${fallbackProject}_`))) {
+      if (afterRm.length === 0 || afterRm.some((token) => !project || (!token.startsWith(`${project}-`) && !token.startsWith(`${project}_`)))) {
         return deny("foreign-container-removal");
       }
     }

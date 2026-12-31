@@ -509,8 +509,22 @@ function runDockerCheck(command: string): Promise<{ code: number; stderr: string
   return runChecker("fm-docker-pretool-check.sh", command);
 }
 
+async function dockerBlock(command: string): Promise<{ block: true; reason: string } | null> {
+  const result = await runDockerCheck(command);
+  if (result.code !== 2) return null;
+  return { block: true, reason: result.stderr.trim() || "denied by the docker-guard PreToolUse seatbelt" };
+}
+
 export default function (pi: ExtensionAPI) {
-  if (process.env.FM_TASK_ID) return;
+  if (process.env.FM_TASK_ID) {
+    pi.on?.("tool_call", async (event) => {
+      if (!event || event.type !== "tool_call" || event.toolName !== "bash") return {};
+      const command = String((event.input as { command?: unknown })?.command ?? "");
+      if (!command) return {};
+      return (await dockerBlock(command)) ?? {};
+    });
+    return;
+  }
   let sessionstartGeneration: SessionstartGeneration | null = null;
   let sessionstartExitListenerRegistered = false;
   let sessionStarts = 0;
@@ -594,10 +608,8 @@ export default function (pi: ExtensionAPI) {
     if (cdResult.code === 2) {
       return { block: true, reason: cdResult.stderr.trim() || "denied by the cd-guard PreToolUse seatbelt" };
     }
-    const dockerResult = await runDockerCheck(command);
-    if (dockerResult.code === 2) {
-      return { block: true, reason: dockerResult.stderr.trim() || "denied by the docker-guard PreToolUse seatbelt" };
-    }
+    const docker = await dockerBlock(command);
+    if (docker) return docker;
     const result = await runPretoolCheck(command);
     if (result.code !== 2) return {};
     return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };

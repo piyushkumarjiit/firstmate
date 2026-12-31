@@ -10,8 +10,7 @@ import { contextDirectory, shellCommand, setupToolExecuteBefore } from "./lib/fm
 // This mirrors fm-primary-pretool-check.js, calling the docker-guard owner
 // instead of the watcher-arm one. tool.execute.before can block by throwing (verified
 // 2026-07-09 against OpenCode 1.17.15 for the watcher-arm plugin; the same
-// mechanism carries this guard). The owner script is itself inert outside the
-// real primary checkout, so a crewmate/scout worktree is never affected.
+// mechanism carries this guard). Task workers stay guarded too.
 
 function runProcess(command, args) {
   return new Promise((resolvePromise) => {
@@ -42,7 +41,6 @@ async function resolveRoot(anchor) {
 }
 
 export const FmPrimaryDockerCheck = async ({ directory, worktree }) => {
-  if (process.env.FM_TASK_ID) return {};
   const root = worktree ? (() => {
     try {
       return realpathSync(worktree);
@@ -88,7 +86,6 @@ export default {
   id: "fm.primary.docker-check",
   server: FmPrimaryDockerCheck,
   setup(ctx) {
-    if (process.env.FM_TASK_ID) return;
     installDockerCheck(ctx);
   },
 };

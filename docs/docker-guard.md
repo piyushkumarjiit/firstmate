@@ -5,7 +5,7 @@ This document is the authoritative human-readable contract for the docker-guard 
 `bin/fm-docker-pretool-check.sh` is the stable harness transport and output renderer.
 The tracked harness adapters forward command text without classifying it.
 
-It is a sibling of the other primary-session PreToolUse guards that share the same cross-harness hook machinery: the watcher-arm seatbelt (`bin/fm-arm-pretool-check.sh`, `docs/arm-pretool-check.md`), the cd-guard (`bin/fm-cd-pretool-check.sh`, `docs/cd-guard.md`), and the subagent guard (`bin/fm-subagent-pretool-check.sh`, `docs/subagent-guard.md`).
+It reuses the cross-harness hook machinery of the primary-session PreToolUse guards, but unlike them it also stays active in task workers. Its siblings are : the watcher-arm seatbelt (`bin/fm-arm-pretool-check.sh`, `docs/arm-pretool-check.md`), the cd-guard (`bin/fm-cd-pretool-check.sh`, `docs/cd-guard.md`), and the subagent guard (`bin/fm-subagent-pretool-check.sh`, `docs/subagent-guard.md`).
 
 ## Purpose and boundary
 
@@ -39,15 +39,19 @@ The guard **allows**:
 
 ### Compose project ownership
 
-The active project name starts from the hook process environment's `COMPOSE_PROJECT_NAME`.
-It is then updated while walking command positions by literal assignments in the command itself: a leading assignment (`COMPOSE_PROJECT_NAME=demo docker rm -f demo-web-1`), an `export`, `declare`, `typeset`, or `local` assignment, and the `env` wrapper's assignment arguments; `unset COMPOSE_PROJECT_NAME` clears it.
-A project name assigned later in a compound command applies to later positions, not earlier ones.
+The active project name comes only from the hook process environment's `COMPOSE_PROJECT_NAME`, which the session already carries.
+A project name the command sets itself (a leading `COMPOSE_PROJECT_NAME=other` assignment, the `env` wrapper, `export`, `declare`, a bare assignment, or `unset`, at any nesting depth) never changes ownership.
+When the command mentions `COMPOSE_PROJECT_NAME` in any way other than a `$COMPOSE_PROJECT_NAME` or `${COMPOSE_PROJECT_NAME}` reference, those references can no longer be trusted to expand to the session value, so an operand built from them is not proven owned.
 
 A container operand is owned only when its resolved name equals the project name, or begins with `${project}-` or `${project}_`, and matches a container-name shape.
 The policy resolves quoted and unquoted `${COMPOSE_PROJECT_NAME}` and `$COMPOSE_PROJECT_NAME` references inside the operand and removes surrounding quotes.
 Any other expansion or substitution (`"$OTHER_NAME-web-1"`, `demo-*`, `$(...)`) cannot be proven owned, so a forced removal carrying it is denied.
 
-If the command cannot be tokenized or classified (for example unsupported control-keyword syntax or deep recursion), the policy falls back to a raw-text scan of the command line for the same cleanup shapes and the last literal `COMPOSE_PROJECT_NAME=` assignment.
+Known gap: ownership is decided from the container name alone, without asking the Docker daemon.
+When one project name is a hyphen or underscore prefix of another, the longer project's containers look owned: with project `app`, `docker rm -f app-2-db-1` (a container of project `app-2`) is allowed.
+Choose compose project names that are not prefixes of each other.
+
+If the command cannot be tokenized or classified (for example unsupported control-keyword syntax or deep recursion), the policy falls back to a raw-text scan of the command line for the same cleanup shapes, judged against the session `COMPOSE_PROJECT_NAME`.
 A malformed or unparseable transport payload, on the other hand, fails open at the wrapper before the policy runs.
 
 ### Accepted non-goals
@@ -81,8 +85,8 @@ The reason directs the caller to remove only specific resources it created or to
 - Cursor sends stdin JSON at `.tool_input.command` and adds `--cursor`, which renders the deny as Cursor's own returned decision object.
 - Antigravity (agy) sends stdin JSON carrying `.toolCall.args.CommandLine` or `.toolCall.args.command` and adds `--agy`, which renders Antigravity's own decision object.
 
-Processing order is cheapest-first: the task-worker gate, a strict-superset prefilter, then the Node policy owner.
-Task workers carrying `FM_TASK_ID` stand down silently before any work, because those sessions do not run in the primary home.
+Processing order is cheapest-first: a strict-superset prefilter, then the Node policy owner.
+Task workers carrying `FM_TASK_ID` are guarded exactly like the primary session, because the cleanup this guard blocks harms every agent on the host.
 The prefilter removes ordinary single quotes, double quotes, backslashes, carriage returns, and newlines before fast-allowing any command that carries no `docker` substring and no quoting-decoder marker (`$'` ANSI-C or `$"` locale), so quoted or escaped command-word fragments delegate to the policy while most commands never pay for the Node process.
 The quoting-decoder marker set is coupled to the classifier's decoder set in `bin/fm-arm-command-policy.mjs`: adding any new quote or expansion form the classifier decodes requires extending the prefilter marker set in the same change, or it stops being a strict superset.
 
@@ -126,12 +130,14 @@ The docker guard never duplicates shell lexing; it adds only the docker-specific
 
 Each harness runs the docker guard alongside the other PreToolUse guards; the checks are independent, and any deny blocks the command.
 Every shell variable reference in the Grok hook command carries an inline default (`${GROK_WORKSPACE_ROOT:-}`) because Grok expands the raw hook command before `bash -lc` runs it, the same requirement documented in `docs/arm-pretool-check.md`.
-Every tracked registration except Antigravity's also short-circuits on `FM_TASK_ID` before invoking the script, and the script itself always does, so a worker session inheriting the tracked hook files stays quiet.
+No registration short-circuits on `FM_TASK_ID`, so a worker session inheriting the tracked hook files (for example a firstmate-repo task worktree) stays guarded.
+The Pi and omp primary extensions stay inert for task workers except for registering this guard's `tool_call` handler, and the OpenCode docker plugin installs its hook in every session.
+The guard covers only sessions that load these tracked registrations; it adds no launch-time injection into other projects.
 
 ## Automated validation
 
 `tests/fm-docker-pretool-check.test.sh` owns the acceptance matrix.
-It drives the transport through the full allow/deny matrix for `system prune`, `volume rm`, forced `rm` under set, unset, foreign, and inline compose projects, scoped compose commands, nested shell forms, data-only mentions, quoting and escape decoding, task-worker stand-down, every harness output shape, fail-open transport behavior, the prefilter strict-superset fast path, the policy CLI contract, lint cleanliness, and the per-harness wiring.
+It drives the transport through the full allow/deny matrix for `system prune`, `volume rm`, forced `rm` under set, unset, and foreign compose projects, ignored command-supplied project overrides, scoped compose commands, nested shell forms, data-only mentions, quoting and escape decoding, task-worker coverage, every harness output shape, fail-open transport behavior, the prefilter strict-superset fast path, the policy CLI contract, lint cleanliness, and the per-harness wiring.
 Every deny assert checks the stable code in the rendered reason.
 
 Run:
