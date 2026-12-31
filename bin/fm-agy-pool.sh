@@ -1646,6 +1646,7 @@ pool_room() {
   return 75
 }
 
+AGY_QUOTA_STOP_RE='^[[:space:]]*((antigravity reported )?error:[[:space:]]*)?(Individual quota reached|RESOURCE_EXHAUSTED)'
 QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
 
 # --- Subcommands (--usage, --status, --reset, --release, --check-*) ---
@@ -1819,18 +1820,19 @@ cmd_record_start_failure() {
 }
 
 # --record-quota-stop <task|account>: stdin holds the stopped worker's visible
-# pane text. A quota-exhaustion message marks the account exhausted with the
-# parsed reset and reports it to FQD; anything else changes nothing.
+# pane text. An agy quota message (Individual quota reached / RESOURCE_EXHAUSTED)
+# marks the account exhausted with the parsed reset and reports only those
+# lines to FQD; anything else changes nothing.
 cmd_record_quota_stop() {
   local user text rst_epoch msg
   user=$(resolve_pool_account "${1:-}") || exit 0
   text=$(head -c 262144 | _fm_fqd_sanitize_stream | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true)
-  text=$(tail -n 50 <<<"$text")
-  grep -Eiq "$QUOTA_EXHAUSTION_RE" <<<"$text" || exit 0
+  text=$(tail -n 50 <<<"$text" | grep -Ei "$AGY_QUOTA_STOP_RE" || true)
+  [[ -n "$text" ]] || exit 0
   rst_epoch=$(parse_reset_epoch_from_log "$text")
   mark_account_exhausted "$user" "$rst_epoch"
   echo "[fm-agy-pool] Account '$user' hit quota exhaustion mid-task; marked exhausted until ${rst_epoch:-default-window}." >&2
-  msg=$(_fm_fqd_redact_tail <<<"$text" | tail -n 10)
+  msg=$(_fm_fqd_redact_tail <<<"$text" | tail -n 3)
   _fm_fqd_report_error_message "$user" "$msg" 0
   if [[ -d "$(dirname "$USAGE_LOG")" ]]; then
     jq -nc --arg ts "$(date -Iseconds)" --arg user "$user" --arg task "${1:-}" \

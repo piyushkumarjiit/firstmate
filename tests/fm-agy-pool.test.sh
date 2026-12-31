@@ -3731,6 +3731,30 @@ test_quota_stop_marks_exhaustion_with_reset_and_reports_to_fqd() {
   pass "a quota stop records exhaustion with the parsed reset and reports it to FQD; healthy panes change nothing"
 }
 
+test_quota_stop_ignores_tool_output_and_reports_only_agy_quota_lines() {
+  local fx="$TMP_ROOT/quota_stop_narrow"
+  make_named_account_fixture "$fx"
+  make_stub_fqd_reporter "$fx"
+  printf 'curl -i https://api.example.test\n429 Too Many Requests\nrate limit exceeded, retrying\nerror: quota exceeded for bucket\n' | env PATH="$fx/bin:$PATH" \
+    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
+    "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
+  [ ! -e "$fx/reporter.log" ] || fail "tool output with HTTP 429 text must not be reported: $(cat "$fx/reporter.log")"
+  [ "$(jq -r '.exhausted // false' "$fx/state/gpro2.state.json" 2>/dev/null || echo false)" = false ] || fail "tool output with HTTP 429 text must not mark exhaustion"
+  printf 'secret-plan-line\nconversation text here\nantigravity reported error: RESOURCE_EXHAUSTED\n' | env PATH="$fx/bin:$PATH" \
+    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
+    "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
+  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "an agy RESOURCE_EXHAUSTED line must mark exhaustion"
+  grep -q 'RESOURCE_EXHAUSTED' "$fx/reporter.log" || fail "reporter must receive the quota line"
+  if grep -q 'secret-plan-line\|conversation text here' "$fx/reporter.log"; then
+    fail "reporter must not receive unrelated pane lines: $(cat "$fx/reporter.log")"
+  fi
+  pass "a quota stop ignores generic 429/rate-limit tool output and sends only agy quota lines to FQD"
+}
+
 test_verification_block_survives_the_rolling_window_until_cleared() {
   local fx="$TMP_ROOT/verification_block"
   make_named_account_fixture "$fx"
@@ -4199,4 +4223,5 @@ fm_test_run \
   test_live_query_stderr_verification_callout_and_cleanup \
   test_start_failures_cool_an_account_down_and_rotate_off_it \
   test_quota_stop_marks_exhaustion_with_reset_and_reports_to_fqd \
+  test_quota_stop_ignores_tool_output_and_reports_only_agy_quota_lines \
   test_verification_block_survives_the_rolling_window_until_cleared
