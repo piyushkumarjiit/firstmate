@@ -131,6 +131,13 @@ test_forced_rm_project_scoping() {
   expect_allow "rm -f own name despite unrelated override" demo 'COMPOSE_PROJECT_NAME=other docker rm -f demo-web-1'
   expect_allow "rm -f after double dash" demo 'docker rm -f -- demo-web-1'
   expect_deny "rm -f after double dash foreign" demo 'docker rm -f -- other-web-1' foreign-container-removal
+  expect_deny "rm --force=1 foreign" demo 'docker rm --force=1 other-db-1' foreign-container-removal
+  expect_deny "rm -f=1 foreign" demo 'docker rm -f=1 other-db-1' foreign-container-removal
+  expect_deny "rm -f=t foreign" demo 'docker rm -f=t other-db-1' foreign-container-removal
+  expect_deny "container rm --force=TRUE foreign" demo 'docker container rm --force=TRUE other-db-1' foreign-container-removal
+  expect_deny "rm --force=True foreign" demo 'docker rm --force=True other-db-1' foreign-container-removal
+  expect_allow "rm --force=false foreign" demo 'docker rm --force=false other-db-1'
+  expect_allow "rm -f=0 foreign" demo 'docker rm -f=0 other-db-1'
   expect_deny "xargs rm -f from stdin" demo 'docker ps -aq | xargs docker rm -f' foreign-container-removal
   expect_deny "xargs -r rm -f from stdin" demo 'docker ps -aq | xargs -r docker rm -f' foreign-container-removal
   expect_deny "xargs volume rm" "" 'xargs docker volume rm < vols' docker-volume-removal

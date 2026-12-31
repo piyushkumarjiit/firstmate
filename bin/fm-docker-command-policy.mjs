@@ -157,6 +157,10 @@ function evaluateDocker(position, ownership, stdinOperands = false) {
   return null;
 }
 
+function forceValue(value) {
+  return !/^(?:0|f|false)$/i.test(value);
+}
+
 function evaluateRm(words, ownership, stdinOperands) {
   let force = false;
   let optionsEnded = false;
@@ -168,16 +172,15 @@ function evaluateRm(words, ownership, stdinOperands) {
       continue;
     }
     if (!optionsEnded && value.startsWith("--")) {
-      if (value === "--force" || value === "--force=true") force = true;
+      if (value === "--force") force = true;
+      else if (value.startsWith("--force=")) force = forceValue(value.slice("--force=".length));
       continue;
     }
     if (!optionsEnded && /^-[A-Za-z]/.test(value)) {
-      const letters = value.slice(1);
-      if (value.includes("=")) {
-        if (value.startsWith("-f=") || value.startsWith("--force=")) force = value.endsWith("true");
-      } else if (letters.includes("f")) {
-        force = true;
-      }
+      const equals = value.indexOf("=");
+      const letters = equals === -1 ? value.slice(1) : value.slice(1, equals);
+      if (equals !== -1 && letters.endsWith("f")) force = forceValue(value.slice(equals + 1));
+      else if (letters.includes("f")) force = true;
       continue;
     }
     operands.push(word);
@@ -200,7 +203,7 @@ function rawMentionsCleanup(command) {
   if (!/\bdocker\b/.test(normalized)) return false;
   if (/\bdocker\b[\s\S]*\bsystem\b[\s\S]*\bprune\b/.test(normalized)) return true;
   if (/\bdocker\b[\s\S]*\bvolume\b[\s\S]*\b(?:rm|remove)\b/.test(normalized)) return true;
-  if (/\bdocker\b[\s\S]*\b(?:container\s+)?(?:rm|remove)\b[\s\S]*(?:^|\s)(?:--force(?:\s|$)|-f(?:\s|$)|-[A-Za-z]*f[A-Za-z]*(?:\s|$))/.test(normalized)) return true;
+  if (/\bdocker\b[\s\S]*\b(?:container\s+)?(?:rm|remove)\b[\s\S]*(?:^|\s)(?:--force(?:=\S*)?(?:\s|$)|-[A-Za-z]*f[A-Za-z]*(?:=\S*)?(?:\s|$))/.test(normalized)) return true;
   return false;
 }
 

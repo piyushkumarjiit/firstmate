@@ -26,7 +26,7 @@ The guard **blocks**:
 
 - `docker system prune` with any flags, including global options before the subcommand (`docker --context prod system prune`, `docker -H unix:///tmp/a.sock system prune`).
 - `docker volume rm` and `docker volume remove`, with any operands or flags.
-- `docker rm`, `docker container rm`, `docker remove`, and `docker container remove` when a force flag (`-f`, `--force`, `--force=true`) is present and any operand cannot be proven to belong to the active compose project.
+- `docker rm`, `docker container rm`, `docker remove`, and `docker container remove` when a force flag (`-f`, `--force`, or `--force=`/`-f=` with any value other than Docker's false spellings `0`, `f`, and `false` in any case) is present and any operand cannot be proven to belong to the active compose project.
 
 The guard **allows**:
 
