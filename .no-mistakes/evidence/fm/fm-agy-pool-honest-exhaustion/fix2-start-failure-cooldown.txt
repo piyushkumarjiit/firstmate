@@ -1,0 +1,22 @@
+$ agy --model gemini-3.8-flash-high -p hi
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro1' (90% remaining, floor=15%)...
+worker ran on gpro1
+$ agy --record-start-failure gpro1
+state: {"start_fail_count":1,"start_cooldown_until":0}
+# one failure: gpro1 still first
+$ agy --model gemini-3.8-flash-high -p hi
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro1' (90% remaining, floor=15%)...
+worker ran on gpro1
+$ agy --record-start-failure gpro1
+[fm-agy-pool] Account 'gpro1' failed to start a worker 2 times within 600s; cooling down until 2026-12-31T07:04:15-0600.
+state: {"start_fail_count":2,"start_cooldown_until":1798722255} now=1798719555
+# two failures within 600s: rotated off
+$ agy --model gemini-3.8-flash-high -p hi
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro2' (90% remaining, floor=15%)...
+worker ran on gpro2
+# unknown account/task ref is a silent no-op
+rc=0
+0
+$ agy --clear-exhausted gpro1
+[fm-agy-pool] Cleared exhaustion and holds for 'gpro1'.
+state: {"user":"gpro1","window_start":0,"reset_at":0,"used_sec":0,"budget_sec":5400,"exhausted":false,"quota":{"Gemini Models":{"min_pct":90,"reset":"2027-01-07T12:17:58Z","reset_at":1799324278,"weekly_pct":90,"weekly_reset":"2027-01-07T12:17:58Z","five_hour_pct":90,"five_hour_reset":"2026-12-31T17:17:58Z","checked_at":1798719554}}}

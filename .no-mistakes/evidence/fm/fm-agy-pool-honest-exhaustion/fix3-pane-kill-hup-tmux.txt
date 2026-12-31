@@ -1,0 +1,15 @@
+--- pane before stop ---
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro1' (90% remaining, floor=15%)...
+agy interactive> working on task...
+antigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets i
+n 2h30m0s.
+--- gpro1 state ---
+{"exhausted":true,"reset_at":1798728600}
+reset_at - launch = 9007s (parsed 'Resets in 2h30m0s' = 9000s)
+--- FQD reporter calls ---
+{"argv":["--provider","antigravity","--user","gpro1","--report-error","--interactive","--message-stdin"],"stdin":"antigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h30m0s.\n"}
+--- next routing ---
+[fm-agy-pool] Routing model 'gemini-3.8-flash-high' to 'gpro2' (90% remaining, floor=15%)...
+worker ran on gpro2
+[fm-agy-pool] ERROR: pool account 'gpro1' is marked exhausted for model 'gemini-3.8-flash-high'.
+check-account gpro1 rc=1

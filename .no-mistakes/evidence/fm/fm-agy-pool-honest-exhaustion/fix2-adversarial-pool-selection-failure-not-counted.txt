@@ -1,0 +1,12 @@
+# all three accounts verification-blocked, so pool selection itself fails
+[fm-agy-pool] Marked 'gpro1' exhausted (verification block; held until cleared).
+[fm-agy-pool] Marked 'gpro2' exhausted (verification block; held until cleared).
+[fm-agy-pool] Marked 'gpro3' exhausted (verification block; held until cleared).
+=== spawn 1 (sf-probe-1) ===
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.TPm6qv
+error: agy pool account selection failed in window firstmate:fm-sf-probe-1: No eligible account in /tmp/fm-agy-live.U0zVI6/pool.conf for model 'gemini-3.8-flash-high' above 0% remaining quota.; inspect window firstmate:fm-sf-probe-1
+spawn rc=1
+task status: failed [at=1798720018]: agy pool account selection failed in window firstmate:fm-sf-probe-1: No eligible account in /tmp/fm-agy-live.U0zVI6/pool.conf for model 'gemini-3.8-flash-high' above 0% remaining quota. (busy_verdict=unknown agy-regex)
+pool-routed account for this task: gpro1
+pool state: gpro1={"start_fail_count":null,"start_cooldown_until":null} gpro2={"start_fail_count":null,"start_cooldown_until":null} gpro3={"start_fail_count":null,"start_cooldown_until":null} 
+start_fail_count per account: gpro1=0 gpro2=0 gpro3=0 

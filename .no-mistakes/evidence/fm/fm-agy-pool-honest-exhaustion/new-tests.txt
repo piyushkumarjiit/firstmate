@@ -1,0 +1,8 @@
+ok - repeated start failures cool an account down for a bounded time and rotate the pool off it
+ok - a run that fails on agy's quota message records the parsed reset and reports only the quota line to FQD
+ok - stopping a worker after agy's quota message records the parsed reset and reports it to FQD
+ok - quota text in a run that exits cleanly does not mark the account or report to FQD
+ok - an interactive worker quit with exit 0 after agy's escape-wrapped quota message records the parsed reset and reports it to FQD
+ok - generic 429/rate-limit/RESOURCE_EXHAUSTED tool output in a clean run does not mark the account or report to FQD
+ok - a verification-block mark survives the rolling window and lifts only on an explicit clear
+DONE

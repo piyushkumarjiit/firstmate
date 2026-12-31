@@ -1,0 +1,21 @@
+=== spawn 1 (sf-probe-1) ===
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.kMJvZP
+error: agy did not start processing its brief in the pre-trusted worktree in window firstmate:fm-sf-probe-1 (waited 8s); inspect window firstmate:fm-sf-probe-1
+spawn rc=1
+task status: failed [at=1798719952]: agy did not start processing its brief in the pre-trusted worktree in window firstmate:fm-sf-probe-1 (waited 8s) (busy_verdict=unknown agy-regex)
+pool-routed account for this task: gpro1
+pool state: gpro1={"start_fail_count":1,"start_cooldown_until":0} 
+=== spawn 2 (sf-probe-2) ===
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.kMJvZP
+error: agy did not start processing its brief in the pre-trusted worktree in window firstmate:fm-sf-probe-2 (waited 8s); inspect window firstmate:fm-sf-probe-2
+spawn rc=1
+task status: failed [at=1798719973]: agy did not start processing its brief in the pre-trusted worktree in window firstmate:fm-sf-probe-2 (waited 8s) (busy_verdict=unknown agy-regex)
+pool-routed account for this task: gpro1
+pool state: gpro1={"start_fail_count":2,"start_cooldown_until":1798722673} 
+=== spawn 3 (sf-probe-3) ===
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.kMJvZP
+error: agy did not start processing its brief in the pre-trusted worktree in window firstmate:fm-sf-probe-3 (waited 8s); inspect window firstmate:fm-sf-probe-3
+spawn rc=1
+task status: failed [at=1798719994]: agy did not start processing its brief in the pre-trusted worktree in window firstmate:fm-sf-probe-3 (waited 8s) (busy_verdict=unknown agy-regex)
+pool-routed account for this task: gpro2
+pool state: gpro1={"start_fail_count":2,"start_cooldown_until":1798722673} gpro2={"start_fail_count":1,"start_cooldown_until":0} 
