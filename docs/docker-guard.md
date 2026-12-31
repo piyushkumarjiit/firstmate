@@ -5,7 +5,7 @@ This document is the authoritative human-readable contract for the docker-guard 
 `bin/fm-docker-pretool-check.sh` is the stable harness transport and output renderer.
 The tracked harness adapters forward command text without classifying it.
 
-It reuses the cross-harness hook machinery of the primary-session PreToolUse guards, but unlike them it also stays active in task workers. Its siblings are : the watcher-arm seatbelt (`bin/fm-arm-pretool-check.sh`, `docs/arm-pretool-check.md`), the cd-guard (`bin/fm-cd-pretool-check.sh`, `docs/cd-guard.md`), and the subagent guard (`bin/fm-subagent-pretool-check.sh`, `docs/subagent-guard.md`).
+It reuses the cross-harness hook machinery of the primary-session PreToolUse guards, but unlike them it also stays active in task workers. Its siblings are the watcher-arm seatbelt (`bin/fm-arm-pretool-check.sh`, `docs/arm-pretool-check.md`), the cd-guard (`bin/fm-cd-pretool-check.sh`, `docs/cd-guard.md`), and the subagent guard (`bin/fm-subagent-pretool-check.sh`, `docs/subagent-guard.md`).
 
 ## Purpose and boundary
 
@@ -35,7 +35,7 @@ The guard **allows**:
 - `docker rm -f <name>` when every operand is provably owned by the active compose project and looks like a container name. Under `xargs`, stdin appends operands that cannot be proven owned, so any forced removal there is denied.
 - Scoped compose lifecycle commands such as `docker compose -p demo down -v`, `docker compose down`, `docker compose up -d`, and `docker compose rm -f web`.
 - The same commands appearing as data in echo, grep, git commit, or quoted arguments, or in a remote SSH command argument that the local shell does not execute.
-- Dormant wrappers and nested shell positions that invoke the command as a child process are still classified and denied (`sudo docker system prune`, `env FOO=bar docker system prune`, `timeout 5 docker system prune`, `xargs`, `nice`, `stdbuf`, and `ionice` forms including their `sh -c` and `eval` payloads, `bash -c 'docker system prune'`, `eval '...'`, subshells, command substitutions, heredocs, `if`/`for`/function bodies).
+- Dormant wrappers and nested shell positions that invoke the command as a child process are still classified and denied (`sudo docker system prune`, `env FOO=bar docker system prune`, `timeout 5 docker system prune`, `xargs`, `nice`, `stdbuf`, and `ionice` forms including their `sh -c` and `eval` payloads, `bash -c 'docker system prune'`, `eval '...'`, subshells, command substitutions, heredocs, `!`-negated pipelines, `if`/`for`/function bodies).
 
 ### Compose project ownership
 
