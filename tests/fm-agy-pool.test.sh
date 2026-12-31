@@ -3755,6 +3755,23 @@ test_quota_stop_ignores_tool_output_and_reports_only_agy_quota_lines() {
   pass "a quota stop ignores generic 429/rate-limit tool output and sends only agy quota lines to FQD"
 }
 
+test_quota_stop_parses_reset_from_a_pane_wrapped_message() {
+  local fx="$TMP_ROOT/quota_stop_wrapped" before after msg
+  make_named_account_fixture "$fx"
+  make_stub_fqd_reporter "$fx"
+  msg='antigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h48m0s.'
+  before=$(date +%s)
+  { printf 'working...\n'; fold -w 80 <<<"$msg"; printf '> \n'; } | env PATH="$fx/bin:$PATH" \
+    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
+    "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
+  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "a wrapped quota message must mark exhaustion"
+  after=$(jq -r '.reset_at' "$fx/state/gpro2.state.json")
+  [ "$after" -ge $(( before + 10080 - 5 )) ] && [ "$after" -le $(( before + 10080 + 60 )) ] || fail "reset must be the parsed 2h48m from the wrapped line, got $(( after - before ))s"
+  pass "a quota stop parses the reset even when the pane wraps agy's message before 'Resets in'"
+}
+
 test_verification_block_survives_the_rolling_window_until_cleared() {
   local fx="$TMP_ROOT/verification_block"
   make_named_account_fixture "$fx"
@@ -4224,4 +4241,5 @@ fm_test_run \
   test_start_failures_cool_an_account_down_and_rotate_off_it \
   test_quota_stop_marks_exhaustion_with_reset_and_reports_to_fqd \
   test_quota_stop_ignores_tool_output_and_reports_only_agy_quota_lines \
+  test_quota_stop_parses_reset_from_a_pane_wrapped_message \
   test_verification_block_survives_the_rolling_window_until_cleared

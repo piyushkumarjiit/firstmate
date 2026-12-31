@@ -1824,12 +1824,13 @@ cmd_record_start_failure() {
 # marks the account exhausted with the parsed reset and reports only those
 # lines to FQD; anything else changes nothing.
 cmd_record_quota_stop() {
-  local user text rst_epoch msg
+  local user ctx text rst_epoch msg
   user=$(resolve_pool_account "${1:-}") || exit 0
-  text=$(head -c 262144 | _fm_fqd_sanitize_stream | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true)
-  text=$(tail -n 50 <<<"$text" | grep -Ei "$AGY_QUOTA_STOP_RE" || true)
+  ctx=$(head -c 262144 | _fm_fqd_sanitize_stream | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true)
+  ctx=$(tail -n 50 <<<"$ctx" | grep -Ei -A2 --no-group-separator "$AGY_QUOTA_STOP_RE" || true)
+  text=$(grep -Ei "$AGY_QUOTA_STOP_RE" <<<"$ctx" || true)
   [[ -n "$text" ]] || exit 0
-  rst_epoch=$(parse_reset_epoch_from_log "$text")
+  rst_epoch=$(parse_reset_epoch_from_log "$(tr -d '\n' <<<"$ctx")")
   mark_account_exhausted "$user" "$rst_epoch"
   echo "[fm-agy-pool] Account '$user' hit quota exhaustion mid-task; marked exhausted until ${rst_epoch:-default-window}." >&2
   msg=$(_fm_fqd_redact_tail <<<"$text" | tail -n 3)
