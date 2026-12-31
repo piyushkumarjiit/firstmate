@@ -91,7 +91,7 @@ assert_command_registration_scope() { # <label> <registration>
   run_registered_commands "$root" "$registration" "$calls" task-probe
   worker_calls=""
   [ ! -e "$calls" ] || worker_calls=$(cat "$calls")
-  [ -z "$(printf '%s\n' "$worker_calls" | grep -v -x -e 'fm-docker-pretool-check.sh' -e '')" ] \
+  ! printf '%s\n' "$worker_calls" | grep -q -v -x -e 'fm-docker-pretool-check.sh' -e '' \
     || fail "$label registration invoked a primary hook under FM_TASK_ID: $worker_calls"
   actual=$(printf '%s\n' "$worker_calls" | grep -c -x 'fm-docker-pretool-check.sh')
   [ "$actual" -eq "$docker_expected" ] \
