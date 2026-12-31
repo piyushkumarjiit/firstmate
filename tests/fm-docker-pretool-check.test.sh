@@ -219,7 +219,7 @@ test_task_workers_are_guarded() {
 }
 
 test_harness_output_shaping() {
-  local cursor_dup cursor_own agy_payload
+  local cursor_dup agy_payload
   run_checked "" "" 'docker system prune'
   [ "$RC" -eq 2 ] || fail "default deny must exit 2"
   printf '%s' "$OUT" | jq -e '.decision == "deny"' >/dev/null 2>&1 \
