@@ -785,6 +785,25 @@ RUBY
   pass "CI keeps the 15-minute packing layout, 30-minute caps, lint cache, and warning-only budget check"
 }
 
+test_macos_job_uses_explicit_intel_runner() {
+  local result
+  result=$(ruby -ryaml -e '
+jobs = YAML.load_file(ARGV[0]).fetch("jobs")
+job = jobs.fetch("macos-stock-bash")
+runner = job["runs-on"]
+raise "macOS job must target the explicit Intel runner macos-15-intel, got #{runner.inspect}" unless runner == "macos-15-intel"
+raise "macOS job must stay blocking, not continue-on-error" if job["continue-on-error"]
+needs = Array(jobs.fetch("full-suite").fetch("needs"))
+raise "full-suite must depend on macos-stock-bash" unless needs.include?("macos-stock-bash")
+step = job.fetch("steps").find { |s| s["name"].to_s.include?("Run snapshot consumers") }
+raise "macOS snapshot step missing" unless step
+raise "macOS snapshot step must stay blocking" if step["continue-on-error"]
+puts "ok"
+' "$CI_WORKFLOW") || fail "macOS job must stay blocking on the explicit Intel runner: $result"
+  pass "the stock macOS Bash job targets the explicit Intel runner and stays blocking"
+}
+
+test_macos_job_uses_explicit_intel_runner
 test_ci_matrices_match_executable_partitions
 test_ci_keeps_the_timecap_safeguards
 test_pr_pushes_supersede_within_one_pr

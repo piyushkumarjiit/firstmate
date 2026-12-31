@@ -745,14 +745,25 @@ def run_case(kind):
                         return owner
                 return None
             wait_for(invocation_owner)
-            host_pid = invocation_owner()["host_pid"]
+            owner = invocation_owner()
+            host_pid = owner["host_pid"]
             if kind != "stalled":
                 os.kill(host_pid, signal.SIGSTOP)
                 os.killpg(group, signal.SIGSTOP)
                 time.sleep(4 if kind in ("invoke", "suspended-stall") else 8)
-                if kind != "suspended-stall": release.touch()
-                os.kill(host_pid, signal.SIGCONT)
-                os.killpg(group, signal.SIGCONT)
+                if kind == "launch":
+                    # Resume the barrier alone and let it publish readiness while
+                    # the host is still stopped, so the host's one-second resume
+                    # grace never races the barrier's scheduling under load.
+                    token = owner["token"][len("sha256:"):]
+                    ready = home / "state/extension-invocations" / (token + ".ready.json")
+                    os.killpg(group, signal.SIGCONT)
+                    wait_for(ready.exists)
+                    os.kill(host_pid, signal.SIGCONT)
+                else:
+                    if kind != "suspended-stall": release.touch()
+                    os.kill(host_pid, signal.SIGCONT)
+                    os.killpg(group, signal.SIGCONT)
         output, error = process.communicate(timeout=6)
         if kind in ("stalled", "suspended-stall"):
             assert process.returncode != 0, "a genuinely stalled invocation succeeded"
@@ -1417,7 +1428,12 @@ pass "one external adapter registers, invokes, captures unhandled evidence, clas
 FM_HOME="$H_FLOW" "$PROCEVENT" register-extension ext-flow crash-silent-source --config-ref crash-silent >/dev/null
 FM_HOME="$H_FLOW" "$PROCEVENT" start crash-silent-source > "$TMP_ROOT/crash-silent-start.out" 2>&1 &
 crash_silent_start_pid=$!
-for _ in $(seq 1 400); do
+# The observed crash-silent round takes several seconds under load: one
+# extension invocation per lifecycle phase, each starting its own host and
+# interpreter. Give the runner a bounded wall-clock window to finish or fail
+# instead of a fixed iteration count that expires while healthy work continues.
+crash_silent_deadline=$((SECONDS + 60))
+while [ "$SECONDS" -lt "$crash_silent_deadline" ]; do
   if [ -f "$TMP_ROOT/claims/crash-silent-source.claim" ]; then
     # The successful crash-recovery path may release this durable claim between
     # the observation above and this best-effort cleanup PID read.

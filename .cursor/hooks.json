@@ -28,6 +28,12 @@
         "type": "command",
         "command": "bash -c '[ -z \"${FM_TASK_ID:-}\" ] || exit 0; exec \"$CURSOR_PROJECT_DIR\"/bin/fm-cd-pretool-check.sh --cursor'",
         "timeout": 10
+      },
+      {
+        "matcher": "Shell",
+        "type": "command",
+        "command": "bash -c 'exec \"$CURSOR_PROJECT_DIR\"/bin/fm-docker-pretool-check.sh --cursor'",
+        "timeout": 10
       }
     ],
     "beforeSubmitPrompt": [

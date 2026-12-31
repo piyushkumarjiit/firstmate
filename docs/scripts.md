@@ -67,6 +67,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-kimi-turnend-hook.sh` | Surgically install or remove Kimi's guarded global crew turn-end hook                |
 | `fm-arm-pretool-check.sh` | Stable PreToolUse transport for the watcher-arm command policy (docs/arm-pretool-check.md) |
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
+| `fm-docker-pretool-check.sh` | Stable PreToolUse transport for the docker cleanup policy (docs/docker-guard.md) |
+| `fm-docker-command-policy.mjs` | Semantic owner of the docker cleanup PreToolUse policy (docs/docker-guard.md) |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
 | `fm-askuser-pretool-check.sh` | Deny Claude's blocking `AskUserQuestion` picker in a primary home while stand-in or away mode is active (docs/configuration.md) |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction |

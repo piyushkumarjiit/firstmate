@@ -56,7 +56,7 @@ install_scripts() {
   mkdir -p "$dir/bin" "$dir/docs" "$dir/.agents"
   for f in fm-sessionstart-agy.sh fm-turnend-guard-agy.sh \
            fm-turnend-guard.sh fm-sessionstart-run.sh fm-sessionstart-nudge.sh \
-           fm-arm-pretool-check.sh fm-cd-pretool-check.sh fm-subagent-pretool-check.sh \
+           fm-arm-pretool-check.sh fm-cd-pretool-check.sh fm-docker-pretool-check.sh fm-subagent-pretool-check.sh \
            fm-claude-stop-autoarm.sh fm-hook-host-lib.sh \
            fm-primary-scope-lib.sh fm-supervision-lib.sh fm-wake-lib.sh fm-path-lib.sh \
            fm-session-lock-lib.sh fm-omp-process-lib.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh fm-operational-input.sh \
@@ -70,6 +70,7 @@ install_scripts() {
   done
   cp "$ROOT/bin/fm-arm-command-policy.mjs" "$dir/bin/fm-arm-command-policy.mjs"
   cp "$ROOT/bin/fm-cd-command-policy.mjs" "$dir/bin/fm-cd-command-policy.mjs"
+  cp "$ROOT/bin/fm-docker-command-policy.mjs" "$dir/bin/fm-docker-command-policy.mjs"
   cp -R "$ROOT/docs/supervision-protocols" "$dir/docs/supervision-protocols"
   if [ -f "$ROOT/.agents/hooks.json" ]; then
     cp "$ROOT/.agents/hooks.json" "$dir/.agents/hooks.json"
@@ -437,18 +438,17 @@ test_turnend_guard_agy_loop_ceiling() {
 }
 
 test_turnend_guard_agy_supersession() {
-  local dir payload first_pid waited first_out
+  local dir payload first_pid deadline first_out
   dir=$(make_primary_dir "$TMP_ROOT/stop-supersede")
   : > "$dir/state/task1.meta"
   write_arm_fixture "$dir" slow
   payload='{"sessionId":"s-1","conversationId":"c-1","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
   ( run_agy_stop "$dir" "$payload" > "$dir/state/first-out" ) &
   first_pid=$!
-  waited=0
+  deadline=$((SECONDS + 30))
   while [ ! -s "$dir/state/.agy-park-owner" ] || [ ! -e "$dir/state/arm-ran" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || fail "first park never wrote state/.agy-park-owner"
     sleep 0.05
-    waited=$((waited + 1))
-    [ "$waited" -lt 100 ] || fail "first park never wrote state/.agy-park-owner"
   done
   printf 'superseded-owner\n' > "$dir/state/.agy-park-owner"
   wait "$first_pid" 2>/dev/null || true
@@ -628,6 +628,9 @@ SH
     : > "$FM_HOME/state/release-arm"
     i=0
     while [ ! -e "$FM_HOME/state/.agy-rewake-delivery-failed" ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
+    # The failure notice is published only after the channel is cleared, so
+    # seeing the notice already guarantees there is no window with a live channel.
+    [ ! -e "$FM_HOME/state/.agy-rewake-channel" ] || exit 21
     i=0
     while [ -e "$FM_HOME/state/.agy-rewake.pid" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
     [ ! -e "$FM_HOME/state/.agy-rewake-channel" ] || exit 21
@@ -917,6 +920,27 @@ test_cd_pretool_check_agy() {
   pass "fm-cd-pretool-check --agy: denies persistent cd in primary, allows subshell cd, inert in worktree"
 }
 
+test_docker_pretool_check_agy() {
+  local dir payload out status decision reason
+  dir=$(make_primary_dir "$TMP_ROOT/pretool-docker")
+
+  payload='{"toolCall":{"name":"run_command","args":{"CommandLine":"docker system prune -af"}}}'
+  out=$(printf '%s' "$payload" | FM_HOME="$dir" bash "$dir/bin/fm-docker-pretool-check.sh" --agy 2>/dev/null)
+  status=$?
+  expect_code 0 "$status" "fm-docker-pretool-check.sh --agy deny must exit 0"
+  decision=$(printf '%s' "$out" | jq -r '.decision // empty' 2>/dev/null)
+  reason=$(printf '%s' "$out" | jq -r '.reason // empty' 2>/dev/null)
+  assert_equals "deny" "$decision" "fm-docker-pretool-check.sh --agy must deny docker system prune"
+  assert_contains "$reason" "[docker-system-prune]" "docker system prune deny must carry the shared policy code"
+
+  payload='{"toolCall":{"name":"run_command","args":{"CommandLine":"docker compose down -v"}}}'
+  out=$(printf '%s' "$payload" | FM_HOME="$dir" bash "$dir/bin/fm-docker-pretool-check.sh" --agy 2>/dev/null)
+  status=$?
+  expect_code 0 "$status" "fm-docker-pretool-check.sh --agy allow must exit 0"
+  [ -z "$out" ] || fail "fm-docker-pretool-check.sh --agy must allow scoped compose command, got: $out"
+  pass "fm-docker-pretool-check --agy: denies machine-wide cleanup and allows scoped compose"
+}
+
 test_subagent_pretool_check_agy() {
   local dir wt payload out status decision reason tool_name
   dir=$(make_primary_dir "$TMP_ROOT/pretool-subagent")
@@ -1016,5 +1040,6 @@ fm_test_run \
   test_turnend_guard_agy_bounded_repair_nag \
   test_arm_pretool_check_agy \
   test_cd_pretool_check_agy \
+  test_docker_pretool_check_agy \
   test_subagent_pretool_check_agy \
   test_session_lock_agy_ancestry_and_supervision_model

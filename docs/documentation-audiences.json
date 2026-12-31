@@ -358,6 +358,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/docker-guard.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/cmux-backend.md",
       "audience": "operator-current"
     },

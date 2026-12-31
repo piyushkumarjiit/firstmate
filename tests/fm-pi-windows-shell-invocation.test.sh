@@ -26,6 +26,10 @@ cat >"$project/bin/fm-cd-pretool-check.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'cd:%s\n' "$*" >> "$FM_WINDOWS_SHELL_LOG"
 SH
+cat >"$project/bin/fm-docker-pretool-check.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'docker:%s\n' "$*" >> "$FM_WINDOWS_SHELL_LOG"
+SH
 cat >"$project/bin/fm-arm-pretool-check.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'arm:%s\n' "$*" >> "$FM_WINDOWS_SHELL_LOG"
@@ -104,6 +108,7 @@ const calls = readFileSync(process.env.FM_WINDOWS_SHELL_LOG, "utf8");
 for (const expected of [
   "sessionstart:--source startup --pi-prerequisite",
   "cd:--command printf test",
+  "docker:--command printf test",
   "arm:--command printf test",
   "turnend:",
   "operational:classify",

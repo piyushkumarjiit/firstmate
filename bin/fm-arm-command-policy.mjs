@@ -739,6 +739,59 @@ function isWatcherPgrep(position, context) {
   return position.words.slice(position.index + 1).some((word) => /(?:^|\/)fm-watch(?:\.sh)?\b/.test(word.value) || wordReferencesAny(word, context.watcherPatterns));
 }
 
+// Walk every command position reachable through wrappers, subshell groups,
+// command substitutions, eval payloads, shell -c strings, and stdin heredocs.
+// The watcher-arm analyzer uses the same traversal internals for its own
+// policy; exporting it lets sibling command policies reuse shell classification
+// without copying the lexer or wrapper rules.
+export function walkCommandPositions(command, visit, depth = 0) {
+  if (depth > 12) return { error: "recursion limit", unsupported: true };
+  const lexed = new Lexer(command).tokenize();
+  if (lexed.error) return { error: lexed.error, unsupported: true };
+  const program = splitProgram(lexed.tokens);
+  let unsupported = false;
+  let error = "";
+  const merge = (result) => {
+    if (!result) return;
+    if (result.error && !error) error = result.error;
+    if (result.unsupported) unsupported = true;
+  };
+  for (const tokens of program.nodes) {
+    const position = commandPosition(tokens);
+    const firstName = basename(position.words[0]?.value || "");
+    if (["if", "then", "else", "elif", "fi", "for", "while", "until", "case", "esac", "do", "done", "function", "time", "coproc"].includes(firstName)) {
+      unsupported = true;
+    }
+    visit(position, tokens, { depth });
+    for (const payload of position.wrapperPayloads) {
+      merge(walkCommandPositions(payload, visit, depth + 1));
+    }
+    for (const token of tokens) {
+      if (token.type === "group") {
+        merge(walkCommandPositions(token.content, visit, depth + 1));
+      }
+      if (token.type === "word") {
+        for (const substitution of token.subs) {
+          merge(walkCommandPositions(substitution.content, visit, depth + 1));
+        }
+      }
+    }
+    const shell = shellInvocation(position);
+    const shellPayload = shell?.kind === "command" ? shell.payload : null;
+    if (shellPayload && shellPayload.literal && shellPayload.subs.length === 0) {
+      merge(walkCommandPositions(shellPayload.value, visit, depth + 1));
+    }
+    const literalEvalPayload = evalPayload(position);
+    if (literalEvalPayload !== null) {
+      merge(walkCommandPositions(literalEvalPayload, visit, depth + 1));
+    }
+    for (const payload of [...shellHeredocPayloads(tokens, position), ...shellHereStringPayloads(tokens, position)]) {
+      merge(walkCommandPositions(payload, visit, depth + 1));
+    }
+  }
+  return error ? { error, unsupported: true } : { error: "", unsupported };
+}
+
 function analyzeProgram(command, context, depth = 0) {
   if (depth > 12) {
     return { error: "recursion limit", protectedFound: rawMentionsProtected(command), broadKill: rawMentionsBroadKill(command), pgrepWatcher: false, watcherPids: new Set() };

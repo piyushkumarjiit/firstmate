@@ -48,19 +48,19 @@ The event types observed for one tool-using turn, in order, were:
 The turn-end and session-start follow-up injection (v1 `client.session.promptAsync`) maps to `ctx.session.prompt` and the `SessionPromptAsync` operation.
 The session-start nudge's `session.created` filter remains an event type, reachable through the same subscription.
 
-## Seatbelts (cd-guard and pre-tool)
+## Seatbelts (cd-guard, docker-guard, and pre-tool)
 
 `ctx.tool.hook("execute.before", fn)` fires on the tool call, and throwing from it blocks the tool: the model reported the bash command denied with the thrown message and did not run it.
-So `fm-primary-cd-check.js` and `fm-primary-pretool-check.js`, and the watcher-arm pre-tool seatbelt, keep their throw-to-block behavior by moving the body into `ctx.tool.hook("execute.before")`.
+So `fm-primary-cd-check.js`, `fm-primary-docker-check.js`, and `fm-primary-pretool-check.js`, and the watcher-arm pre-tool seatbelt, keep their throw-to-block behavior by moving the body into `ctx.tool.hook("execute.before")`.
 
 ## Rough effort for option A (port now)
 
 This is a server-plugin port inside `setup(ctx)`, not the full TUI-plugin re-architecture flagged as the worst case before this experiment.
-The guard scripts (`bin/fm-turnend-guard.sh`, `bin/fm-cd-pretool-check.sh`, `bin/fm-sessionstart-nudge.sh`, `bin/fm-busy-event.sh`) and the latch and coordinator logic are reusable; what changes is the event plumbing and the event-name mapping.
+The guard scripts (`bin/fm-turnend-guard.sh`, `bin/fm-cd-pretool-check.sh`, `bin/fm-docker-pretool-check.sh`, `bin/fm-sessionstart-nudge.sh`, `bin/fm-busy-event.sh`) and the latch and coordinator logic are reusable; what changes is the event plumbing and the event-name mapping.
 
 Per plugin:
 
-- `fm-primary-cd-check.js`, `fm-primary-pretool-check.js`: small; relocate the `tool.execute.before` body into `ctx.tool.hook("execute.before")`.
+- `fm-primary-cd-check.js`, `fm-primary-docker-check.js`, `fm-primary-pretool-check.js`: small; relocate the `tool.execute.before` body into `ctx.tool.hook("execute.before")`.
 - `fm-primary-sessionstart-nudge.js`: small to medium; drive off `session.created` from the subscription and inject with `ctx.session.prompt`, with a check that the plugin attaches before session creation in the TUI.
 - `fm-primary-turnend-guard.js`: medium; drive off `session.execution.succeeded`, keep the guard script and watcher-arm coordination, swap `promptAsync` for `ctx.session.prompt`.
 - `fm-busy-state.js` (heredoc in `bin/fm-spawn.sh`): medium; replace the `event` hook with a `ctx.event.subscribe` loop, remap `session.status`/`session.idle` to `session.execution.*`, keep the first-session latch and the turn-end touch.

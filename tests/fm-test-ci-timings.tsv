@@ -124,6 +124,7 @@ tests/fm-deliver.test.sh	8000
 tests/fm-devin-harness.test.sh	3812
 tests/fm-devin-signals-live-e2e.test.sh	147
 tests/fm-dispatch-resolve.test.sh	26817
+tests/fm-docker-pretool-check.test.sh	3500
 tests/fm-documentation-audiences.test.sh	1966
 tests/fm-dod-lib.test.sh	10805
 tests/fm-ensure-agents-md.test.sh	972
