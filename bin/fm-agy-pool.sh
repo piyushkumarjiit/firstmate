@@ -837,6 +837,26 @@ _fm_fqd_report_error_message() {
     >/dev/null 2>&1 || true
 }
 
+_fm_run_log_tail() {
+  [[ -n "${RUN_LOG:-}" && -f "${RUN_LOG:-}" ]] || return 0
+  tail -c +"$((${RUN_LOG_OFFSET:-0} + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | tr -d '\r' | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true
+}
+
+# A failed or signalled run whose log tail shows quota exhaustion marks the
+# account exhausted until the parsed reset and reports the quota lines to FQD.
+_fm_record_quota_exhaustion() {
+  local tail_clean="$1" rst_epoch msg
+  [[ -n "${SELECTED_USER:-}" && -n "$tail_clean" ]] || return 1
+  grep -Eiq "$QUOTA_EXHAUSTION_RE" <<<"$tail_clean" || return 1
+  QUOTA_LOG_MATCH="true"
+  rst_epoch=$(parse_reset_epoch_from_log "$tail_clean")
+  mark_account_exhausted "$SELECTED_USER" "$rst_epoch"
+  echo "[fm-agy-pool] Account '$SELECTED_USER' hit quota exhaustion; marked exhausted until ${rst_epoch:-default-window}." >&2
+  msg=$(grep -Ei "$QUOTA_EXHAUSTION_RE" <<<"$tail_clean" | _fm_fqd_sanitize_stream | _fm_fqd_redact_tail | tail -n 3 || true)
+  _fm_fqd_report_error_message "$SELECTED_USER" "$msg" "${IS_INTERACTIVE:-0}"
+  return 0
+}
+
 _fm_fqd_error_callout() {
   (( ${_FM_FQD_CALLOUT_DONE:-0} == 1 )) && return 0
   _FM_FQD_CALLOUT_DONE=1
@@ -1646,9 +1666,6 @@ pool_room() {
   return 75
 }
 
-AGY_QUOTA_STOP_RE='^[[:space:]]*(antigravity reported error:[[:space:]]*)?Individual quota reached'
-QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
-
 # --- Subcommands (--usage, --status, --reset, --release, --check-*) ---
 
 cmd_usage() {
@@ -1812,29 +1829,6 @@ cmd_record_start_failure() {
   local user
   user=$(resolve_pool_account "${1:-}") || exit 0
   record_start_failure "$user" || true
-  exit 0
-}
-
-# --record-quota-stop <task|account>: stdin holds the stopped worker's visible
-# pane text. agy's own "Individual quota reached" message marks the account exhausted with the parsed reset and reports only those
-# lines to FQD; anything else changes nothing.
-cmd_record_quota_stop() {
-  local user ctx text rst_epoch msg
-  user=$(resolve_pool_account "${1:-}") || exit 0
-  ctx=$(head -c 262144 | _fm_fqd_sanitize_stream | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true)
-  ctx=$(tail -n 50 <<<"$ctx" | grep -Ei -A2 --no-group-separator "$AGY_QUOTA_STOP_RE" || true)
-  text=$(grep -Ei "$AGY_QUOTA_STOP_RE" <<<"$ctx" || true)
-  [[ -n "$text" ]] || exit 0
-  rst_epoch=$(parse_reset_epoch_from_log "$(tr -d '\n' <<<"$ctx")")
-  mark_account_exhausted "$user" "$rst_epoch"
-  echo "[fm-agy-pool] Account '$user' hit quota exhaustion mid-task; marked exhausted until ${rst_epoch:-default-window}." >&2
-  msg=$(_fm_fqd_redact_tail <<<"$text" | tail -n 3)
-  _fm_fqd_report_error_message "$user" "$msg" 0
-  if [[ -d "$(dirname "$USAGE_LOG")" ]]; then
-    jq -nc --arg ts "$(date -Iseconds)" --arg user "$user" --arg task "${1:-}" \
-      '{ts: $ts, provider: "google-ai-pro-direct", user: $user, task: $task, event: "quota_stop", quota_hit: true}' \
-      >> "$USAGE_LOG" 2>/dev/null || true
-  fi
   exit 0
 }
 
@@ -2042,7 +2036,6 @@ case "${1:-}" in
   --mark-exhausted)    cmd_mark_exhausted "${@:2}" ;;
   --clear-exhausted)   cmd_clear_exhausted "${2:-}" ;;
   --record-start-failure) cmd_record_start_failure "${2:-}" ;;
-  --record-quota-stop) cmd_record_quota_stop "${2:-}" ;;
   --check-account)  cmd_check_account "${2:-}" "${3:-}" ;;
   --check-model)    cmd_check_model "${2:-}" "${3:-}" ;;
   --check-capacity) cmd_check_capacity "${2:-}" "${3:-}" ;;
@@ -2663,6 +2656,7 @@ add_queued_messages_setting
 
 # --- Main execution and quota-rotation loop ---
 
+QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
 CATALOG_DRIFT_RE='invalid model selection .*not recognized'
 RETRIED_AFTER_QUOTA=0
 RETRIED_AFTER_DRIFT=0
@@ -2833,8 +2827,8 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   QUOTA_LOG_MATCH="false"
   DRIFT_LOG_MATCH="false"
   unset EXIT_CODE
-  trap '_FM_FQD_SIGNAL=HUP; _fm_fqd_error_callout; exit 129' HUP
-  trap '_FM_FQD_SIGNAL=TERM; _fm_fqd_error_callout; exit 143' TERM
+  trap '_FM_FQD_SIGNAL=HUP; _fm_record_quota_exhaustion "$(_fm_run_log_tail)" || true; _fm_fqd_error_callout; exit 129' HUP
+  trap '_FM_FQD_SIGNAL=TERM; _fm_record_quota_exhaustion "$(_fm_run_log_tail)" || true; _fm_fqd_error_callout; exit 143' TERM
   LAUNCH_TS=$(now_epoch)
   set +e
   if [[ -t 0 && -t 1 ]]; then
@@ -2862,16 +2856,9 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
   HIT_QUOTA="false"
   QUOTA_LOG_MATCH="false"
   DRIFT_LOG_MATCH="false"
-  tail_clean=""
-  if [[ -f "$RUN_LOG" ]]; then
-    tail_clean=$(tail -c +"$((RUN_LOG_OFFSET + 1))" "$RUN_LOG" 2>/dev/null | tail -n 50 | tr -d '\r' | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true)
-  fi
-  if [[ -n "$tail_clean" ]] && (( EXIT_CODE != 0 )) && grep -Eiq "$QUOTA_EXHAUSTION_RE" <<<"$tail_clean"; then
-    QUOTA_LOG_MATCH="true"
+  tail_clean=$(_fm_run_log_tail)
+  if (( EXIT_CODE != 0 )) && _fm_record_quota_exhaustion "$tail_clean"; then
     HIT_QUOTA="true"
-    rst_epoch=$(parse_reset_epoch_from_log "$tail_clean")
-    mark_account_exhausted "$SELECTED_USER" "$rst_epoch"
-    echo "[fm-agy-pool] Account '$SELECTED_USER' hit quota exhaustion; marked exhausted until ${rst_epoch:-default-window}." >&2
   elif [[ -n "$tail_clean" ]] && (( EXIT_CODE != 0 )) && grep -Eiq "$CATALOG_DRIFT_RE" <<<"$tail_clean"; then
     DRIFT_LOG_MATCH="true"
     record_catalog_drift "$SELECTED_USER" "${ROUTE_MODEL:-}"

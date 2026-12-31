@@ -6385,8 +6385,10 @@ agy_spawn_fail() {  # <detail>
   fi
   # A pool-routed worker that never started counts against its account, so
   # repeated start failures rotate the pool off it (bin/fm-agy-pool.sh owns the
-  # cooldown). Pool selection failures never reached an account, so skip those.
-  if [ -z "${AGY_POOL_ERROR:-}" ] && [ -n "${AGY_BIN:-}" ] && [ "$AGY_BIN" = "$SCRIPT_DIR/agy-pool/agy" ]; then
+  # cooldown). Pool selection failures and FQD-fallback selection timeouts never
+  # reached an account, so skip those.
+  if [ -z "${AGY_POOL_ERROR:-}" ] && [ -n "${AGY_BIN:-}" ] && [ "$AGY_BIN" = "$SCRIPT_DIR/agy-pool/agy" ] \
+    && ! { [ "${AGY_FALLBACK_WAITED:-0}" -eq 1 ] && ! printf '%s\n' "${AGY_LAST_PANE:-}" | grep -qF "Routing model"; }; then
     "$AGY_BIN" --record-start-failure "${AGY_POOL_ACCOUNT:-$ID}" >/dev/null 2>&1 || true
   fi
   printf '%s\n' "$(status_stamp_line "failed: $1 (busy_verdict=$verdict)")" >>"$STATE/$ID.status"

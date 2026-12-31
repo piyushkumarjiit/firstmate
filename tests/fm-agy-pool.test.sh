@@ -3700,76 +3700,95 @@ test_start_failures_cool_an_account_down_and_rotate_off_it() {
   pass "repeated start failures cool an account down for a bounded time, rotate the pool off it, and show in --status"
 }
 
-test_quota_stop_marks_exhaustion_with_reset_and_reports_to_fqd() {
-  local fx="$TMP_ROOT/quota_stop" before after
+make_quota_stop_fixture() {  # <fx>: gpro1's prompt run behaves per FM_TEST_AGY_MODE
+  local fx=$1
   make_named_account_fixture "$fx"
   make_stub_fqd_reporter "$fx"
-  before=$(date +%s)
-  RC=0
-  OUT=$(printf 'working...\nIndividual quota reached. Resets in 2h30m0s\n' | env PATH="$fx/bin:$PATH" \
-    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
-    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
-    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
-    "$POOL" --record-quota-stop gpro2 2>&1) || RC=$?
-  [ "$RC" -eq 0 ] || fail "quota-stop recording must not fail: rc=$RC $OUT"
-  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "quota stop must mark the account exhausted: $(cat "$fx/state/gpro2.state.json")"
-  after=$(jq -r '.reset_at' "$fx/state/gpro2.state.json")
-  [ "$after" -ge $(( before + 9000 - 5 )) ] && [ "$after" -le $(( before + 9000 + 60 )) ] || fail "reset must be the parsed 2h30m, got $(( after - before ))s"
-  [ -s "$fx/reporter.log" ] || fail "quota stop must report to FQD"
-  jq -e '.argv | index("--report-error") != null and index("gpro2") != null' "$fx/reporter.log" >/dev/null || fail "unexpected reporter argv: $(cat "$fx/reporter.log")"
-  grep -q 'Individual quota reached' "$fx/reporter.log" || fail "reporter must receive the quota message"
-  named_account_run "$fx" --check-account gpro2
-  [ "$RC" -eq 1 ] || fail "a quota-stopped account must refuse new work"
-  # Unrelated pane text changes nothing.
-  rm -f "$fx/state/gpro3.state.json" "$fx/reporter.log"
-  printf 'all good, editing files\n' | env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
+  cat > "$fx/bin/agy" <<EOF2
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "models" ]]; then
+  printf "gemini-3.8-flash-high\\tGemini 3.8 Flash (High)\\n"
+  exit 0
+fi
+if [[ "\${1:-}" == "-p" && "\${2:-}" == "/usage" ]]; then
+  printf "Gemini Models\\tWeekly Limit Remaining\\t90%%\\t$FUTURE_WEEKLY\\n"
+  printf "Gemini Models\\tFive Hour Limit Remaining\\t90%%\\t$FUTURE_5H\\n"
+  exit 0
+fi
+[[ "\${SUDO_TARGET_USER:-}" == gpro1 ]] || { echo "success on \${SUDO_TARGET_USER:-}"; exit 0; }
+echo "secret-plan-line from the worker conversation"
+echo "antigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h30m0s."
+case "\${FM_TEST_AGY_MODE:-}" in
+  fail) exit 1 ;;
+  stop) touch "$fx/ready"; sleep 10; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF2
+  chmod +x "$fx/bin/agy"
+}
+
+quota_stop_env() {  # <fx> <mode> <cmd>...
+  local fx=$1 mode=$2; shift 2
+  env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
     AGY_BIN="$fx/bin/agy" FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
-    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
-    "$POOL" --record-quota-stop gpro3 >/dev/null 2>&1
-  [ ! -e "$fx/reporter.log" ] || fail "a healthy pane must not be reported"
-  [ "$(jq -r '.exhausted // false' "$fx/state/gpro3.state.json" 2>/dev/null || echo false)" = false ] || fail "a healthy pane must not mark exhaustion"
-  pass "a quota stop records exhaustion with the parsed reset and reports it to FQD; healthy panes change nothing"
+    FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 FM_TEST_AGY_MODE="$mode" \
+    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" "$@"
 }
 
-test_quota_stop_ignores_tool_output_and_reports_only_agy_quota_lines() {
-  local fx="$TMP_ROOT/quota_stop_narrow"
-  make_named_account_fixture "$fx"
-  make_stub_fqd_reporter "$fx"
-  printf 'curl -i https://api.example.test\n429 Too Many Requests\nrate limit exceeded, retrying\nerror: quota exceeded for bucket\nerror: RESOURCE_EXHAUSTED from upstream test server\n' | env PATH="$fx/bin:$PATH" \
-    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
-    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
-    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
-    "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
-  [ ! -e "$fx/reporter.log" ] || fail "tool output with HTTP 429 text must not be reported: $(cat "$fx/reporter.log")"
-  [ "$(jq -r '.exhausted // false' "$fx/state/gpro2.state.json" 2>/dev/null || echo false)" = false ] || fail "tool output with HTTP 429 text must not mark exhaustion"
-  printf 'secret-plan-line\nconversation text here\nantigravity reported error: Individual quota reached.\n' | env PATH="$fx/bin:$PATH" \
-    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
-    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
-    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
-    "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
-  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "agy's quota line must mark exhaustion"
-  grep -q 'Individual quota reached' "$fx/reporter.log" || fail "reporter must receive the quota line"
-  if grep -q 'secret-plan-line\|conversation text here' "$fx/reporter.log"; then
-    fail "reporter must not receive unrelated pane lines: $(cat "$fx/reporter.log")"
+assert_quota_stop_recorded() {  # <fx> <before_ts> <label>
+  local fx=$1 before=$2 label=$3 after
+  [ "$(jq -r '.exhausted' "$fx/state/gpro1.state.json")" = true ] || fail "$label must mark gpro1 exhausted: $(cat "$fx/state/gpro1.state.json")"
+  after=$(jq -r '.reset_at' "$fx/state/gpro1.state.json")
+  [ "$after" -ge $(( before + 9000 - 5 )) ] && [ "$after" -le $(( before + 9000 + 60 )) ] || fail "$label: reset must be the parsed 2h30m, got $(( after - before ))s"
+  jq -se 'map(select((.argv | index("--report-error") != null) and (.argv | index("gpro1") != null) and (.stdin | contains("Individual quota reached")))) | length >= 1' "$fx/reporter.log" >/dev/null \
+    || fail "$label must report the quota line to FQD: $(cat "$fx/reporter.log" 2>/dev/null)"
+  if jq -se 'map(.stdin) | join("") | contains("secret-plan-line")' "$fx/reporter.log" | grep -qx true; then
+    fail "$label must send only the quota lines to FQD: $(cat "$fx/reporter.log")"
   fi
-  pass "a quota stop ignores generic 429/rate-limit/RESOURCE_EXHAUSTED tool output and sends only agy quota lines to FQD"
 }
 
-test_quota_stop_parses_reset_from_a_pane_wrapped_message() {
-  local fx="$TMP_ROOT/quota_stop_wrapped" before after msg
-  make_named_account_fixture "$fx"
-  make_stub_fqd_reporter "$fx"
-  msg='antigravity reported error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h48m0s.'
+test_quota_exit_marks_exhaustion_with_reset_and_reports_to_fqd() {
+  local fx="$TMP_ROOT/quota_exit" before out rc=0
+  make_quota_stop_fixture "$fx"
   before=$(date +%s)
-  { printf 'working...\n'; fold -w 80 <<<"$msg"; printf '> \n'; } | env PATH="$fx/bin:$PATH" \
-    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
-    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+  out=$(quota_stop_env "$fx" fail "$POOL" --model gemini-3.8-flash-high -p hi 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the pool must rotate off the quota-hit account: rc=$rc $out"
+  assert_contains "$out" "success on gpro2" "the next account serves the task"
+  assert_quota_stop_recorded "$fx" "$before" "a failed run with a quota message"
+  pass "a run that fails on agy's quota message records the parsed reset and reports only the quota line to FQD"
+}
+
+test_quota_signal_stop_marks_exhaustion_with_reset_and_reports_to_fqd() {
+  local fx="$TMP_ROOT/quota_signal" before pool_pid wait_i=0 term_rc=0
+  make_quota_stop_fixture "$fx"
+  before=$(date +%s)
+  ( exec env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
+    AGY_BIN="$fx/bin/agy" FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_PGREP="$fx/bin/fake-pgrep" FM_AGY_PACING_SEC=0 FM_TEST_AGY_MODE=stop \
     FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
-    "$POOL" --record-quota-stop gpro2 >/dev/null 2>&1
-  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "a wrapped quota message must mark exhaustion"
-  after=$(jq -r '.reset_at' "$fx/state/gpro2.state.json")
-  [ "$after" -ge $(( before + 10080 - 5 )) ] && [ "$after" -le $(( before + 10080 + 60 )) ] || fail "reset must be the parsed 2h48m from the wrapped line, got $(( after - before ))s"
-  pass "a quota stop parses the reset even when the pane wraps agy's message before 'Resets in'"
+    bash "$POOL" --model gemini-3.8-flash-high -p hi >"$fx/pool.out" 2>"$fx/pool.err" </dev/null ) &
+  pool_pid=$!
+  while [[ ! -e "$fx/ready" ]] && (( wait_i < 200 )); do sleep 0.1; wait_i=$(( wait_i + 1 )); done
+  [ -e "$fx/ready" ] || { kill -TERM "$pool_pid" 2>/dev/null; fail "the worker run did not start: $(cat "$fx/pool.err")"; }
+  sleep 0.2
+  kill -TERM "$pool_pid" 2>/dev/null || true
+  pkill -TERM -P "$pool_pid" 2>/dev/null || true
+  wait "$pool_pid" 2>/dev/null || term_rc=$?
+  [ "$term_rc" -eq 143 ] || fail "expected exit 143 on SIGTERM, got $term_rc: $(cat "$fx/pool.err")"
+  assert_quota_stop_recorded "$fx" "$before" "a stopped worker showing a quota message"
+  pass "stopping a worker after agy's quota message records the parsed reset and reports it to FQD"
+}
+
+test_quota_text_on_a_clean_exit_changes_nothing() {
+  local fx="$TMP_ROOT/quota_clean_exit" rc=0
+  make_quota_stop_fixture "$fx"
+  quota_stop_env "$fx" clean "$POOL" --model gemini-3.8-flash-high -p hi >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || fail "a clean run must succeed, got $rc"
+  [ "$(jq -r '.exhausted // false' "$fx/state/gpro1.state.json")" = false ] || fail "a clean exit must not mark exhaustion"
+  if [ -e "$fx/reporter.log" ] && grep -q 'Individual quota reached' "$fx/reporter.log"; then
+    fail "a clean exit must not report quota to FQD: $(cat "$fx/reporter.log")"
+  fi
+  pass "quota text in a run that exits cleanly does not mark the account or report to FQD"
 }
 
 test_verification_block_survives_the_rolling_window_until_cleared() {
@@ -3794,9 +3813,7 @@ test_verification_block_survives_the_rolling_window_until_cleared() {
   named_account_run "$fx" --mark-exhausted some-task --verification
   [ "$RC" -eq 1 ] || fail "mark takes an account, not a task id: $OUT"
   # An ordinary quota mark still rolls off with its window.
-  named_account_run "$fx" --record-quota-stop gpro2 <<<'Individual quota reached.'
-  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "quota stop must mark gpro2"
-  jq '.reset_at = 1000' "$fx/state/gpro2.state.json" > "$fx/s.json" && mv "$fx/s.json" "$fx/state/gpro2.state.json"
+  printf '{"user":"gpro2","window_start":500,"reset_at":1000,"used_sec":0,"budget_sec":5400,"exhausted":true}\n' > "$fx/state/gpro2.state.json"
   named_account_run "$fx" --check-account gpro2
   [ "$RC" -eq 0 ] || fail "an ordinary quota mark must still expire: $OUT"
   named_account_run "$fx" --clear-exhausted gpro1
@@ -4247,7 +4264,7 @@ fm_test_run \
   test_fqd_model_copy_preserves_original_fetched_at \
   test_live_query_stderr_verification_callout_and_cleanup \
   test_start_failures_cool_an_account_down_and_rotate_off_it \
-  test_quota_stop_marks_exhaustion_with_reset_and_reports_to_fqd \
-  test_quota_stop_ignores_tool_output_and_reports_only_agy_quota_lines \
-  test_quota_stop_parses_reset_from_a_pane_wrapped_message \
+  test_quota_exit_marks_exhaustion_with_reset_and_reports_to_fqd \
+  test_quota_signal_stop_marks_exhaustion_with_reset_and_reports_to_fqd \
+  test_quota_text_on_a_clean_exit_changes_nothing \
   test_verification_block_survives_the_rolling_window_until_cleared

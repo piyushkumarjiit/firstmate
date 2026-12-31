@@ -748,20 +748,6 @@ retire_busy_incarnation() {
   fi
 }
 
-# record_agy_quota_stop: before an agy pool worker is stopped, hand its visible
-# pane to the pool, which marks the account exhausted (parsed reset) and reports
-# it to FQD when the pane shows a quota-exhaustion message. Best effort: a
-# failure here never changes the stop itself.
-record_agy_quota_stop() {
-  [ "$HARNESS" = agy ] || return 0
-  local pool="$FM_ROOT/bin/agy-pool/agy" account screen
-  [ -x "$pool" ] || return 0
-  account=$(fm_meta_get "$META" account 2>/dev/null || true)
-  screen=$(fm_backend_visible_capture "$BACKEND" "$T" "$LABEL" 2>/dev/null) || return 0
-  printf '%s\n' "$screen" | "$pool" --record-quota-stop "${account:-$ID}" >/dev/null 2>&1 || true
-  return 0
-}
-
 # do_exit: stop the running agent, preserving endpoint and worktree. Prints
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
@@ -775,7 +761,7 @@ do_exit() {
       printf 'already-stopped'
       return 0
       ;;
-    alive) record_agy_quota_stop ;;
+    alive) ;;
     *)
       fm_control_absence_recheck_applies "$BACKEND" "$state" \
         || die "task $ID's endpoint reads '$state' rather than a positively classified state; refusing to send a lifecycle command into an unattributed endpoint"
