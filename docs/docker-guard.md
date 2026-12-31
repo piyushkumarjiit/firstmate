@@ -95,7 +95,7 @@ A broken hook must never deny every shell tool call.
 
 ## Output contract
 
-- Allow, inert task-worker, and fail-open returns exit 0 with both streams empty.
+- Allow and fail-open returns exit 0 with both streams empty.
 - Deny returns exit 2 and writes `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[code] reason"}` to stderr.
 - Default deny mode also writes `{"decision":"deny","reason":"[code] reason"}` to stdout for Grok.
 - `--claude` suppresses stdout completely because Claude ignores a PreToolUse deny when stdout is nonempty.

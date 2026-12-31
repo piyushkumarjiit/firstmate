@@ -16,7 +16,7 @@ const REASONS = {
   "docker-cleanup-unclassifiable": "this command mentions a machine-wide Docker cleanup inside shell syntax the guard cannot classify safely; rewrite it as a direct command using your own compose project name.",
 };
 
-const NESTED_COMMAND_WORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "time", "coproc", "function", "case", "in", "xargs", "nice", "stdbuf", "ionice"]);
+const NESTED_COMMAND_WORDS = new Set(["!", "if", "then", "else", "elif", "while", "until", "do", "time", "coproc", "function", "case", "in", "xargs", "nice", "stdbuf", "ionice"]);
 
 function deny(code) {
   return { decision: "deny", code, reason: REASONS[code] || REASONS["docker-cleanup-unclassifiable"] };

@@ -28,7 +28,6 @@
 #          deny object on stdout unless --claude was supplied.
 #   DENY, --cursor - exit 0 and Cursor's own decision object on stdout.
 #   DENY, --agy - exit 0 and Antigravity's decision object on stdout.
-#   INERT - task workers carrying FM_TASK_ID: exit 0 with no output.
 #   FAIL OPEN - malformed or empty stdin, missing jq for stdin transport,
 #               missing Node or policy owner, or an invalid policy response.
 #
@@ -56,7 +55,7 @@ Claude/Codex tool_input.command).
 Denies machine-wide Docker cleanup: docker system prune, docker volume rm or
 remove, and docker rm/container rm -f of containers outside the active compose
 project's own names. Compose-scoped commands under $COMPOSE_PROJECT_NAME are
-allowed. Silent no-op for task workers carrying FM_TASK_ID.
+allowed.
 Exits 0 to allow and 2 to deny; --cursor and --agy deny with exit 0 and their
 own decision JSON on stdout. Malformed transport and an unavailable classifier
 runtime fail open.

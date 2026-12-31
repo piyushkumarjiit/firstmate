@@ -172,6 +172,11 @@ test_nested_and_compound_shell_denied() {
   expect_deny "for body" "" 'for x in 1; do docker volume rm data; done' docker-volume-removal
   expect_deny "function body" "" 'function cleanup { docker system prune; }' docker-system-prune
   expect_deny "nice shell payload" "" "nice sh -c 'docker system prune'" docker-system-prune
+  expect_deny "negated system prune" "" '! docker system prune' docker-system-prune
+  expect_deny "negated volume rm" "" '! docker volume rm v' docker-volume-removal
+  expect_deny "negated foreign rm after and-list" demo 'docker ps && ! docker rm -f other' foreign-container-removal
+  expect_deny "negated shell payload" "" "! sh -c 'docker system prune'" docker-system-prune
+  expect_allow "negated own rm" demo '! docker rm -f demo-web-1'
   expect_deny "xargs shell payload" "" "echo x | xargs sh -c 'docker system prune -af'" docker-system-prune
   expect_deny "stdbuf eval payload" "" "stdbuf -o0 eval 'docker volume rm data'" docker-volume-removal
   expect_deny "if body shell payload" "" "if true; then bash -c 'docker system prune'; fi" docker-system-prune
