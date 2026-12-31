@@ -40,6 +40,12 @@ set -euo pipefail
 #   FM_AGY_MODELS_TTL     Model catalog cache TTL seconds (default 86400)
 #   FM_AGY_DRIFT_COOLDOWN_SEC
 #                         Catalog-drift per-(account, model) cooldown seconds (default 7200)
+#   FM_AGY_START_FAIL_COUNT Worker start failures on one account that trigger a
+#                         start cooldown (default 2)
+#   FM_AGY_START_FAIL_WINDOW_SEC
+#                         Seconds within which those start failures must fall (default 600)
+#   FM_AGY_START_COOLDOWN_SEC
+#                         Start-failure cooldown seconds (default 2700)
 #   FM_AGY_FQD_LOCK_CONF  FQD shared agy lock config (default /etc/fqd/agy-lock.conf)
 #   FM_AGY_PACING_SEC     Minimum seconds between live queries on different
 #                         accounts under live-query.lock (default 60)
