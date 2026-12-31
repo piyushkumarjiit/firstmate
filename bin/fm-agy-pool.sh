@@ -81,6 +81,9 @@ STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
 USAGE_LOG="${FM_AGY_USAGE_LOG:-/var/log/firstmate/agy-usage.jsonl}"
 MIN_REMAINING_PCT="${FM_AGY_MIN_PCT:-15}"         # Switch accounts when <= 15% left
 WINDOW_SECONDS="${FM_AGY_WINDOW_SEC:-18000}"       # Fallback 5-hour rolling window
+START_FAIL_COUNT="${FM_AGY_START_FAIL_COUNT:-2}"           # Start failures that trigger a cooldown
+START_FAIL_WINDOW_SEC="${FM_AGY_START_FAIL_WINDOW_SEC:-600}"  # ...within this many seconds
+START_COOLDOWN_SEC="${FM_AGY_START_COOLDOWN_SEC:-2700}"       # Cooldown length (default 45 minutes)
 DEFAULT_BUDGET_SEC="${FM_AGY_BUDGET_SEC:-5400}"    # Fallback budget
 MODELS_TTL="${FM_AGY_MODELS_TTL:-86400}"           # 24h catalog cache TTL
 DRIFT_COOLDOWN_SEC="${FM_AGY_DRIFT_COOLDOWN_SEC:-7200}" # 2h catalog-drift cooldown
@@ -243,7 +246,8 @@ write_state_file() {
     updated=$(jq --arg u "$user" --argjson ws "$ws" --argjson ra "$ra" \
       --argjson us "$us" --argjson bg "$bg" --argjson ex "$ex" --arg prune "$prune" \
       '{user: $u, window_start: $ws, reset_at: $ra, used_sec: $us, budget_sec: $bg, exhausted: $ex}
-       + (if .quota then {quota: (if $prune != "" then (.quota | with_entries(select((.value.reset_at // 0) <= 0 or ($prune | tonumber) < (.value.reset_at // 0)))) else .quota end)} else {} end)' \
+       + (if .quota then {quota: (if $prune != "" then (.quota | with_entries(select((.value.reset_at // 0) <= 0 or ($prune | tonumber) < (.value.reset_at // 0)))) else .quota end)} else {} end)
+       + ({verification_block, start_fail_count, start_fail_first, start_cooldown_until} | with_entries(select(.value != null)))' \
       "$qfile" 2>/dev/null || true)
   fi
   if [[ -n "$updated" ]]; then
@@ -263,6 +267,9 @@ init_or_roll_window() {
     write_state_file "$user" 0 0 0 "$DEFAULT_BUDGET_SEC" false
     return
   fi
+  # A verification block is not a quota window: it survives the rolling reset
+  # until a successful check or an explicit --clear-exhausted removes it.
+  [[ "$(jq -r '.verification_block // false' "$qfile" 2>/dev/null || echo false)" == true ]] && return
   local reset_at=0 budget="$DEFAULT_BUDGET_SEC"
   IFS='|' read -r reset_at budget < <(
     jq -r --argjson db "$DEFAULT_BUDGET_SEC" \
@@ -314,8 +321,73 @@ account_marked_exhausted() {
     jq -r '[(.exhausted // false), (.reset_at // 0)] | map(tostring) | join("|")' "$qfile" 2>/dev/null || echo "false|0"
   ) || true
   [[ "$exhausted" == true ]] || return 1
+  account_verification_blocked "$1" && return 0
   [[ "$reset_at" =~ ^[0-9]+$ ]] && (( reset_at > 0 && $(now_epoch) >= reset_at )) && return 1
   return 0
+}
+
+# Is the account held by a manual verification-block mark (no expiry).
+account_verification_blocked() {
+  local qfile="$STATE_DIR/${1}.state.json"
+  [[ -f "$qfile" ]] || return 1
+  [[ "$(jq -r '.verification_block // false' "$qfile" 2>/dev/null || echo false)" == true ]]
+}
+
+# Merge a jq object into the account's state file (creating it when absent).
+state_merge() {  # <user> <jq-object-expression> [jq args...]
+  local user="$1" expr="$2" qfile="$STATE_DIR/${1}.state.json" updated
+  shift 2
+  [[ -f "$qfile" ]] || write_state_file "$user" 0 0 0 "$DEFAULT_BUDGET_SEC" false
+  updated=$(jq "$@" ". + ($expr)" "$qfile" 2>/dev/null || true)
+  [[ -n "$updated" ]] || return 1
+  printf '%s\n' "$updated" > "$qfile"
+  chmod 0644 "$qfile" 2>/dev/null || true
+}
+
+# Per-account start-failure cooldown: FM_AGY_START_FAIL_COUNT failures within
+# FM_AGY_START_FAIL_WINDOW_SEC rotate the account off for FM_AGY_START_COOLDOWN_SEC.
+account_start_cooldown_until() {
+  local qfile="$STATE_DIR/${1}.state.json" until_ts
+  [[ -f "$qfile" ]] || { echo 0; return; }
+  until_ts=$(jq -r '.start_cooldown_until // 0' "$qfile" 2>/dev/null || echo 0)
+  [[ "$until_ts" =~ ^[0-9]+$ ]] || until_ts=0
+  echo "$until_ts"
+}
+
+account_in_start_cooldown() {
+  (( $(account_start_cooldown_until "$1") > $(now_epoch) ))
+}
+
+record_start_failure() {
+  local user="$1" qfile="$STATE_DIR/${1}.state.json" now count first
+  now=$(now_epoch)
+  [[ -f "$qfile" ]] || write_state_file "$user" 0 0 0 "$DEFAULT_BUDGET_SEC" false
+  IFS='|' read -r count first < <(jq -r '[(.start_fail_count // 0), (.start_fail_first // 0)] | map(tostring) | join("|")' "$qfile" 2>/dev/null || echo "0|0") || true
+  [[ "$count" =~ ^[0-9]+$ ]] || count=0
+  [[ "$first" =~ ^[0-9]+$ ]] || first=0
+  if (( count == 0 || now - first > START_FAIL_WINDOW_SEC )); then
+    count=1 first=$now
+  else
+    count=$(( count + 1 ))
+  fi
+  local cd_until=0
+  if (( count >= START_FAIL_COUNT )); then
+    cd_until=$(( now + START_COOLDOWN_SEC ))
+    echo "[fm-agy-pool] Account '$user' failed to start a worker $count times within ${START_FAIL_WINDOW_SEC}s; cooling down until $(date -d "@$cd_until" +%FT%T%z 2>/dev/null || echo "$cd_until")." >&2
+  fi
+  # shellcheck disable=SC2016 # jq expression, not shell
+  state_merge "$user" '{start_fail_count: $c, start_fail_first: $f, start_cooldown_until: $u}' \
+    --argjson c "$count" --argjson f "$first" --argjson u "$cd_until"
+}
+
+clear_account_holds() {
+  local user="$1" qfile="$STATE_DIR/${1}.state.json"
+  [[ -f "$qfile" ]] || return 0
+  local updated
+  updated=$(jq 'del(.verification_block, .start_fail_count, .start_fail_first, .start_cooldown_until)' "$qfile" 2>/dev/null || true)
+  [[ -n "$updated" ]] || return 0
+  printf '%s\n' "$updated" > "$qfile"
+  chmod 0644 "$qfile" 2>/dev/null || true
 }
 
 record_run() {
@@ -353,6 +425,9 @@ mark_account_exhausted() {
   [[ "$used" =~ ^[0-9]+$ ]] || used=0
   [[ "$budget" =~ ^[0-9]+$ ]] || budget=$DEFAULT_BUDGET_SEC
   write_state_file "$user" "$now" "$reset_epoch" "$used" "$budget" true
+  if [[ "${3:-}" == verification ]]; then
+    state_merge "$user" '{verification_block: true}'
+  fi
 }
 
 save_account_quota() {
@@ -1121,6 +1196,10 @@ record_live_quota() {
     if (( _LIVE_PCT <= MIN_REMAINING_PCT )); then
       low=1
       mark_account_exhausted "$user" "$rst_epoch"
+    elif account_verification_blocked "$user"; then
+      # A live check that answered above the floor proves the block is gone.
+      clear_account_holds "$user"
+      write_state_file "$user" 0 0 0 "$DEFAULT_BUDGET_SEC" false
     fi
   fi
 
@@ -1241,6 +1320,7 @@ evaluate_candidate_account() {
   id "$u" >/dev/null 2>&1 || return 1
   is_authenticated "$u" || return 1
   is_user_exhausted "$u" && return 1
+  account_in_start_cooldown "$u" && return 1
   is_fqd_ineligible "$u" && return 1
 
   local last_pct="" last_exh=false
@@ -1566,6 +1646,8 @@ pool_room() {
   return 75
 }
 
+QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
+
 # --- Subcommands (--usage, --status, --reset, --release, --check-*) ---
 
 cmd_usage() {
@@ -1594,7 +1676,7 @@ cmd_usage() {
 cmd_status() {
   printf "limits: %s hydrogen and %s neon accounts in use at once, %s agents per account (%s)\n" \
     "$HYDROGEN_ACCOUNTS" "$NEON_ACCOUNTS" "$AGENTS_PER_ACCOUNT" "$LIMITS_CONF"
-  printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS" "DRIFT_COOLDOWN"
+  printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %-14s %s\n" "ACCOUNT" "STATUS" "REMAINING" "RESET_AT" "CHECKED_AT" "CATALOG_TIER" "AGENTS" "DRIFT_COOLDOWN" "HOLD"
   local u
   for u in "${GPRO_USERS[@]}"; do
     local auth="PENDING_LOGIN"
@@ -1627,8 +1709,134 @@ cmd_status() {
     load=$(account_load "$u")
     drift=$(active_drift_models "$u")
     [[ -n "$drift" ]] || drift="none"
-    printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "${load}/${AGENTS_PER_ACCOUNT}" "$drift"
+    local hold="none" cd_until
+    cd_until=$(account_start_cooldown_until "$u")
+    if account_verification_blocked "$u"; then
+      hold="verification-block"
+    elif (( cd_until > $(now_epoch) )); then
+      hold="start-cooldown-until-$(date -d "@$cd_until" +%FT%T%z 2>/dev/null || echo "$cd_until")"
+    fi
+    printf "%-11s %-14s %-16s %-22s %-26s %-18s %-8s %-14s %s\n" "$u" "$auth" "$pct" "$rst_str" "$chk_ts" "$tier" "${load}/${AGENTS_PER_ACCOUNT}" "$drift" "$hold"
   done
+  exit 0
+}
+
+# Parse reset time from agy log tail ("Resets in 2h48m0s" or "Resets at <ts>").
+parse_reset_epoch_from_log() {
+  local text="${1:-}" now rst_epoch=0
+  now=$(now_epoch)
+
+  local dur_line
+  dur_line=$(grep -Eio 'resets?[[:space:]]+in[[:space:]]+[0-9]+[[:space:]]*[dhms]([[:space:]]*[0-9]+[[:space:]]*[dhms])*' <<<"$text" | tail -n 1 || true)
+  if [[ -n "$dur_line" ]]; then
+    local total_sec
+    total_sec=$(awk '{
+      s = tolower($0); sub(/^.*resets?[[:space:]]+in[[:space:]]+/, "", s); total = 0
+      while (match(s, /^[[:space:]]*[0-9]+[[:space:]]*[dhms]/)) {
+        tok = substr(s, RSTART, RLENGTH); unit = substr(tok, length(tok), 1)
+        val = tok; gsub(/[^0-9]/, "", val); val += 0
+        if (unit == "d") total += val * 86400
+        else if (unit == "h") total += val * 3600
+        else if (unit == "m") total += val * 60
+        else if (unit == "s") total += val
+        s = substr(s, RSTART + RLENGTH)
+      }
+      print total
+    }' <<<"$dur_line")
+    if [[ "$total_sec" =~ ^[0-9]+$ ]] && (( total_sec > 0 )); then
+      echo $(( now + total_sec ))
+      return 0
+    fi
+  fi
+
+  local ts_line ts_val
+  ts_line=$(grep -Eio '(resets?[[:space:]]+at|until)[[:space:]]+[^[:space:]]+' <<<"$text" | tail -n 1 || true)
+  if [[ -n "$ts_line" ]]; then
+    ts_val=$(sed -E 's/^(resets?[[:space:]]+at|until)[[:space:]]+//I; s/[.,;]+$//' <<<"$ts_line")
+    rst_epoch=$(date -d "$ts_val" +%s 2>/dev/null || echo 0)
+    if [[ "$rst_epoch" =~ ^[0-9]+$ ]] && (( rst_epoch > now )); then
+      echo "$rst_epoch"
+      return 0
+    fi
+  fi
+
+  echo 0
+}
+
+# Resolve a pool account from an account name or a task id (the task's
+# recorded pool account); prints nothing and returns 1 when neither matches.
+resolve_pool_account() {
+  local ref="${1:-}" cand=""
+  [[ -n "$ref" ]] || return 1
+  if list_contains "$ref" ${GPRO_USERS[@]+"${GPRO_USERS[@]}"}; then
+    printf '%s\n' "$ref"
+    return 0
+  fi
+  if [[ "$ref" =~ ^[A-Za-z0-9._-]+$ && -f "$STATE_DIR/task-${ref}.user" ]]; then
+    cand=$(head -n 1 "$STATE_DIR/task-${ref}.user" 2>/dev/null | tr -d '[:space:]' || true)
+    if [[ -n "$cand" ]] && list_contains "$cand" ${GPRO_USERS[@]+"${GPRO_USERS[@]}"}; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# --mark-exhausted <account> [--verification] [--until <epoch>]
+cmd_mark_exhausted() {
+  local ref="${1:-}" kind="" until_ts=0 user
+  shift || true
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --verification) kind=verification; shift ;;
+      --until) until_ts="${2:-0}"; shift 2 ;;
+      *) echo "[fm-agy-pool] ERROR: --mark-exhausted: unknown argument '$1'." >&2; exit 1 ;;
+    esac
+  done
+  [[ "$until_ts" =~ ^[0-9]+$ ]] || until_ts=0
+  user=$(resolve_pool_account "$ref") || { echo "[fm-agy-pool] ERROR: '$ref' is not a pool account or known task." >&2; exit 1; }
+  mark_account_exhausted "$user" "$until_ts" "$kind"
+  echo "[fm-agy-pool] Marked '$user' exhausted${kind:+ ($kind block; held until cleared)}."
+  exit 0
+}
+
+# --clear-exhausted <account>: explicit clear of exhaustion, verification block and start cooldown.
+cmd_clear_exhausted() {
+  local user
+  user=$(resolve_pool_account "${1:-}") || { echo "[fm-agy-pool] ERROR: '${1:-}' is not a pool account or known task." >&2; exit 1; }
+  clear_account_holds "$user"
+  write_state_file "$user" 0 0 0 "$DEFAULT_BUDGET_SEC" false
+  echo "[fm-agy-pool] Cleared exhaustion and holds for '$user'."
+  exit 0
+}
+
+# --record-start-failure <task|account>: a worker failed to start on the account.
+cmd_record_start_failure() {
+  local user
+  user=$(resolve_pool_account "${1:-}") || exit 0
+  record_start_failure "$user" || true
+  exit 0
+}
+
+# --record-quota-stop <task|account>: stdin holds the stopped worker's visible
+# pane text. A quota-exhaustion message marks the account exhausted with the
+# parsed reset and reports it to FQD; anything else changes nothing.
+cmd_record_quota_stop() {
+  local user text rst_epoch msg
+  user=$(resolve_pool_account "${1:-}") || exit 0
+  text=$(head -c 262144 | _fm_fqd_sanitize_stream | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' || true)
+  text=$(tail -n 50 <<<"$text")
+  grep -Eiq "$QUOTA_EXHAUSTION_RE" <<<"$text" || exit 0
+  rst_epoch=$(parse_reset_epoch_from_log "$text")
+  mark_account_exhausted "$user" "$rst_epoch"
+  echo "[fm-agy-pool] Account '$user' hit quota exhaustion mid-task; marked exhausted until ${rst_epoch:-default-window}." >&2
+  msg=$(_fm_fqd_redact_tail <<<"$text" | tail -n 10)
+  _fm_fqd_report_error_message "$user" "$msg" 0
+  if [[ -d "$(dirname "$USAGE_LOG")" ]]; then
+    jq -nc --arg ts "$(date -Iseconds)" --arg user "$user" --arg task "${1:-}" \
+      '{ts: $ts, provider: "google-ai-pro-direct", user: $user, task: $task, event: "quota_stop", quota_hit: true}' \
+      >> "$USAGE_LOG" 2>/dev/null || true
+  fi
   exit 0
 }
 
@@ -1833,6 +2041,10 @@ case "${1:-}" in
     fi
     exit 0
     ;;
+  --mark-exhausted)    cmd_mark_exhausted "${@:2}" ;;
+  --clear-exhausted)   cmd_clear_exhausted "${2:-}" ;;
+  --record-start-failure) cmd_record_start_failure "${2:-}" ;;
+  --record-quota-stop) cmd_record_quota_stop "${2:-}" ;;
   --check-account)  cmd_check_account "${2:-}" "${3:-}" ;;
   --check-model)    cmd_check_model "${2:-}" "${3:-}" ;;
   --check-capacity) cmd_check_capacity "${2:-}" "${3:-}" ;;
@@ -1911,48 +2123,6 @@ if [[ -n "$REQ_CONVERSATION" && "${AGY_ARGS[0]:-}" != models ]]; then
   fi
 fi
 
-# Parse reset time from agy log tail ("Resets in 2h48m0s" or "Resets at <ts>").
-parse_reset_epoch_from_log() {
-  local text="${1:-}" now rst_epoch=0
-  now=$(now_epoch)
-
-  local dur_line
-  dur_line=$(grep -Eio 'resets?[[:space:]]+in[[:space:]]+[0-9]+[[:space:]]*[dhms]([[:space:]]*[0-9]+[[:space:]]*[dhms])*' <<<"$text" | tail -n 1 || true)
-  if [[ -n "$dur_line" ]]; then
-    local total_sec
-    total_sec=$(awk '{
-      s = tolower($0); sub(/^.*resets?[[:space:]]+in[[:space:]]+/, "", s); total = 0
-      while (match(s, /^[[:space:]]*[0-9]+[[:space:]]*[dhms]/)) {
-        tok = substr(s, RSTART, RLENGTH); unit = substr(tok, length(tok), 1)
-        val = tok; gsub(/[^0-9]/, "", val); val += 0
-        if (unit == "d") total += val * 86400
-        else if (unit == "h") total += val * 3600
-        else if (unit == "m") total += val * 60
-        else if (unit == "s") total += val
-        s = substr(s, RSTART + RLENGTH)
-      }
-      print total
-    }' <<<"$dur_line")
-    if [[ "$total_sec" =~ ^[0-9]+$ ]] && (( total_sec > 0 )); then
-      echo $(( now + total_sec ))
-      return 0
-    fi
-  fi
-
-  local ts_line ts_val
-  ts_line=$(grep -Eio '(resets?[[:space:]]+at|until)[[:space:]]+[^[:space:]]+' <<<"$text" | tail -n 1 || true)
-  if [[ -n "$ts_line" ]]; then
-    ts_val=$(sed -E 's/^(resets?[[:space:]]+at|until)[[:space:]]+//I; s/[.,;]+$//' <<<"$ts_line")
-    rst_epoch=$(date -d "$ts_val" +%s 2>/dev/null || echo 0)
-    if [[ "$rst_epoch" =~ ^[0-9]+$ ]] && (( rst_epoch > now )); then
-      echo "$rst_epoch"
-      return 0
-    fi
-  fi
-
-  echo 0
-}
-
 note_active_skip() {
   local reason="at or below the quota floor"
   (( _LIVE_INELIGIBLE == 1 )) && reason="ineligible per FQD (status/hold/cooldown)"
@@ -2008,6 +2178,7 @@ select_pool_user() {
       (( $(account_load "$active_user") < AGENTS_PER_ACCOUNT )) || continue
       is_user_allowed_for_model "$active_user" "$ROUTE_MODEL" || continue
       is_user_exhausted "$active_user" && continue
+      account_in_start_cooldown "$active_user" && continue
       is_fqd_ineligible "$active_user" && continue
       if (( want_neon == 0 )) && catalog_is_reserved "$active_user"; then
         fit_reserved+=("$active_user")
@@ -2494,7 +2665,6 @@ add_queued_messages_setting
 
 # --- Main execution and quota-rotation loop ---
 
-QUOTA_EXHAUSTION_RE='^[[:space:]]*(\[fm-agy-pool\][[:space:]]*ERROR:.*|antigravity exited .*error=.*|antigravity reported error:.*|error:.*)?[[:space:]]*(All eligible accounts|No eligible account|Individual quota reached|RESOURCE_EXHAUSTED|429([[:space:]]|$)|rate[ -]?limit exceeded|quota exceeded|out of quota)'
 CATALOG_DRIFT_RE='invalid model selection .*not recognized'
 RETRIED_AFTER_QUOTA=0
 RETRIED_AFTER_DRIFT=0

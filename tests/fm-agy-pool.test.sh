@@ -3670,6 +3670,93 @@ process.exit(exitCode);
 EOF
 }
 
+test_start_failures_cool_an_account_down_and_rotate_off_it() {
+  local fx="$TMP_ROOT/start_cooldown"
+  make_named_account_fixture "$fx"
+  named_account_run "$fx" --model gemini-3.8-flash-high -p hi
+  assert_contains "$OUT" "Routing model 'gemini-3.8-flash-high' to 'gpro1'" "baseline routes to the first account"
+  named_account_run "$fx" --record-start-failure gpro1
+  [ "$(jq -r '.start_fail_count' "$fx/state/gpro1.state.json")" = 1 ] || fail "first failure is counted"
+  [ "$(jq -r '.start_cooldown_until // 0' "$fx/state/gpro1.state.json")" = 0 ] || fail "one failure must not cool the account down"
+  named_account_run "$fx" --record-start-failure gpro1
+  local until_ts now
+  until_ts=$(jq -r '.start_cooldown_until' "$fx/state/gpro1.state.json")
+  now=$(date +%s)
+  [ "$until_ts" -gt $(( now + 1800 )) ] && [ "$until_ts" -le $(( now + 3600 )) ] || fail "cooldown must be bounded to 30-60 minutes, got $(( until_ts - now ))s"
+  named_account_run "$fx" --model gemini-3.8-flash-high -p hi
+  assert_contains "$OUT" "Routing model 'gemini-3.8-flash-high' to 'gpro2'" "a cooled-down account is rotated off"
+  named_account_run "$fx" --status
+  assert_contains "$OUT" "start-cooldown-until-" "--status shows the start cooldown"
+  # A task id resolves through its recorded pool account.
+  printf 'gpro3\n' > "$fx/state/task-some-task.user"
+  named_account_run "$fx" --record-start-failure some-task
+  [ "$(jq -r '.start_fail_count' "$fx/state/gpro3.state.json")" = 1 ] || fail "task id must resolve to its recorded account"
+  # Failures outside the window restart the count instead of accumulating.
+  jq '.start_fail_first = 1' "$fx/state/gpro3.state.json" > "$fx/s.json" && mv "$fx/s.json" "$fx/state/gpro3.state.json"
+  named_account_run "$fx" --record-start-failure gpro3
+  [ "$(jq -r '.start_fail_count' "$fx/state/gpro3.state.json")" = 1 ] || fail "stale failures must not count toward the cooldown"
+  named_account_run "$fx" --clear-exhausted gpro1
+  [ "$(jq -r '.start_cooldown_until // 0' "$fx/state/gpro1.state.json")" = 0 ] || fail "explicit clear removes the cooldown"
+  pass "repeated start failures cool an account down for a bounded time, rotate the pool off it, and show in --status"
+}
+
+test_quota_stop_marks_exhaustion_with_reset_and_reports_to_fqd() {
+  local fx="$TMP_ROOT/quota_stop" before after
+  make_named_account_fixture "$fx"
+  make_stub_fqd_reporter "$fx"
+  before=$(date +%s)
+  RC=0
+  OUT=$(printf 'working...\nIndividual quota reached. Resets in 2h30m0s\n' | env PATH="$fx/bin:$PATH" \
+    POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" AGY_BIN="$fx/bin/agy" \
+    FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
+    "$POOL" --record-quota-stop gpro2 2>&1) || RC=$?
+  [ "$RC" -eq 0 ] || fail "quota-stop recording must not fail: rc=$RC $OUT"
+  [ "$(jq -r '.exhausted' "$fx/state/gpro2.state.json")" = true ] || fail "quota stop must mark the account exhausted: $(cat "$fx/state/gpro2.state.json")"
+  after=$(jq -r '.reset_at' "$fx/state/gpro2.state.json")
+  [ "$after" -ge $(( before + 9000 - 5 )) ] && [ "$after" -le $(( before + 9000 + 60 )) ] || fail "reset must be the parsed 2h30m, got $(( after - before ))s"
+  [ -s "$fx/reporter.log" ] || fail "quota stop must report to FQD"
+  jq -e '.argv | index("--report-error") != null and index("gpro2") != null' "$fx/reporter.log" >/dev/null || fail "unexpected reporter argv: $(cat "$fx/reporter.log")"
+  grep -q 'Individual quota reached' "$fx/reporter.log" || fail "reporter must receive the quota message"
+  named_account_run "$fx" --check-account gpro2
+  [ "$RC" -eq 1 ] || fail "a quota-stopped account must refuse new work"
+  # Unrelated pane text changes nothing.
+  rm -f "$fx/state/gpro3.state.json" "$fx/reporter.log"
+  printf 'all good, editing files\n' | env PATH="$fx/bin:$PATH" POOL_CONF="$fx/pool.conf" MODELS_CONF="$fx/models.conf" \
+    AGY_BIN="$fx/bin/agy" FM_AGY_STATE_DIR="$fx/state" FM_AGY_USAGE_LOG="$fx/usage.jsonl" \
+    FM_AGY_FQD_REPORTER="$fx/reporter-stub.mjs" FM_TEST_REPORTER_LOG="$fx/reporter.log" \
+    "$POOL" --record-quota-stop gpro3 >/dev/null 2>&1
+  [ ! -e "$fx/reporter.log" ] || fail "a healthy pane must not be reported"
+  [ "$(jq -r '.exhausted // false' "$fx/state/gpro3.state.json" 2>/dev/null || echo false)" = false ] || fail "a healthy pane must not mark exhaustion"
+  pass "a quota stop records exhaustion with the parsed reset and reports it to FQD; healthy panes change nothing"
+}
+
+test_verification_block_survives_the_rolling_window_until_cleared() {
+  local fx="$TMP_ROOT/verification_block"
+  make_named_account_fixture "$fx"
+  named_account_run "$fx" --mark-exhausted gpro1 --verification
+  [ "$RC" -eq 0 ] || fail "mark must succeed: $OUT"
+  # Age the rolling window past its reset, as the 5-hour expiry did.
+  jq '.reset_at = 1000 | .window_start = 500' "$fx/state/gpro1.state.json" > "$fx/s.json" && mv "$fx/s.json" "$fx/state/gpro1.state.json"
+  named_account_run "$fx" --check-account gpro1
+  [ "$RC" -eq 1 ] || fail "a verification block must outlive the window reset: $OUT"
+  named_account_run "$fx" --model gemini-3.8-flash-high -p hi
+  assert_not_contains "$OUT" "to 'gpro1'" "a verification-blocked account is not routed to"
+  [ "$(jq -r '.exhausted' "$fx/state/gpro1.state.json")" = true ] || fail "block flag must persist through selection"
+  named_account_run "$fx" --status
+  assert_contains "$OUT" "verification-block" "--status shows the verification block"
+  # A plain quota mark still rolls off with its window.
+  named_account_run "$fx" --mark-exhausted gpro2
+  jq '.reset_at = 1000' "$fx/state/gpro2.state.json" > "$fx/s.json" && mv "$fx/s.json" "$fx/state/gpro2.state.json"
+  named_account_run "$fx" --check-account gpro2
+  [ "$RC" -eq 0 ] || fail "an ordinary quota mark must still expire: $OUT"
+  named_account_run "$fx" --clear-exhausted gpro1
+  named_account_run "$fx" --check-account gpro1
+  [ "$RC" -eq 0 ] || fail "an explicit clear must lift the block: $OUT"
+  [ "$(jq -r '.verification_block // false' "$fx/state/gpro1.state.json")" = false ] || fail "clear removes the flag"
+  pass "a verification-block mark survives the rolling window and lifts only on an explicit clear"
+}
+
 test_fqd_worker_exit_callout_and_fail_open() {
   local fdir
   fdir=$(make_fqd_pool_fixture fqd_callout_basic "gpro1")
@@ -4109,4 +4196,7 @@ fm_test_run \
   test_fqd_interactive_exit0_and_term_trap_callout \
   test_fqd_fallback_preserves_locked_account_exclusion \
   test_fqd_model_copy_preserves_original_fetched_at \
-  test_live_query_stderr_verification_callout_and_cleanup
+  test_live_query_stderr_verification_callout_and_cleanup \
+  test_start_failures_cool_an_account_down_and_rotate_off_it \
+  test_quota_stop_marks_exhaustion_with_reset_and_reports_to_fqd \
+  test_verification_block_survives_the_rolling_window_until_cleared
