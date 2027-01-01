@@ -151,10 +151,14 @@ fi
 [ -d "$DATA" ] || fail "data directory $DATA is missing"
 LEDGER="$DATA/pipeline-spend.jsonl"
 
+# An expected PR handoff (bin/fm-deliver.sh) marks the newest failed run handed_off.
+HANDOFF=0
+[ ! -f "$STATE/$ID.pr-handoff" ] || HANDOFF=1
+
 RUN_DIR=$WT
 [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ] || RUN_DIR=$STATE
 fm_nm_bounded "$RUN_DIR" "$TIMEOUT" python3 - "$LEDGER" "$ID" "$SPAWN_GEN" \
-    "$REPO" "$BRANCH" "$SINCE" "$DB" "$REASON" <<'PY' || fail "could not build the pipeline spend record for $ID"
+    "$REPO" "$BRANCH" "$SINCE" "$DB" "$REASON" "$HANDOFF" <<'PY' || fail "could not build the pipeline spend record for $ID"
 import fcntl
 import json
 import os
@@ -164,7 +168,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-ledger, task, spawn_gen, repo, branch, since, database, reason = sys.argv[1:]
+ledger, task, spawn_gen, repo, branch, since, database, reason, handoff = sys.argv[1:]
 COUNTERS = ("input", "output", "cache_read")
 TOKENS = tuple(f + "_tokens" for f in COUNTERS) + ("cache_creation_tokens",)
 
@@ -244,12 +248,13 @@ def read_spend():
         add(total, row, tokens)
         add(per_run[row["run_id"]], row, tokens)
         add(per_purpose.setdefault(row["purpose"], tally()), row, tokens)
+    shown = [dict({"id": run["id"], "status": run["status"], "created_at": utc(run["created_at"])}, **per_run[run["id"]])
+             for run in runs]
+    if handoff == "1" and shown and shown[-1]["status"] == "failed":
+        shown[-1]["status"] = "handed_off"
     return {
         "total": total,
-        "runs": [
-            dict({"id": run["id"], "status": run["status"], "created_at": utc(run["created_at"])}, **per_run[run["id"]])
-            for run in runs
-        ],
+        "runs": shown,
         "purposes": [dict({"purpose": name}, **per_purpose[name]) for name in sorted(per_purpose)],
     }
 

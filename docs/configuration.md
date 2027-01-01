@@ -1186,6 +1186,12 @@ The optional local, gitignored `config/pipeline-spend` presence flag opts this h
 When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
 An existing ledger is left untouched while recording is disabled.
 
+## Owner-opened PRs (config/owner-opens-prs)
+
+The optional local, gitignored `config/owner-opens-prs` file lists, one project directory name per line, the projects whose pull requests their owner opens by hand.
+For a listed project, `bin/fm-deliver.sh` treats a run that validated through push and stopped at the `pr` step with the token's 403 as an expected handoff: it reports `done: pushed <sha>` instead of a blocker, and `bin/fm-pipeline-spend.sh` records that run as `handed_off`, so the optimizer digest does not count it as a failure.
+Any other `pr` step failure on a listed project, and every failure on an unlisted project, keeps the `pr-not-opened` blocker.
+
 ## Ignored-finding reasons (config/ignore-reasons)
 
 The optional local, gitignored `config/ignore-reasons` file sets the policy when `bin/fm-deliver.sh <task> respond` is called with `--ignore`, or with `--action approve` and `--approve-reason ID:REASON` (`warn`, `require`, or `off`; default `warn`).
