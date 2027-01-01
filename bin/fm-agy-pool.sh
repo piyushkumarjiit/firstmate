@@ -59,6 +59,14 @@ set -euo pipefail
 #   FM_AGY_AGENTS_PER_ACCOUNT
 #                         Override agents per account limit (default 3; any agy
 #                         process owned by an account counts as one agent)
+#   FM_AGY_SHARED_UV_CACHE
+#                         Optional shared root-SSD uv cache directory exported as
+#                         UV_CACHE_DIR (with UV_LINK_MODE=copy) when usable by
+#                         the selected pool account
+#   FM_AGY_SHARED_HF_HOME
+#                         Optional shared root-SSD Hugging Face cache directory
+#                         exported as HF_HOME when usable by the selected pool
+#                         account
 #
 # JSONL usage log records (FM_AGY_USAGE_LOG; for FQD ingest without live calls):
 #   1. event="usage_check" (selection start/skip/unknown and --usage manual):
@@ -2283,6 +2291,42 @@ while IFS= read -r name; do
   esac
 done < <(compgen -e)
 
+# Resolve optional shared read-mostly cache roots (env overrides config/agy-pool-cache).
+SHARED_UV_CACHE=""
+SHARED_HF_HOME=""
+_fm_cache_cfg_dir="${FM_CONFIG_OVERRIDE:-${FM_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}/config}"
+if [[ -n "${FM_AGY_POOL_CACHE_CONF:-}" || -e "$_fm_cache_cfg_dir/agy-pool-cache" ]]; then
+  fm_agy_pool_cache_load_config "$_fm_cache_cfg_dir" >/dev/null 2>&1 || true
+fi
+if [[ -n "${FM_AGY_SHARED_UV_CACHE+x}" ]]; then
+  SHARED_UV_CACHE="$FM_AGY_SHARED_UV_CACHE"
+else
+  SHARED_UV_CACHE="${FM_SHARED_UV_CACHE:-}"
+fi
+if [[ -n "${FM_AGY_SHARED_HF_HOME+x}" ]]; then
+  SHARED_HF_HOME="$FM_AGY_SHARED_HF_HOME"
+else
+  SHARED_HF_HOME="${FM_SHARED_HF_HOME:-}"
+fi
+
+# Export UV_CACHE_DIR (with UV_LINK_MODE=copy) and HF_HOME for the selected pool
+# account when configured and usable by that account; otherwise leave its own
+# cache untouched. UV_LINK_MODE=copy avoids cross-UID hardlink failures under
+# fs.protected_hardlinks and prevents shared-inode mutations across accounts.
+SHARED_CACHE_ENV=()
+shared_cache_env_for_user() {  # <user> -> populates SHARED_CACHE_ENV
+  local user=$1
+  SHARED_CACHE_ENV=()
+  if [[ -n "$SHARED_UV_CACHE" && "$SHARED_UV_CACHE" == /* && "$SHARED_UV_CACHE" != *[[:space:]]* ]] \
+    && sudo -n -u "$user" test -d "$SHARED_UV_CACHE" -a -r "$SHARED_UV_CACHE" -a -w "$SHARED_UV_CACHE" -a -x "$SHARED_UV_CACHE" 2>/dev/null; then
+    SHARED_CACHE_ENV+=("UV_CACHE_DIR=$SHARED_UV_CACHE" "UV_LINK_MODE=copy")
+  fi
+  if [[ -n "$SHARED_HF_HOME" && "$SHARED_HF_HOME" == /* && "$SHARED_HF_HOME" != *[[:space:]]* ]] \
+    && sudo -n -u "$user" test -d "$SHARED_HF_HOME" -a -r "$SHARED_HF_HOME" -a -w "$SHARED_HF_HOME" -a -x "$SHARED_HF_HOME" 2>/dev/null; then
+    SHARED_CACHE_ENV+=("HF_HOME=$SHARED_HF_HOME")
+  fi
+}
+
 # Grant the shared agents group access to fm-owned /tmp/fm-* temp roots.
 grant_task_tmp() {
   local dir=$1 root
@@ -2809,16 +2853,21 @@ while (( ATTEMPT < MAX_ATTEMPTS )); do
     fi
   fi
 
+  SHARED_CACHE_ENV=()
+  if [[ "${AGY_ARGS[0]:-}" != models ]]; then
+    shared_cache_env_for_user "$SELECTED_USER"
+  fi
+
   if [[ "$USE_ARGV_FILES" -eq 1 ]]; then
     RUN_CMD=(sudo -H -u "$SELECTED_USER"
       /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
-      "${FORWARD_ENV[@]}"
+      "${FORWARD_ENV[@]}" ${SHARED_CACHE_ENV[@]+"${SHARED_CACHE_ENV[@]}"}
       "FM_AGY_ARGV_DIR=$ARGV_DIR" "FM_AGY_ARGV_SLOTS=$ARGV_SLOTS"
       /bin/bash -c "$ARGV_LOADER" fm-agy-pool "$AGY_BIN" "${ARGS_SENT[@]}")
   else
     RUN_CMD=(sudo -H -u "$SELECTED_USER"
       /usr/bin/env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u ANTHROPIC_BASE_URL -u OPENAI_BASE_URL -u LITELLM_BASE_URL
-      "${FORWARD_ENV[@]}"
+      "${FORWARD_ENV[@]}" ${SHARED_CACHE_ENV[@]+"${SHARED_CACHE_ENV[@]}"}
       "$AGY_BIN" "${AGY_ARGS[@]}")
   fi
 
