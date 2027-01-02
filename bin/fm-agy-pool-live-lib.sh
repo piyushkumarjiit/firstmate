@@ -88,6 +88,23 @@ resolve_live_lock_dir() {
   _LIVE_LOCK_DIR="$found"
 }
 
+# Sleep out the remaining PACING_SECONDS gap since the last live query recorded
+# in last_file when it was issued for a different account.
+_live_pacing_wait() {
+  local user="$1" last_file="$2" pacing="$3"
+  local last_ts="" last_user="" now elapsed
+  if [[ -f "$last_file" ]]; then
+    IFS=$'\t' read -r last_ts last_user < "$last_file" || true
+  fi
+  if [[ -n "$last_user" && "$last_user" != "$user" && "$pacing" -gt 0 && "$last_ts" =~ ^[0-9]+$ ]]; then
+    now=$(now_epoch)
+    elapsed=$(( now - last_ts ))
+    if (( elapsed >= 0 && elapsed < pacing )); then
+      sleep "$(( pacing - elapsed ))"
+    fi
+  fi
+}
+
 # Serialize every live agy query (models and /usage) across all homes and tasks
 # on this host under one flock file, enforcing PACING_SECONDS between queries on
 # different accounts (same-account back-to-back queries are not gapped).
@@ -119,6 +136,7 @@ run_live_agy_query() {
     echo "[fm-agy-pool] Notice: live-query.lock already timed out in this run; skipping live query for '$user'." >&2
     return 1
   fi
+  _live_pacing_wait "$user" "$last_file" "$pacing"
   local rc=0 err_buf=""
   err_buf=$(mktemp "${TMPDIR:-/tmp}/fm-agy-live-err.XXXXXX" 2>/dev/null || true)
   (
@@ -129,17 +147,7 @@ run_live_agy_query() {
       fi
       exit 1
     fi
-    local last_ts="" last_user="" now elapsed
-    if [[ -f "$last_file" ]]; then
-      IFS=$'\t' read -r last_ts last_user < "$last_file" || true
-    fi
-    if [[ -n "$last_user" && "$last_user" != "$user" && "$pacing" -gt 0 && "$last_ts" =~ ^[0-9]+$ ]]; then
-      now=$(now_epoch)
-      elapsed=$(( now - last_ts ))
-      if (( elapsed >= 0 && elapsed < pacing )); then
-        sleep "$(( pacing - elapsed ))"
-      fi
-    fi
+    _live_pacing_wait "$user" "$last_file" "$pacing"
     local qrc=0
     local -a cmd=(sudo -n -u "$user" -H "$agy_bin" "$@")
     if command -v timeout >/dev/null 2>&1 && (( live_timeout > 0 )); then

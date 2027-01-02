@@ -211,6 +211,37 @@ test_lock_timeout_on_one_account_does_not_skip_later_accounts() {
   pass "a lock timeout on one account does not skip later accounts"
 }
 
+test_pacing_gap_is_not_slept_while_holding_live_lock() {
+  rm -rf "$TMP_ROOT/state" && mkdir -p "$TMP_ROOT/state"
+  printf 'acct1\n' > "$TMP_ROOT/pool-pace.conf"
+  : > "$TMP_ROOT/state/live-query.lock"
+  printf '%s\t%s\n' "$(date +%s)" "otheracct" > "$TMP_ROOT/state/last-live-query"
+
+  POOL_CONF="$TMP_ROOT/pool-pace.conf" \
+    PATH="$TMP_ROOT/bin:$PATH" \
+    AGY_BIN="$TMP_ROOT/bin/agy-stub" \
+    FM_AGY_STATE_DIR="$TMP_ROOT/state" \
+    FM_AGY_FQD_LOCK_CONF="$TMP_ROOT/no-fqd.conf" \
+    FM_AGY_PACING_SEC=3 \
+    FM_AGY_LIVE_TIMEOUT=10 \
+    bash "$CENSUS" >/dev/null 2>&1 &
+  local census_pid=$!
+  sleep 1
+
+  local free=0
+  if (exec 9>>"$TMP_ROOT/state/live-query.lock"; flock -x -w 0 9); then
+    free=1
+  fi
+  local rc=0
+  wait "$census_pid" || rc=$?
+
+  [[ $free -eq 1 ]] || { fail "live-query.lock was held during the pacing gap"; return; }
+  [[ $rc -eq 0 ]] || { fail "paced census failed (rc=$rc)"; return; }
+  jq -e '.models | index("gemini-4-hydrogen-high") != null' "$TMP_ROOT/state/acct1.models.json" >/dev/null \
+    || { fail "paced census did not refresh the cache"; return; }
+  pass "pacing gap is slept out before taking live-query.lock"
+}
+
 test_empty_pool_conf_exits_zero() {
   : > "$TMP_ROOT/pool-empty.conf"
   local out rc
@@ -226,4 +257,5 @@ fm_test_run \
   test_all_ok_run_overwrites_summary_and_appends_log \
   test_live_lock_contention_skips_and_preserves_cache \
   test_lock_timeout_on_one_account_does_not_skip_later_accounts \
+  test_pacing_gap_is_not_slept_while_holding_live_lock \
   test_empty_pool_conf_exits_zero
