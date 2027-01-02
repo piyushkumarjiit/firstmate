@@ -84,6 +84,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-agy-pool-provision.sh` | Root-only idempotent creation of the pool Linux users, shared group, system `agy` copy, ACLs, and sudoers rule ([setup](agy-pool-setup.md)) |
 | `fm-agy-pool-setup.sh`   | Read-only check or one idempotent apply of the pool accounts' grants, ACLs, cache relocation, and cleanup cron, removing any operator GitHub credential they hold ([setup](agy-pool-setup.md)) |
 | `fm-agy-pool-cache-clean.sh` | Idle-only periodic cleanup of rebuildable tool caches for `agy` pool accounts ([setup](agy-pool-setup.md)) |
+| `fm-agy-model-census.sh` | Daily paced `agy models` census across all pool accounts, refreshing `<account>.models.json` and writing a summary and log ([setup](agy-pool-setup.md)) |
 | `fm-pool-exit.sh`        | Free a finished pool task's account slot by stopping the agent once its latest status is `done` (a scout: once its report exists) |
 | `fm-pool-builder-close.sh` | Close a finished pool builder's exited pane once its delivery tab owns the Herdr workspace ([Herdr](herdr-backend.md#pool-delivery-tab)) |
 | `fm-deliver.sh`          | Drive no-mistakes validation, gates, and outcome for a pool-built ship as the operator account, refusing a blind restart after a non-code failure |

@@ -1448,6 +1448,13 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-agy-pool.test.sh"
       printf '%s\n' "__script__:fm-deliver.test.sh"
       ;;
+    bin/fm-agy-pool-live-lib.sh)
+      printf '%s\n' "__script__:fm-agy-pool.test.sh"
+      printf '%s\n' "__script__:fm-agy-model-census.test.sh"
+      ;;
+    bin/fm-agy-model-census.sh)
+      printf '%s\n' "__script__:fm-agy-model-census.test.sh"
+      ;;
     bin/fm-agy-pool-setup.sh)
       printf '%s\n' "__script__:fm-agy-pool-setup.test.sh"
       ;;

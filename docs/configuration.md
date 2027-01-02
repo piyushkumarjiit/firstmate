@@ -2508,6 +2508,18 @@ sudo setfacl -d -m g:agents:rwX /var/cache/firstmate/uv /var/cache/firstmate/hf
 
 Then set `shared_uv_cache=/var/cache/firstmate/uv` and `shared_hf_home=/var/cache/firstmate/hf` in `config/agy-pool-cache` (or export `FM_AGY_SHARED_UV_CACHE` and `FM_AGY_SHARED_HF_HOME`).
 
+## Agy pool model census (fm-agy-model-census.sh)
+
+[`bin/fm-agy-model-census.sh`](../bin/fm-agy-model-census.sh) runs `agy models` once per account in `POOL_CONF` under the pool's `live-query.lock` and pacing, atomically refreshes each account's `<account>.models.json` in `FM_AGY_STATE_DIR`, writes a per-run summary with a Neon yes/no column (`model-census.txt`), and appends one dated line per account to `model-census.log`.
+Failed queries are logged and skipped without removing existing caches, and account emails are never printed or stored.
+Install it as a once-a-day user crontab entry in the same style as `fm-agy-pool-cache-clean`:
+
+```text
+0 0 * * * FM_HOME=/path/to/firstmate /path/to/firstmate/bin/fm-agy-model-census.sh >> /path/to/firstmate/state/agy-model-census.log 2>&1 # fm-agy-model-census
+```
+
+The [`bin/fm-agy-model-census.sh`](../bin/fm-agy-model-census.sh) header owns the exact environment overrides and output paths.
+
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
