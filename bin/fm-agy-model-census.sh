@@ -20,7 +20,8 @@
 #   FM_AGY_FQD_LOCK_CONF          FQD shared agy lock config (default /etc/fqd/agy-lock.conf)
 #   FM_AGY_PACING_SEC             Minimum seconds between live queries on different accounts (default 60)
 #   FM_AGY_LIVE_TIMEOUT           Per-query timeout seconds (default 30)
-#   FM_AGY_LIVE_LOCK_WAIT         Seconds to wait on live-query.lock before timing out (default 30)
+#   FM_AGY_LIVE_LOCK_WAIT         Seconds to wait on live-query.lock per account before timing out
+#                                 (default pacing + query timeout + 30, so waiting behind one paced query cannot time out)
 #   FM_AGY_MODEL_CENSUS_SUMMARY   Summary output path (default <state_dir>/model-census.txt)
 #   FM_AGY_MODEL_CENSUS_LOG       Append-only log path (default <state_dir>/model-census.log)
 #
@@ -46,10 +47,10 @@ AGY_BIN="${AGY_BIN:-/usr/local/bin/agy}"
 FQD_LOCK_CONF="${FM_AGY_FQD_LOCK_CONF:-/etc/fqd/agy-lock.conf}"
 PACING_SECONDS="${FM_AGY_PACING_SEC:-60}"
 LIVE_TIMEOUT="${FM_AGY_LIVE_TIMEOUT:-30}"
-LIVE_LOCK_WAIT="${FM_AGY_LIVE_LOCK_WAIT:-30}"
 [[ "$PACING_SECONDS" =~ ^[0-9]+$ ]] || PACING_SECONDS=60
 [[ "$LIVE_TIMEOUT" =~ ^[0-9]+$ ]] || LIVE_TIMEOUT=30
-[[ "$LIVE_LOCK_WAIT" =~ ^[1-9][0-9]*$ ]] || LIVE_LOCK_WAIT=30
+LIVE_LOCK_WAIT="${FM_AGY_LIVE_LOCK_WAIT:-}"
+[[ "$LIVE_LOCK_WAIT" =~ ^[1-9][0-9]*$ ]] || LIVE_LOCK_WAIT=$(( PACING_SECONDS + LIVE_TIMEOUT + 30 ))
 
 STATE_DIR=$(fm_agy_pool_state_dir) || exit 1
 umask 0022
@@ -57,10 +58,6 @@ if [[ ! -d "$STATE_DIR" ]]; then
   mkdir -p "$STATE_DIR" || exit 1
   chmod 0755 "$STATE_DIR" 2>/dev/null || true
 fi
-
-LIVE_LOCK_TIMEOUT_MARK="$STATE_DIR/live-lock-timeout.census.$$"
-rm -f "$LIVE_LOCK_TIMEOUT_MARK"
-trap 'rm -f "$LIVE_LOCK_TIMEOUT_MARK"' EXIT
 
 SUMMARY_FILE="${FM_AGY_MODEL_CENSUS_SUMMARY:-$STATE_DIR/model-census.txt}"
 LOG_FILE="${FM_AGY_MODEL_CENSUS_LOG:-$STATE_DIR/model-census.log}"

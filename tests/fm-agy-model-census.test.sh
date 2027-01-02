@@ -179,6 +179,38 @@ EOF
   pass "live-query.lock contention times out cleanly without altering existing cache"
 }
 
+test_lock_timeout_on_one_account_does_not_skip_later_accounts() {
+  rm -rf "$TMP_ROOT/state" && mkdir -p "$TMP_ROOT/state"
+  printf 'acct1\nacct2\n' > "$TMP_ROOT/pool-lock2.conf"
+  : > "$TMP_ROOT/state/live-query.lock"
+  (
+    exec 9>>"$TMP_ROOT/state/live-query.lock"
+    flock -x 9
+    sleep 3
+  ) &
+  local holder_pid=$!
+  sleep 0.2
+
+  local out rc
+  out=$(POOL_CONF="$TMP_ROOT/pool-lock2.conf" \
+    PATH="$TMP_ROOT/bin:$PATH" \
+    AGY_BIN="$TMP_ROOT/bin/agy-stub" \
+    FM_AGY_STATE_DIR="$TMP_ROOT/state" \
+    FM_AGY_FQD_LOCK_CONF="$TMP_ROOT/no-fqd.conf" \
+    FM_AGY_PACING_SEC=0 \
+    FM_AGY_LIVE_LOCK_WAIT=2 \
+    bash "$CENSUS" 2>&1); rc=$?
+  wait "$holder_pid" 2>/dev/null || true
+
+  [[ $rc -eq 1 ]] || { fail "expected exit 1 when one account timed out, got $rc: $out"; return; }
+  [[ ! -e "$TMP_ROOT/state/acct1.models.json" ]] || { fail "timed-out account unexpectedly got a cache"; return; }
+  jq -e '.models == ["gemini-3.8-flash-high","gemini-4-neon-high"]' "$TMP_ROOT/state/acct2.models.json" >/dev/null \
+    || { fail "account after a lock timeout was not queried: $out"; return; }
+  grep -q 'account=acct2 status=ok neon=yes' "$TMP_ROOT/state/model-census.log" \
+    || { fail "log missing ok line for account after lock timeout"; return; }
+  pass "a lock timeout on one account does not skip later accounts"
+}
+
 test_empty_pool_conf_exits_zero() {
   : > "$TMP_ROOT/pool-empty.conf"
   local out rc
@@ -193,4 +225,5 @@ fm_test_run \
   test_census_updates_caches_writes_summary_and_preserves_failed_cache \
   test_all_ok_run_overwrites_summary_and_appends_log \
   test_live_lock_contention_skips_and_preserves_cache \
+  test_lock_timeout_on_one_account_does_not_skip_later_accounts \
   test_empty_pool_conf_exits_zero
