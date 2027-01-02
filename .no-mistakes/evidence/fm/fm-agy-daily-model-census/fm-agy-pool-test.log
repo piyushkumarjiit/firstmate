@@ -1,0 +1,4 @@
+1..95
+ok - Claude model through the agy symlink is refused before agy runs
+ok - Claude model named through FM_AGY_POOL_MODEL is refused
+ok - no eligible pool account exits 75 without running agy

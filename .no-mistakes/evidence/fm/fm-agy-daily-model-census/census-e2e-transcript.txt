@@ -1,0 +1,77 @@
+=== S1 before census: pool view of neon1 with 4-day-old cache ===
+[fm-agy-pool] Notice: model catalog for pool account 'neon1' is unknown (stale); allowing '--model gemini-4-neon-high' unvalidated.
+check-model rc=0
+
+=== S2 census run (pacing 2s, default lock wait) while another pool query holds live-query.lock for 6s ===
+[2027-01-02T08:47:29Z] hydro1: ok (2 models, neon=no)
+[2027-01-02T08:47:31Z] neon1: ok (2 models, neon=yes)
+[2027-01-02T08:47:33Z] neon2: ok (1 models, neon=yes)
+[2027-01-02T08:47:35Z] broken: failed (exit=1, kept-prior-cache)
+census rc=1 (expect 1: one account failed) elapsed=12s
+--- agy call timestamps (pacing between accounts):
+1798879649 hydro1
+1798879651 neon1
+1798879653 neon2
+1798879655 broken
+--- model-census.txt:
+# agy model census: 2027-01-02T08:47:23Z
+account	neon	status	models
+hydro1	no	ok	gemini-3.8-flash-high, gemini-4-hydrogen-high
+neon1	yes	ok	gemini-3.8-flash-high, gemini-4-neon-high
+neon2	yes	ok	gemini-4-neon-low
+broken	unknown	failed	(kept-prior-cache)
+--- model-census.log:
+[2027-01-02T08:47:29Z] account=hydro1 status=ok neon=no count=2 models=gemini-3.8-flash-high,gemini-4-hydrogen-high
+[2027-01-02T08:47:31Z] account=neon1 status=ok neon=yes count=2 models=gemini-3.8-flash-high,gemini-4-neon-high
+[2027-01-02T08:47:33Z] account=neon2 status=ok neon=yes count=1 models=gemini-4-neon-low
+[2027-01-02T08:47:35Z] account=broken status=failed neon=unknown exit=1 note=kept-prior-cache
+--- caches:
+broken.models.json: {"user":"broken","fetched_at":1798534043,"models":["old-model"]}
+hydro1.models.json: {
+  "user": "hydro1",
+  "fetched_at": 1798879649,
+  "models": [
+    "gemini-3.8-flash-high",
+    "gemini-4-hydrogen-high"
+  ]
+}
+neon1.models.json: {
+  "user": "neon1",
+  "fetched_at": 1798879651,
+  "models": [
+    "gemini-3.8-flash-high",
+    "gemini-4-neon-high"
+  ]
+}
+neon2.models.json: {
+  "user": "neon2",
+  "fetched_at": 1798879653,
+  "models": [
+    "gemini-4-neon-low"
+  ]
+}
+--- email/token leak check (summary+log+caches):
+none
+
+=== S3 after census: pool consumes refreshed caches ===
+neon1 neon-high rc=0 (expect 0)
+[fm-agy-pool] ERROR: agy model 'gemini-4-neon-high' is not listed in pool account 'hydro1' cached catalog; choose a listed id or omit --model.
+hydro1 neon-high rc=1 (expect 1)
+[fm-agy-pool] Notice: model catalog for pool account 'broken' is unknown (stale); allowing '--model gemini-4-neon-high' unvalidated.
+broken neon-high rc=0 (expect 0 unvalidated, stale kept)
+
+=== S4 second run appends log, overwrites summary ===
+[2027-01-02T08:47:35Z] hydro1: ok (2 models, neon=no)
+[2027-01-02T08:47:35Z] neon1: ok (2 models, neon=yes)
+rc=0 (expect 0)
+log lines: 6 (expect 6)
+# agy model census: 2027-01-02T08:47:35Z
+account	neon	status	models
+hydro1	no	ok	gemini-3.8-flash-high, gemini-4-hydrogen-high
+neon1	yes	ok	gemini-3.8-flash-high, gemini-4-neon-high
+
+=== S5 adversarial: bad args and empty pool ===
+usage: fm-agy-model-census.sh [--help]
+rc=2 (expect 2)
+[2027-01-02T08:47:35Z] skipped: no pool accounts in /tmp/fm-census-lab.YomEhq/empty.conf
+rc=0 (expect 0)

@@ -1,0 +1,9 @@
+1..7
+ok - --help exits 0 and documents the crontab line
+ok - census updates caches, writes summary/log without emails, and preserves failed cache
+ok - all-ok run exits 0, overwrites summary, and appends to log
+ok - live-query.lock contention times out cleanly without altering existing cache
+ok - a lock timeout on one account does not skip later accounts
+ok - pacing gap is slept out before taking live-query.lock
+ok - empty pool.conf exits 0 cleanly
+FM_TEST_COMPLETE
